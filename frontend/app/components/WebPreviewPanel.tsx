@@ -105,10 +105,11 @@ export default function WebPreviewPanel({
 
   return (
     <div className="web-preview-panel">
-      <div
+      <button
+        type="button"
+        aria-expanded={open}
         className="overview-summary-header"
         onClick={() => setOpen((o) => !o)}
-        style={{ cursor: "pointer" }}
       >
         <span className="overview-summary-badge">
           <Icon name="layers" size={14} />
@@ -124,7 +125,7 @@ export default function WebPreviewPanel({
         <span style={{ marginLeft: "auto", fontSize: "12px", opacity: 0.7 }}>
           {open ? "▲" : "▼"}
         </span>
-      </div>
+      </button>
 
       {open && (
         <div className="web-preview-body">

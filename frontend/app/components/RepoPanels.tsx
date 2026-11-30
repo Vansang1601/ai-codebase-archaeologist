@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "./CardGrid";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type AskResult, type Contributor, type FileDetail, type RepoSummary, type SourceLocation, type Repo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -57,7 +58,7 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
 
   return (
     <div className="overview-summary-box">
-      <div className="overview-summary-header" onClick={() => setOpen((o) => !o)} style={{ cursor: "pointer" }}>
+      <button type="button" aria-expanded={open} className="overview-summary-header" onClick={() => setOpen((o) => !o)}>
         <span className="overview-summary-badge">
           <Icon name="sparkles" size={14} />
           {data?.ai_generated
@@ -68,7 +69,7 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
           <span className="preview-app-type-pill">{data.app_kind_label}</span>
         )}
         <span style={{ marginLeft: "auto", fontSize: "12px", opacity: 0.7 }}>{open ? "▲" : "▼"}</span>
-      </div>
+      </button>
       {open && (
         <div className="overview-summary-body">
           {loading ? (
@@ -770,7 +771,7 @@ export function Ask({
           {result.evidence.length > 0 && (
             <div className="dossier-evidences">
               <h4>{vi ? "Hồ sơ Bằng chứng Đối chiếu (Citing Evidences):" : "Verified Code Evidences:"}</h4>
-              <div className="evidence-grid">
+              <CardGrid className="evidence-grid">
                 {result.evidence.map((e, i) => (
                   <div key={i} className="evidence-card">
                     <div className="evidence-card-head">
@@ -824,7 +825,7 @@ export function Ask({
                     </div>
                   </div>
                 ))}
-              </div>
+              </CardGrid>
             </div>
           )}
         </div>

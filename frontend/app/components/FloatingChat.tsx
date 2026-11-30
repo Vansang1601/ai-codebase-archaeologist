@@ -21,6 +21,8 @@ type Message = {
   timestamp: string;
 };
 
+const EMPTY_THREAD: readonly Message[] = [];
+
 interface FloatingChatProps {
   /** Repository the chat answers about; null when none is available yet. */
   repo: Repo | null;
@@ -40,7 +42,7 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
   // Conversations are kept per repository so they survive moving between pages.
   const [threads, setThreads] = useState<Record<string, Message[]>>({});
   const threadKey = repo?.id ?? "";
-  const messages = threads[threadKey] ?? [];
+  const messages = threads[threadKey] ?? EMPTY_THREAD;
   function addMessage(key: string, message: Message) {
     setThreads(prev => ({ ...prev, [key]: [...(prev[key] ?? []), message] }));
   }
@@ -203,7 +205,6 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
 
   return (
     <div className="floating-chat-container">
-      {/* Floating Trigger Button – redesigned AI chatbot icon */}
       {!isOpen && (
         <button
           type="button"
@@ -214,20 +215,10 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
           title={isVi ? "AI Giám định mã nguồn" : "AI Code Inspector"}
           onClick={() => onToggle(true)}
         >
-          {/* Layered: hexagon chip + robot face */}
-          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-            {/* Hexagon chip body */}
-            <polygon points="13,2 22.5,7 22.5,19 13,24 3.5,19 3.5,7" fill="var(--brand)" opacity=".18" />
-            <polygon points="13,2 22.5,7 22.5,19 13,24 3.5,19 3.5,7" fill="none" stroke="var(--brand)" strokeWidth="1.4" />
-            {/* Eyes */}
-            <rect x="8.5" y="10" width="3" height="3" rx="1" fill="var(--brand)" />
-            <rect x="14.5" y="10" width="3" height="3" rx="1" fill="var(--brand)" />
-            {/* Mouth / data bar */}
-            <rect x="9" y="15" width="8" height="1.6" rx="0.8" fill="var(--brand)" opacity=".7" />
-            {/* Antenna */}
-            <line x1="13" y1="2" x2="13" y2="5.5" stroke="var(--brand)" strokeWidth="1.5" strokeLinecap="round" />
-            <circle cx="13" cy="1.2" r="1.1" fill="var(--brand)" />
-          </svg>
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcSet="/doi-mat-icon-still.png" />
+            <img src="/doi-mat-icon.gif" width={54} height={54} alt="" />
+          </picture>
         </button>
       )}
 

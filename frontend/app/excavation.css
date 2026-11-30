@@ -72,6 +72,17 @@
   padding: 0;
   background: radial-gradient(ellipse at 60% 0%, color-mix(in srgb, var(--brand) 36%, #19251c), #111a17 80%);
 }
+:root.dark body {
+  background-image: radial-gradient(ellipse at 12% 64%, #112318 0, transparent 64%);
+  background-size: 100% 100vh;
+  background-attachment: fixed;
+}
+:root.dark .hero-band {
+  background: radial-gradient(ellipse at 18% 104%, #213f2d 0, #0e2016 34%, var(--bg) 72%);
+}
+:root.dark .survey {
+  background: radial-gradient(ellipse at 30% 85%, #2d563c, #112318 48%, var(--night) 90%);
+}
 .survey::before {
   display: none;
 }
@@ -214,6 +225,8 @@
   background-size: 14px 14px;
   color: #e3e9db;
 }
+:root.dark .dep-figure { background-color: var(--night); }
+:root.dark .dep-figure figcaption { background-color: var(--surface); }
 .dep-figure > svg,
 .file-map > svg {
   display: block;

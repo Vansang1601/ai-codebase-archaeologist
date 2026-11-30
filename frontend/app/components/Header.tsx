@@ -1,9 +1,10 @@
 "use client";
 
+import { peelTheme } from "../../lib/theme";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, getToken, setToken } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { BrandMark } from "./WorkspaceUI";
@@ -16,6 +17,7 @@ export default function Header() {
   const [profile, setProfile] = useState("");
   const [avatar, setAvatar] = useState("");
   const [dark, setDark] = useState(false);
+  const switchingTheme = useRef(false);
 
   useEffect(() => { setDark(document.documentElement.classList.contains("dark")); }, []);
   useEffect(() => {
@@ -45,11 +47,18 @@ export default function Header() {
     });
     return () => { current = false; };
   }, [path]);
-  function toggleTheme() {
-    const next = !dark;
-    document.documentElement.classList.toggle("dark", next);
-    setDark(next);
-    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
+  async function toggleTheme() {
+    if (switchingTheme.current) return;
+    switchingTheme.current = true;
+    try {
+      await peelTheme(() => {
+        const nextDark = document.documentElement.classList.toggle("dark");
+        setDark(nextDark);
+        try { localStorage.setItem("theme", nextDark ? "dark" : "light"); } catch {}
+      });
+    } finally {
+      switchingTheme.current = false;
+    }
   }
 
   const links = [
@@ -66,7 +75,7 @@ export default function Header() {
         ))}
       </nav>
       <div className="account">
-        <button type="button" className="icon-button" onClick={toggleTheme} title={t.themeToggle} aria-label={t.themeToggle}><Icon name={dark ? "sun" : "moon"} size={17}/></button>
+        <button type="button" className="icon-button" onClick={toggleTheme} aria-pressed={dark} title={t.themeToggle} aria-label={t.themeToggle}><Icon name={dark ? "sun" : "moon"} size={17}/></button>
         <div className="lang-switch" role="group" aria-label={locale === "vi" ? "Ngôn ngữ" : "Language"}>
           <button type="button" className="lang-flag" aria-pressed={locale === "vi"} onClick={() => setLocale("vi")} title="Tiếng Việt" aria-label="Tiếng Việt"><FlagVN/></button>
           <button type="button" className="lang-flag" aria-pressed={locale === "en"} onClick={() => setLocale("en")} title="English" aria-label="English"><FlagEN/></button>

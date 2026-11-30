@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "../components/CardGrid";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -190,7 +191,7 @@ export default function ProfilePage() {
       </section>
 
       {/* Main Grid */}
-      <div className="profile-grid">
+      <CardGrid className="profile-grid">
         {/* Card 1: Personal Information */}
         <section className="panel profile-card">
           <div className="profile-card-header">
@@ -491,7 +492,7 @@ export default function ProfilePage() {
             )}
           </div>
         </section>
-      </div>
+      </CardGrid>
     </div>
   );
 }

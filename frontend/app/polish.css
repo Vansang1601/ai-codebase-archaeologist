@@ -46,7 +46,7 @@
 .workflow-card, .info-card { border:1px solid var(--line); }
 .sections { overflow-x:auto; }
 @media(max-width:700px) { .workspace {width:calc(100% - 24px);} .edit-diff {grid-template-columns:1fr;} .inspector-presets {grid-template-columns:1fr 1fr;} .edit-studio {padding:12px;} }
-@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
 .help-card-header {display:flex;align-items:center;gap:12px;}
 .help-card-header svg {color:var(--accent);}
 .support-band .card-grid.cols-2 {grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -57,3 +57,57 @@
 .graph-tools input {flex:1;min-width:160px;width:auto;}
 .graph-tools select {background:var(--surface);color:var(--text);padding:9px;border:1px solid var(--line);border-radius:8px;}
 @media(max-width:700px){.support-band .card-grid.cols-2 {grid-template-columns:1fr;}.inspector-presets {grid-template-columns:1fr;}}
+
+.overview-summary-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  text-align: start;
+}
+
+@keyframes content-arrive {
+  from { opacity: .72; translate: 0 8px; }
+  to   { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(button, a[href], summary, [role="button"], .zip-upload-area, select) {
+    transition-property: translate, scale, color, background-color, border-color, box-shadow, filter, opacity, outline-offset;
+    transition-duration: 160ms;
+    transition-timing-function: ease-out;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(button:enabled, a[href], summary, .zip-upload-area, select:enabled):not([aria-disabled="true"]):hover {
+      translate: 0 -2px;
+    }
+    svg [role="button"]:hover { filter: brightness(1.16); }
+  }
+
+  :is(button:enabled, a[href], summary, select:enabled, .zip-upload-area):not([aria-disabled="true"]):active {
+    translate: 0 0;
+    scale: .98;
+    transition-duration: 75ms;
+  }
+  :is(button, a[href], summary, select):focus-visible { outline-offset: 4px; }
+  svg [role="button"]:active { filter: brightness(.92); }
+
+  .hero-copy, .hero-layout > figure, .resource-head, .login-layout, .workspace-banner,
+  .workspace .panel, .repo-list, .empty-state, .floating-chat-box, .chat-message,
+  .faq details[open] > p, .edit-result, .inspector-dossier {
+    animation: content-arrive 300ms ease-out;
+  }
+
+  .guide-instructions, .resource-aside, .contact-feature {
+    animation: content-arrive 320ms ease-out;
+  }
+  @supports (animation-timeline: view()) {
+    .guide-instructions, .resource-aside, .contact-feature {
+      animation-timeline: view();
+      animation-range: entry 0px entry 64px;
+      animation-fill-mode: backwards;
+    }
+  }
+}

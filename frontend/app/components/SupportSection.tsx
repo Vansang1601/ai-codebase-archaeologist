@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "./CardGrid";
 import Link from "next/link";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "./Icon";
@@ -176,7 +177,7 @@ export default function SupportSection({ email, phone, github }: { email?: strin
 
         <section className="rs-section" aria-labelledby="support-help">
           <h3 id="support-help" className="block-title">{copy.helpTitle}</h3>
-          <div className="card-grid cols-2">
+          <CardGrid className="card-grid cols-2">
             {copy.help.map(({ icon, title, body, solution }) => (
               <article key={title} className="info-card help-solution-card">
                 <div className="help-card-header">
@@ -190,7 +191,7 @@ export default function SupportSection({ email, phone, github }: { email?: strin
                 </div>
               </article>
             ))}
-          </div>
+          </CardGrid>
         </section>
       </div>
     </section>

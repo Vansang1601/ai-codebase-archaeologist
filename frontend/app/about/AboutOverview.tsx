@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "../components/CardGrid";
 import Link from "next/link";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "../components/Icon";
@@ -92,7 +93,7 @@ export default function AboutOverview() {
 
       <section aria-labelledby="about-features">
         <h3 id="about-features" className="block-title">{copy.featuresTitle}</h3>
-        <div className="card-grid">
+        <CardGrid className="card-grid">
           {copy.features.map(({ icon, title, body }) => (
             <article key={title} className="info-card">
               <Icon name={icon} size={20}/>
@@ -100,7 +101,7 @@ export default function AboutOverview() {
               <p>{body}</p>
             </article>
           ))}
-        </div>
+        </CardGrid>
       </section>
 
 
