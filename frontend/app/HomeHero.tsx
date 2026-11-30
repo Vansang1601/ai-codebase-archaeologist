@@ -14,21 +14,45 @@ export default function HomeHero() {
   const vi = locale === "vi";
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const [importMode, setImportMode] = useState<"url" | "zip">("url");
   const [url, setUrl] = useState("");
+  const [branch, setBranch] = useState("");
+  const [zipFile, setZipFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [createdId, setCreatedId] = useState("");
 
   async function analyze(event: FormEvent) {
     event.preventDefault();
-    if (!url.trim() || busy) return;
+    if (busy) return;
+    if (importMode === "zip") {
+      if (!zipFile) {
+        setError(vi ? "Vui lòng chọn tệp .zip trước khi phân tích." : "Please select a .zip archive first.");
+        return;
+      }
+      setError("");
+      setCreatedId("");
+      setBusy(true);
+      try {
+        const res = await api.uploadZipRepo(zipFile);
+        setCreatedId(res.repository_id);
+        router.push("/repos/" + res.repository_id + "?job=" + encodeURIComponent(res.job_id));
+      } catch (err) {
+        setError(messageOf(err, locale));
+        setBusy(false);
+      }
+      return;
+    }
+    if (!url.trim()) return;
     setError("");
     setCreatedId("");
     setBusy(true);
     try {
-      const repo = await api.createRepo(url.trim());
+      const targetBranch = branch.trim() || undefined;
+      const repo = await api.createRepo(url.trim(), targetBranch);
       setCreatedId(repo.id);
-      const job = await api.sync(repo.id);
+      const job = await api.sync(repo.id, targetBranch);
       router.push("/repos/" + repo.id + "?job=" + encodeURIComponent(job.id));
     } catch (err) {
       setError(messageOf(err, locale));
@@ -40,34 +64,34 @@ export default function HomeHero() {
     {
       num: "01",
       icon: "repository" as const,
-      title: vi ? "Nạp kho mã GitHub" : "Ingest Repository",
+      title: vi ? "Tiếp nhận kho mã & chọn nhánh" : "Repository & Branch Ingestion",
       desc: vi
-        ? "Dán đường dẫn kho mã công khai hoặc chọn ví dụ có sẵn."
-        : "Paste any public repository URL or pick a standard testbed.",
+        ? "Nhập đường dẫn GitHub công khai (hoặc tệp .zip) và chỉ định nhánh cần phân tích."
+        : "Provide a public GitHub URL (or .zip archive) and target branch to index.",
     },
     {
       num: "02",
       icon: "layers" as const,
-      title: vi ? "Bóc tách AST & Lập chỉ mục" : "AST & Git Archaeology",
+      title: vi ? "Quét toàn bộ tệp & bóc tách AST" : "Full Scan & AST Indexing",
       desc: vi
-        ? "Chốt commit SHA, parse cú pháp hàm/lớp và dựng đồ thị phụ thuộc."
-        : "Pin immutable commit SHA, parse AST symbols, and map imports.",
+        ? "Theo dõi tiến độ đọc từng tệp, trích xuất hàm/lớp và dựng đồ thị phụ thuộc."
+        : "Track file-by-file scan progress, parse symbols, and build dependency graphs.",
     },
     {
       num: "03",
       icon: "sparkles" as const,
-      title: vi ? "AI Soi Mã Nguồn Chuyên Sâu" : "AI Deep Code Inspection",
+      title: vi ? "Tổng hợp AI & lịch sử tác giả" : "AI Synthesis & Contributor History",
       desc: vi
-        ? "Giám định kiến trúc, bảo mật, nợ kỹ thuật với trích dẫn bằng chứng."
-        : "Audit architecture, vulnerabilities, and blast radius with verified citations.",
+        ? "Tóm tắt mục tiêu dự án, công nghệ, lịch sử commit theo ngày và đóng góp từng thành viên."
+        : "Summarize project purpose, tech stack, daily commit timeline, and per-author contributions.",
     },
     {
       num: "04",
       icon: "audit" as const,
-      title: vi ? "Thẩm tra & Tái cấu trúc" : "Evidence-Backed Refactor",
+      title: vi ? "Kiểm định, chỉnh sửa & xuất báo cáo" : "Inspect, Refactor & Export .docx",
       desc: vi
-        ? "Mở đúng dòng mã, xem trước bản sửa và xuất patch đã duyệt."
-        : "Jump to highlighted lines, preview a fix and export a reviewed patch.",
+        ? "Đọc mã nguồn kèm trích dẫn dòng, xem trước bản sửa và tải báo cáo kỹ thuật .docx."
+        : "Read source code with line citations, preview edits, and export a .docx report.",
     },
   ];
 
@@ -78,45 +102,126 @@ export default function HomeHero() {
           <div className="hero-copy">
             <div className="hero-badge">
               <Icon name="sparkles" size={14} />
-              <span>{vi ? "NỀN TẢNG AI GIÁM ĐỊNH MÃ NGUỒN" : "EVIDENCE-FIRST CODE ARCHAEOLOGIST"}</span>
+              <span>{vi ? "AI KHẢO CỔ MÃ NGUỒN · BÀN GIAO & KẾ THỪA DỰ ÁN" : "AI CODEBASE ARCHAEOLOGIST · HANDOVER & ONBOARDING"}</span>
             </div>
             <h1>
               {vi
-                ? "Đoạn mã này đến từ đâu? Sửa nó sẽ ảnh hưởng đến đâu?"
-                : "Where did this code come from? What changes if you edit it?"}
+                ? "Phân tích code của người đi trước để hiểu trọn vẹn dự án."
+                : "Analyze legacy & predecessor code to understand the entire project."}
             </h1>
             <p>
               {vi
-                ? "Soi mã nguồn chuyên sâu bằng AI: lần theo cây cú pháp AST, phụ thuộc và bằng chứng tĩnh đến từng dòng mã trong repo GitHub."
-                : "Deep AI codebase inspection: trace AST syntax, dependencies, and immutable evidence down to the exact line of code."}
+                ? "Web sử dụng AI phân tích toàn bộ kho mã của người đi trước: giúp bạn nắm rõ dự án làm về cái gì, có những chức năng chính nào, từng tác giả trước đây đã làm gì, hỗ trợ hỏi đáp Chatbox AI, chỉnh sửa mã nguồn và tải về dự án đã sửa (.zip) hoặc báo cáo (.docx)."
+                : "AI Codebase Archaeologist analyzes your predecessor's repository so you immediately know what the project does, its core features, what each contributor built, edit code safely, and download the edited project (.zip) or .docx report."}
             </p>
 
+            <div className="import-tabs" role="tablist" aria-label={vi ? "Nguồn mã nguồn" : "Source input mode"}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importMode === "url"}
+                className={`import-tab${importMode === "url" ? " active" : ""}`}
+                onClick={() => { setImportMode("url"); setError(""); }}
+              >
+                <Icon name="github" size={15} />
+                {vi ? "URL GitHub" : "GitHub URL"}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importMode === "zip"}
+                className={`import-tab${importMode === "zip" ? " active" : ""}`}
+                onClick={() => { setImportMode("zip"); setError(""); }}
+              >
+                <Icon name="folder" size={15} />
+                {vi ? "Tải lên .zip" : "Upload .zip"}
+              </button>
+            </div>
+
             <form onSubmit={analyze} className="import-form">
-              <label htmlFor="repo-url" className="sr-only">
-                {t.inputLabel}
-              </label>
-              <div className="url-field">
-                <Icon name="github" size={19} />
-                <input
-                  ref={inputRef}
-                  id="repo-url"
-                  type="url"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  maxLength={1000}
-                  placeholder="https://github.com/owner/repo"
-                  value={url}
-                  readOnly={busy}
-                  onChange={(e) => {
-                    setUrl(e.target.value);
-                    setError("");
-                    setCreatedId("");
+              {importMode === "url" ? (
+                <>
+                  <label htmlFor="repo-url" className="sr-only">
+                    {t.inputLabel}
+                  </label>
+                  <div className="url-field">
+                    <Icon name="github" size={19} />
+                    <input
+                      ref={inputRef}
+                      id="repo-url"
+                      type="url"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      maxLength={1000}
+                      placeholder="https://github.com/owner/repo"
+                      value={url}
+                      readOnly={busy}
+                      onChange={(e) => {
+                        setUrl(e.target.value);
+                        setError("");
+                        setCreatedId("");
+                      }}
+                    />
+                  </div>
+                  <div className="branch-select-wrap" style={{ marginTop: 0 }}>
+                    <Icon name="branch" size={15} />
+                    <input
+                      type="text"
+                      aria-label={vi ? "Nhánh (tùy chọn)" : "Branch (optional)"}
+                      placeholder={vi ? "Nhánh (mặc định: main)" : "Branch (default: main)"}
+                      value={branch}
+                      readOnly={busy}
+                      maxLength={120}
+                      onChange={(e) => setBranch(e.target.value)}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        outline: "none",
+                        fontSize: "14px",
+                        width: "160px",
+                        color: "inherit",
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div
+                  className="zip-upload-area"
+                  onClick={() => !busy && zipInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const file = e.dataTransfer.files?.[0];
+                    if (file && file.name.toLowerCase().endsWith(".zip")) {
+                      setZipFile(file);
+                      setError("");
+                    } else if (file) {
+                      setError(vi ? "Chỉ hỗ trợ tệp định dạng .zip" : "Only .zip files are supported.");
+                    }
                   }}
-                />
-              </div>
+                >
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setZipFile(file);
+                      setError("");
+                    }}
+                  />
+                  <Icon name="folder" size={24} />
+                  <p>
+                    {zipFile
+                      ? `${zipFile.name} (${(zipFile.size / 1024 / 1024).toFixed(2)} MB)`
+                      : (vi ? "Kéo thả tệp .zip vào đây hoặc nhấn để chọn tệp" : "Drop a .zip archive here or click to browse")}
+                  </p>
+                </div>
+              )}
               <button className="primary" type="submit" disabled={busy}>
-                {busy ? t.btnAnalyzing : (vi ? "Bắt đầu soi code" : t.btnAnalyze)}
+                {busy ? (vi ? "Đang khởi tạo phân tích..." : t.btnAnalyzing) : (vi ? "Phân tích kho mã" : t.btnAnalyze)}
                 {busy ? <span className="spinner" /> : <Icon name="arrow" size={16} />}
               </button>
             </form>
@@ -157,13 +262,13 @@ export default function HomeHero() {
           <div className="workflow-header">
             <span className="workflow-sub">
               <Icon name="compass" size={14} />
-              {vi ? "QUY TRÌNH XỬ LÝ 4 BƯỚC" : "4-STEP ARCHAEOLOGY WORKFLOW"}
+              {vi ? "QUY TRÌNH PHÂN TÍCH 4 GIAI ĐOẠN" : "4-STAGE ANALYSIS WORKFLOW"}
             </span>
-            <h2>{vi ? "Cách Thức Hoạt Động Của Hệ Thống" : "How Codebase Archaeology Works"}</h2>
+            <h2>{vi ? "Chức năng & Quy trình hoạt động của hệ thống" : "Platform Capabilities & Workflow"}</h2>
             <p className="muted">
               {vi
-                ? "Từ kho mã đến dẫn chứng, phân tích và bản sửa có thể kiểm tra qua 4 giai đoạn."
-                : "From repository to source evidence, analysis and reviewable edits in four stages."}
+                ? "Từ tiếp nhận kho mã đến tổng quan kiến trúc, kiểm định kỹ thuật và xuất báo cáo chuyên sâu."
+                : "From repository ingestion to architecture synthesis, static auditing, and .docx reporting."}
             </p>
           </div>
 

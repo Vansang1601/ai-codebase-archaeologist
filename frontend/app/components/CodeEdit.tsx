@@ -9,7 +9,21 @@ function save(name: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], {type: "text/plain;charset=utf-8"}));
   const a = document.createElement("a"); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export default function CodeEditPanel({id, file, location}: {id: string; file: FileDetail; location: SourceLocation}) {
+export default function CodeEditPanel({
+  id,
+  repoName = "project",
+  file,
+  location,
+  editedFiles = {},
+  onApplyEdit,
+}: {
+  id: string;
+  repoName?: string;
+  file: FileDetail;
+  location: SourceLocation;
+  editedFiles?: Record<string, string>;
+  onApplyEdit?: (path: string, content: string) => void;
+}) {
   const {locale} = useI18n(); const vi = locale === "vi";
   const [start, setStart] = useState(location.line_start || 1);
   const [end, setEnd] = useState(location.line_end || location.line_start || 1);
@@ -19,6 +33,7 @@ export default function CodeEditPanel({id, file, location}: {id: string; file: F
   const [result, setResult] = useState<CodeEdit | null>(null);
   const [inspection, setInspection] = useState<AskResult | null>(null);
   const [applied, setApplied] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const lines = file.content.split(/\r?\n/); const count = lines.length - (file.content.endsWith("\n") ? 1 : 0);
   const valid = Number.isInteger(start) && Number.isInteger(end) && start >= 1 && end >= start && end <= count && end-start < 200;
@@ -42,6 +57,6 @@ export default function CodeEditPanel({id, file, location}: {id: string; file: F
     <div className="edit-actions"><button className="quiet" onClick={inspect} disabled={busy||!valid}><Icon name="inspect" size={16}/>{vi?"Soi đoạn mã đã chọn":"Inspect selected lines"}</button><button className="primary" onClick={preview} disabled={busy||!valid||(!manual&&!instruction.trim())}>{busy?(vi?"Đang xử lý…":"Working…"):(vi?"Xem trước thay đổi":"Preview changes")}</button></div>
     {inspection && <div className="edit-result"><h4>{vi?"Kết quả soi đoạn mã":"Selected code analysis"}</h4><code>{file.path} · L{start}–L{end}</code><p className="dossier-answer">{inspection.answer}</p>{inspection.warnings?.map((w,i)=><p key={i} className="notice caution">{w}</p>)}</div>}
     {error && <p role="alert" className="notice error">{error}</p>}
-    {result && <div className="edit-result"><p className="notice">{result.validation==="python_ast"?(vi?"Đã kiểm tra cú pháp Python; chưa chạy test.":"Python syntax checked; tests not run."):(vi?"Đã kiểm tra phạm vi; chưa kiểm tra cú pháp hoặc chạy test.":"Range checked; syntax and tests not verified.")}</p><div className="edit-diff"><div><h4>{vi?"Trước":"Before"}</h4><pre className="diff-before">{result.before}</pre></div><div><h4>{vi?"Sau":"After"}</h4><pre className="diff-after">{result.after||"∅"}</pre></div></div><div className="edit-actions"><button className="primary" disabled={applied} onClick={()=>{if(window.confirm(vi?"Áp dụng vào bản nháp trong trình duyệt? Không thay đổi GitHub.":"Apply to browser draft? GitHub will not change."))setApplied(true);}}>{vi?"Áp dụng bản nháp":"Apply to draft"}</button><button className="quiet" onClick={()=>{setResult(null);setApplied(false);}}>{vi?"Hủy":"Discard"}</button></div>{applied&&<><p role="status">{vi?"Đã áp dụng vào bản nháp. Tải patch để kiểm tra bằng git apply --check trước khi áp dụng cục bộ.":"Applied to draft. Download patch and run git apply --check before applying locally."}</p><div className="edit-actions"><button className="quiet" onClick={()=>save("archaeologist.patch",result.patch)}>{vi?"Tải patch":"Download patch"}</button><button className="quiet" onClick={()=>save(file.path.split("/").pop()||"source.txt",result.content)}>{vi?"Tải tệp đã sửa":"Download edited file"}</button></div><details><summary>{vi?"Xem toàn bộ bản nháp":"View full draft"}</summary><pre className="edit-selection">{result.content}</pre></details></>}</div>}
+    {result && <div className="edit-result"><p className="notice">{result.validation==="python_ast"?(vi?"Đã kiểm tra cú pháp Python; chưa chạy test.":"Python syntax checked; tests not run."):(vi?"Đã kiểm tra phạm vi; chưa kiểm tra cú pháp hoặc chạy test.":"Range checked; syntax and tests not verified.")}</p><div className="edit-diff"><div><h4>{vi?"Trước":"Before"}</h4><pre className="diff-before">{result.before}</pre></div><div><h4>{vi?"Sau":"After"}</h4><pre className="diff-after">{result.after||"∅"}</pre></div></div><div className="edit-actions"><button className="primary" disabled={applied} onClick={()=>{if(window.confirm(vi?"Áp dụng vào bản nháp dự án? Không thay đổi GitHub.":"Apply to project draft? GitHub will not change.")){setApplied(true);onApplyEdit?.(file.path,result.content);}}}>{vi?"Áp dụng vào dự án":"Apply to project"}</button><button className="quiet" onClick={()=>{setResult(null);setApplied(false);}}>{vi?"Hủy":"Discard"}</button></div>{applied&&<><p role="status">{vi?"Đã lưu thay đổi vào bản nháp dự án. Bạn có thể tải tệp lẻ, patch hoặc tải toàn bộ dự án đã chỉnh sửa (.zip).":"Saved to project draft. You can download the patch, edited file, or full edited project (.zip)."}</p><div className="edit-actions"><button className="primary" disabled={downloadingZip} onClick={async()=>{setDownloadingZip(true);setError("");try{await api.downloadEditedZip(id,{...editedFiles,[file.path]:result.content},repoName);}catch(e){setError(messageOf(e,locale));}finally{setDownloadingZip(false);}}}>{downloadingZip?(vi?"Đang nén .zip...":"Zipping..."):(vi?"Tải toàn bộ dự án đã sửa (.zip)":"Download edited project (.zip)")}</button><button className="quiet" onClick={()=>save("archaeologist.patch",result.patch)}>{vi?"Tải patch":"Download patch"}</button><button className="quiet" onClick={()=>save(file.path.split("/").pop()||"source.txt",result.content)}>{vi?"Tải tệp đã sửa":"Download edited file"}</button></div><details><summary>{vi?"Xem toàn bộ bản nháp":"View full draft"}</summary><pre className="edit-selection">{result.content}</pre></details></>}</div>}
   </section>;
 }

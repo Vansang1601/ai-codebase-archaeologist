@@ -46,6 +46,14 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showApiConfig, setShowApiConfig] = useState(false);
+  const [llmConnected, setLlmConnected] = useState(false);
+  const [llmModelLabel, setLlmModelLabel] = useState("");
+  const [apiBaseUrl, setApiBaseUrl] = useState("https://generativelanguage.googleapis.com/v1beta/openai");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [apiModelInput, setApiModelInput] = useState("gemini-2.5-flash");
+  const [apiBusy, setApiBusy] = useState(false);
+  const [apiMsg, setApiMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -63,10 +71,46 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
   }, [messages, busy, isOpen]);
 
   useEffect(() => {
-    if (isOpen) inputRef.current?.focus();
-    else if (wasOpen.current) triggerRef.current?.focus();
+    if (isOpen) {
+      inputRef.current?.focus();
+      api.llmStatus()
+        .then((s) => {
+          setLlmConnected(s.configured);
+          setLlmModelLabel(s.model || "");
+          if (s.base_url) setApiBaseUrl(s.base_url);
+          if (s.model) setApiModelInput(s.model);
+        })
+        .catch(() => {});
+    } else if (wasOpen.current) triggerRef.current?.focus();
     wasOpen.current = isOpen;
   }, [isOpen]);
+
+  async function saveApiConfig(e: FormEvent) {
+    e.preventDefault();
+    if (apiBusy) return;
+    setApiBusy(true);
+    setApiMsg(null);
+    try {
+      const res = await api.configureLlm({
+        base_url: apiBaseUrl.trim(),
+        api_key: apiKeyInput.trim(),
+        model: apiModelInput.trim(),
+        test: true,
+      });
+      setLlmConnected(true);
+      setLlmModelLabel(res.model);
+      setApiKeyInput("");
+      setApiMsg({
+        ok: true,
+        text: isVi ? `Kết nối API thành công (${res.model})!` : `Connected to ${res.model}!`,
+      });
+    } catch (err) {
+      setLlmConnected(false);
+      setApiMsg({ ok: false, text: messageOf(err, locale) });
+    } finally {
+      setApiBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -76,6 +120,19 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [isOpen, onToggle]);
+
+  useEffect(() => {
+    function onExternalAsk(ev: Event) {
+      const custom = ev as CustomEvent<{ repoId?: string; prompt?: string }>;
+      const prompt = custom.detail?.prompt;
+      if (!prompt || !repo || !ready) return;
+      if (custom.detail?.repoId && custom.detail.repoId !== repo.id) return;
+      onToggle(true);
+      void handleSend(prompt);
+    }
+    window.addEventListener("archaeologist:ask", onExternalAsk);
+    return () => window.removeEventListener("archaeologist:ask", onExternalAsk);
+  });
 
   async function handleSend(qText?: string) {
     const textToSend = (qText || question).trim();
@@ -146,21 +203,30 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
 
   return (
     <div className="floating-chat-container">
-      {/* Floating Trigger Button */}
+      {/* Floating Trigger Button – redesigned AI chatbot icon */}
       {!isOpen && (
         <button
           type="button"
           className="floating-chat-trigger"
           ref={triggerRef}
           aria-haspopup="dialog"
-          aria-label={isVi ? "Mở công cụ tra cứu mã nguồn" : "Open code lookup"}
-          title={isVi ? "Tra cứu mã nguồn" : "Code lookup"}
+          aria-label={isVi ? "Mở AI tra cứu mã nguồn" : "Open AI code assistant"}
+          title={isVi ? "AI Giám định mã nguồn" : "AI Code Inspector"}
           onClick={() => onToggle(true)}
         >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="7.5" />
-            <path d="m16 16 4.5 4.5" />
-            <path d="m8.5 8.5-2 2 2 2m4-4 2 2-2 2" />
+          {/* Layered: hexagon chip + robot face */}
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+            {/* Hexagon chip body */}
+            <polygon points="13,2 22.5,7 22.5,19 13,24 3.5,19 3.5,7" fill="var(--brand)" opacity=".18" />
+            <polygon points="13,2 22.5,7 22.5,19 13,24 3.5,19 3.5,7" fill="none" stroke="var(--brand)" strokeWidth="1.4" />
+            {/* Eyes */}
+            <rect x="8.5" y="10" width="3" height="3" rx="1" fill="var(--brand)" />
+            <rect x="14.5" y="10" width="3" height="3" rx="1" fill="var(--brand)" />
+            {/* Mouth / data bar */}
+            <rect x="9" y="15" width="8" height="1.6" rx="0.8" fill="var(--brand)" opacity=".7" />
+            {/* Antenna */}
+            <line x1="13" y1="2" x2="13" y2="5.5" stroke="var(--brand)" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="13" cy="1.2" r="1.1" fill="var(--brand)" />
           </svg>
         </button>
       )}
@@ -172,10 +238,22 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
           <div className="chat-box-header">
             <div className="chat-header-title">
               <span className="chat-status-dot" aria-hidden="true" />
-              <strong>{isVi ? "AI Code Inspector" : "AI Code Inspector"}</strong>
-              {shortSha && <span className="chat-sha-badge">SHA: {shortSha}</span>}
+              <strong>{isVi ? "Trợ lý AI Codebase" : "AI Codebase Assistant"}</strong>
+              {llmConnected ? (
+                <span className="chat-sha-badge" title={llmModelLabel}>{llmModelLabel || "API ON"}</span>
+              ) : shortSha ? (
+                <span className="chat-sha-badge">SHA: {shortSha}</span>
+              ) : null}
             </div>
             <div className="chat-header-actions">
+              <button
+                type="button"
+                className="chat-icon-btn"
+                onClick={() => { setShowApiConfig((v) => !v); setApiMsg(null); }}
+                title={isVi ? "Kết nối API cho Chatbox" : "Configure Chatbox API"}
+              >
+                <Icon name="key" size={14} />
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -202,6 +280,50 @@ export default function FloatingChat({ repo, repos = [], signedIn = false, onSel
               </button>
             </div>
           </div>
+
+          {showApiConfig && (
+            <form onSubmit={saveApiConfig} className="chat-api-panel">
+              <div className="chat-api-head">
+                <strong>{isVi ? "Kết nối API cho Chatbox AI" : "Chatbox LLM API Connection"}</strong>
+                <div className="chat-api-presets">
+                  <button type="button" onClick={() => { setApiBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai"); setApiModelInput("gemini-2.5-flash"); }}>Gemini</button>
+                  <button type="button" onClick={() => { setApiBaseUrl("https://api.openai.com/v1"); setApiModelInput("gpt-4o-mini"); }}>OpenAI</button>
+                  <button type="button" onClick={() => { setApiBaseUrl("http://host.docker.internal:11434/v1"); setApiModelInput("qwen2.5-coder:7b"); }}>Local/Ollama</button>
+                </div>
+              </div>
+              <input
+                type="url"
+                required
+                placeholder="Base URL"
+                value={apiBaseUrl}
+                onChange={(e) => setApiBaseUrl(e.target.value)}
+              />
+              <input
+                type="password"
+                required
+                placeholder={isVi ? "Dán API Key (AIza... hoặc sk-...)" : "Paste API Key"}
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+              />
+              <div className="chat-api-row">
+                <input
+                  type="text"
+                  required
+                  placeholder="Model (vd: gemini-2.5-flash)"
+                  value={apiModelInput}
+                  onChange={(e) => setApiModelInput(e.target.value)}
+                />
+                <button type="submit" className="primary" disabled={apiBusy}>
+                  {apiBusy ? <span className="spinner" /> : (isVi ? "Kết nối" : "Connect")}
+                </button>
+              </div>
+              {apiMsg && (
+                <p className={apiMsg.ok ? "notice" : "notice error"} style={{ margin: 0, fontSize: 12 }}>
+                  {apiMsg.text}
+                </p>
+              )}
+            </form>
+          )}
 
           {repo && (
             <div className="chat-repo-bar">

@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, type JobInfo, type SourceLocation, type Repo } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
-import { Files, Findings, Graph, Overview, PullRequests, Timeline, Ask } from "../../components/RepoPanels";
+import { Findings, Overview, Timeline, Ask, Contributors } from "../../components/RepoPanels";
 import Icon from "../../components/Icon";
 import StrataFigure from "../../components/StrataFigure";
 import { useChat } from "../../components/ChatProvider";
@@ -26,9 +26,27 @@ function Workspace({ id }: { id: string }) {
   const { setOpen: setChatOpen, setWorkspace, pending, setPending } = chat;
   const [location, setLocation] = useState<SourceLocation | null>(null);
   const [cited, setCited] = useState<SourceLocation[]>([]);
-  const openSource = useCallback((source:SourceLocation) => {
+  const [editedFiles, setEditedFiles] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`arch_edits_${id}`);
+      if (raw) setEditedFiles(JSON.parse(raw));
+    } catch { }
+  }, [id]);
+
+  const handleApplyEdit = useCallback((path: string, content: string) => {
+    setEditedFiles((prev) => {
+      const next = { ...prev, [path]: content };
+      try {
+        localStorage.setItem(`arch_edits_${id}`, JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+  }, [id]);
+  const openSource = useCallback((source: SourceLocation) => {
     setLocation(source);
-    setTab(1);
+    setTab(0);
     setChatOpen(false);
   }, [setChatOpen]);
 
@@ -44,7 +62,7 @@ function Workspace({ id }: { id: string }) {
     if (!pending || pending.repoId !== id || !repo?.snapshot) return;
     setLocation(pending.source);
     setCited(pending.cited);
-    setTab(1);
+    setTab(0);
     setPending(null);
   }, [pending, id, repo, setPending]);
   const [revision, setRevision] = useState(0);
@@ -53,13 +71,11 @@ function Workspace({ id }: { id: string }) {
   const [error, setError] = useState("");
 
   const tabDefs = [
-    { label: t.tabOverview, Component: Overview, icon: "overview" },
-    { label: t.tabFiles, Component: Files, icon: "file" },
-    { label: vi ? "AI Soi Code" : "AI Inspector", Component: Ask, icon: "inspect" },
+    { label: vi ? "Tổng quan & Mã nguồn" : "Overview & Code", Component: Overview, icon: "overview" },
+    { label: vi ? "Phân tích AI" : "AI Inspector", Component: Ask, icon: "inspect" },
     { label: t.tabTimeline, Component: Timeline, icon: "clock" },
-    { label: t.tabGraph, Component: Graph, icon: "graph" },
     { label: t.tabFindings, Component: Findings, icon: "audit" },
-    { label: t.tabPulls, Component: PullRequests, icon: "branch" },
+    { label: vi ? "Người đóng góp" : "Contributors", Component: Contributors, icon: "user" },
   ] as const;
 
   useEffect(() => {
@@ -138,7 +154,7 @@ function Workspace({ id }: { id: string }) {
 
   const backLink = (
     <Link className="crumb" href={fromLibrary ? "/library" : "/#analyze"}>
-      <Icon name="back" size={15}/>{fromLibrary ? t.navLibrary : t.navHome}
+      <Icon name="back" size={15} />{fromLibrary ? t.navLibrary : t.navHome}
     </Link>
   );
 
@@ -155,21 +171,38 @@ function Workspace({ id }: { id: string }) {
   const busy = sending || ongoing(job?.status) || ongoing(repo.status);
   const phaseLabel = job ? (t.phases as Record<string, string>)[job.phase] || job.phase : "";
 
+  // File progress pill
+  const jobAny = job as any;
+  const filesProcessed: number | undefined = jobAny?.files_processed;
+  const filesTotal: number | undefined = jobAny?.files_total;
+  const showFilePill = ongoing(job?.status) && filesTotal && filesTotal > 0;
+
   return (
     <div className="wrap workspace">
       {backLink}
       <div className="workspace-banner">
         <div className="repo-head">
           <div>
-            <span className="owner"><Icon name="repository" size={17}/>{repo.owner} /</span>
+            <span className="owner"><Icon name="repository" size={17} />{repo.owner} /</span>
             <h1>{repo.name}</h1>
           </div>
           <div className="repo-actions">
             <button className="quiet" disabled={busy} onClick={sync} title={vi ? "Đồng bộ lại" : "Resync"}>
-              <Icon name="refresh" size={15}/>{busy ? t.btnResyncing : t.btnResync}
+              <Icon name="refresh" size={15} />{busy ? t.btnResyncing : t.btnResync}
             </button>
+            {/* Export docx — hiện sau khi có snapshot */}
+            {repo.snapshot && (
+              <a
+                href={api.exportDocx(id)}
+                download="report.docx"
+                className="quiet export-docx-btn"
+                title={vi ? "Tải báo cáo .docx" : "Download .docx report"}
+              >
+                📄 {vi ? "Xuất .docx" : "Export .docx"}
+              </a>
+            )}
             <button className="quiet danger-link" disabled={deleting || busy} onClick={handleDeleteRepo} title={vi ? "Xóa kho" : "Delete repository"}>
-              {deleting ? <span className="spinner"/> : (vi ? "Xóa kho" : "Delete")}
+              {deleting ? <span className="spinner" /> : (vi ? "Xóa kho" : "Delete")}
             </button>
           </div>
         </div>
@@ -183,18 +216,27 @@ function Workspace({ id }: { id: string }) {
 
       {job && (ongoing(job.status) || job.status === "failed") && (
         <div className="job-section">
-        <StrataFigure expanded={ongoing(job.status)} phase={job.phase}/>
-        <div className="job" role="status">
-          <div>
-            <strong>{phaseLabel}</strong>
-            <span>{job.progress}%</span>
+          <StrataFigure expanded={ongoing(job.status)} phase={job.phase} />
+          <div className="job" role="status">
+            <div>
+              <strong>{phaseLabel}</strong>
+              {/* File progress pill */}
+              {showFilePill ? (
+                <span className="file-progress-pill">
+                  <span className="spinner" />
+                  {vi ? `Đã đọc ${filesProcessed ?? 0} / ${filesTotal} tệp` : `Read ${filesProcessed ?? 0} / ${filesTotal} files`}
+                </span>
+              ) : (
+                <span>{job.progress}%</span>
+              )}
+            </div>
+            <progress value={job.progress} max={100} aria-label={vi ? "Tiến độ phân tích" : "Indexing progress"} />
+            {job.error && <p className="notice error">{job.error}</p>}
           </div>
-          <progress value={job.progress} max={100} aria-label={vi ? "Tiến độ phân tích" : "Indexing progress"} />
-          {job.error && <p className="notice error">{job.error}</p>}
-        </div></div>
+        </div>
       )}
 
-      {job?.phase==="snapshot_reused" && <p className="notice" role="status">{vi ? "Commit này đã được phân tích. Đang hiển thị kết quả đã lưu." : "This commit has already been indexed. Showing its saved results."}</p>}
+      {job?.phase === "snapshot_reused" && <p className="notice" role="status">{vi ? "Commit này đã được phân tích. Đang hiển thị kết quả đã lưu." : "This commit has already been indexed. Showing its saved results."}</p>}
       {repo.snapshot ? (
         <>
           <div className="sections-container">
@@ -206,14 +248,13 @@ function Workspace({ id }: { id: string }) {
                   aria-current={i === tab ? "page" : undefined}
                   onClick={() => setTab(i)}
                 >
-                  <Icon name={def.icon} size={16}/>{def.label}
+                  <Icon name={def.icon} size={16} />{def.label}
                 </button>
               ))}
             </nav>
-
           </div>
-          <div hidden={tab !== 2}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource}/></div>
-          {tab !== 2 && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} />}
+          <div hidden={tab !== 1}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} /></div>
+          {tab !== 1 && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} editedFiles={editedFiles} onApplyEdit={handleApplyEdit} />}
         </>
       ) : (
         <div className="panel">

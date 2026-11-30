@@ -5,17 +5,17 @@ import json
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from .config import get_settings
 from .database import Base, engine, get_db
-from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, PullRequest, Chunk
+from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk
 from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest
 from .security import canonicalize_github_url, RepositoryUrlError
-from .retrieval import retrieve, evidence_url, latest_snapshot
-from .llm import synthesize, propose_edit, provider_error
+from .retrieval import retrieve, evidence_url, latest_snapshot, hash_vector
+from .llm import synthesize, propose_edit, provider_error, get_llm_status, set_runtime_llm_config, complete
 from .code_edit import prepare_edit
 from .auth import get_current_user, get_current_user_optional, get_user_tenant_id, require_repo_access, require_job_access
 from .auth_models import User, Tenant, TenantMember, AuthAccount, GitHubInstallation, AuthSession, AuthAuditLog  # ensure tables are registered
@@ -27,6 +27,16 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        for stmt in (
+            "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS files_processed INTEGER DEFAULT 0",
+            "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS files_total INTEGER DEFAULT 0",
+            "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS summary_json TEXT",
+        ):
+            try:
+                conn.execute(text(stmt))
+            except Exception:
+                pass
     yield
 
 
@@ -52,6 +62,30 @@ app.include_router(auth_router)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/llm/status")
+def llm_status():
+    return get_llm_status()
+
+
+@app.post("/api/llm/config")
+async def configure_llm(request: Request):
+    body = await request.json()
+    base_url = str(body.get("base_url") or "").strip()
+    api_key = str(body.get("api_key") or "").strip()
+    model = str(body.get("model") or "").strip()
+    test_conn = bool(body.get("test", True))
+    if not base_url or not api_key or not model:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập đầy đủ Base URL, API Key và Model.")
+    set_runtime_llm_config(base_url, api_key, model)
+    if test_conn:
+        try:
+            reply = complete([{"role": "user", "content": "Reply with OK"}])
+            return {"status": "connected", "reply": reply[:60], **get_llm_status()}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=provider_error(exc)) from exc
+    return {"status": "saved", **get_llm_status()}
 
 
 @app.get("/api/repos")
@@ -138,6 +172,189 @@ def _queue_repo_sync(db: Session, repo: Repository, requested_ref: str | None = 
     db.commit()
     db.refresh(job)
     return job
+
+
+@app.post("/api/repos/upload-zip")
+async def upload_zip_repository(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    import io
+    import re as _re
+    import urllib.parse
+    import uuid
+    import zipfile
+
+    raw_bytes = await request.body()
+    raw_name = request.headers.get("x-filename", "uploaded-project.zip")
+    filename = urllib.parse.unquote(raw_name)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Empty .zip file")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Invalid .zip archive")
+
+    skip_dirs = {
+        "node_modules", ".git", "dist", "build", ".next", "__pycache__",
+        "venv", ".venv", ".idea", ".vscode", "target", "vendor", "coverage",
+    }
+    skip_exts = {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3",
+        ".woff", ".woff2", ".ttf", ".eot", ".pdf", ".zip", ".tar", ".gz",
+        ".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".jar", ".lock",
+    }
+    ext_lang = {
+        ".py": "python", ".ts": "typescript", ".tsx": "typescript", ".js": "javascript",
+        ".jsx": "javascript", ".html": "html", ".htm": "html", ".css": "css",
+        ".scss": "css", ".json": "json", ".md": "markdown", ".sql": "sql",
+        ".yml": "yaml", ".yaml": "yaml", ".vue": "vue", ".go": "go",
+        ".rs": "rust", ".java": "java", ".php": "php", ".rb": "ruby",
+        ".sh": "shell", ".txt": "text",
+    }
+
+    candidates: list[tuple[str, bytes]] = []
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        norm = info.filename.replace("\\", "/").lstrip("./")
+        parts = [p for p in norm.split("/") if p]
+        if not parts or any(p in skip_dirs for p in parts):
+            continue
+        low = norm.lower()
+        if any(low.endswith(ext) for ext in skip_exts):
+            continue
+        if info.file_size > 512_000:
+            continue
+        try:
+            data = zf.read(info)
+        except Exception:
+            continue
+        if b"\x00" in data[:4096]:
+            continue
+        candidates.append((norm, data))
+        if len(candidates) >= 1200:
+            break
+
+    if not candidates:
+        raise HTTPException(status_code=400, detail="No readable source files found in .zip archive")
+
+    # Strip common root folder (e.g. "MyProject-main/...") if all entries share it
+    first_parts = {p.split("/", 1)[0] for p, _ in candidates if "/" in p}
+    if len(first_parts) == 1 and all("/" in p for p, _ in candidates):
+        prefix = next(iter(first_parts)) + "/"
+        candidates = [(p[len(prefix):], d) for p, d in candidates if p.startswith(prefix)]
+
+    base_name = (filename or "uploaded-project").rsplit(".", 1)[0]
+    safe_name = _re.sub(r"[^A-Za-z0-9._-]+", "-", base_name).strip("-") or "uploaded-project"
+    short_uid = uuid.uuid4().hex[:8]
+    tenant_id = get_user_tenant_id(db, user) if user is not None else None
+    sha = hashlib.sha256(raw_bytes[:2_000_000]).hexdigest()[:40]
+
+    repo = Repository(
+        tenant_id=tenant_id,
+        canonical_url=f"zip://local/{safe_name}-{short_uid}",
+        owner="local-zip",
+        name=safe_name[:200],
+        default_branch="zip-upload",
+        status="ready",
+    )
+    db.add(repo)
+    db.flush()
+
+    snapshot = Snapshot(
+        repository_id=repo.id,
+        commit_sha=sha,
+        branch="zip-upload",
+        status="ready",
+    )
+    db.add(snapshot)
+    db.flush()
+
+    sym_re = _re.compile(
+        r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        _re.M,
+    )
+    total_symbols = 0
+    total_chunks = 0
+
+    for path, data in candidates:
+        text_content = data.decode("utf-8", errors="replace")
+        lines = text_content.splitlines()
+        ext = "." + path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        lang = ext_lang.get(ext, "text")
+        c_hash = hashlib.sha256(data).hexdigest()
+
+        cf = CodeFile(
+            snapshot_id=snapshot.id,
+            path=path[:1000],
+            language=lang,
+            size_bytes=len(data),
+            line_count=len(lines),
+            content_hash=c_hash,
+            content=text_content,
+        )
+        db.add(cf)
+        db.flush()
+
+        for m in sym_re.finditer(text_content):
+            line_no = text_content[:m.start()].count("\n") + 1
+            sym_name = m.group(1)[:500]
+            db.add(Symbol(
+                file_id=cf.id,
+                snapshot_id=snapshot.id,
+                kind="symbol",
+                name=sym_name,
+                qualified_name=f"{path}:{sym_name}"[:1000],
+                line_start=line_no,
+                line_end=min(len(lines) or 1, line_no + 20),
+            ))
+            total_symbols += 1
+
+        step = 80
+        for start_idx in range(0, max(1, len(lines)), step):
+            chunk_lines = lines[start_idx:start_idx + step]
+            chunk_txt = "\n".join(chunk_lines) or path
+            vec = hash_vector(chunk_txt)
+            db.add(Chunk(
+                snapshot_id=snapshot.id,
+                file_id=cf.id,
+                path=path[:1000],
+                symbol_name=None,
+                line_start=start_idx + 1,
+                line_end=start_idx + len(chunk_lines),
+                content_hash=hashlib.sha256(chunk_txt.encode("utf-8", errors="replace")).hexdigest(),
+                content=chunk_txt,
+                vector_json=json.dumps(vec),
+            ))
+            total_chunks += 1
+
+    snapshot.file_count = len(candidates)
+    snapshot.symbol_count = total_symbols
+    snapshot.chunk_count = total_chunks
+
+    job = AnalysisJob(
+        repository_id=repo.id,
+        tenant_id=tenant_id,
+        requested_ref="zip-upload",
+        status="completed",
+        phase="completed",
+        progress=100,
+        files_processed=len(candidates),
+        files_total=len(candidates),
+        snapshot_id=snapshot.id,
+    )
+    db.add(job)
+    db.commit()
+
+    return {
+        "repository_id": repo.id,
+        "job_id": job.id,
+        "file_count": len(candidates),
+        "symbol_count": total_symbols,
+    }
 
 
 @app.post("/api/repos/{repo_id}/sync")
@@ -232,6 +449,564 @@ def get_file(repo_id: str, path: str = Query(min_length=1, max_length=1000), com
         "line_count": row.line_count,
         "commit_sha": snapshot.commit_sha,
     }
+
+
+@app.get("/api/repos/{repo_id}/summary")
+def repo_summary(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snapshot = _read_snapshot(db, repo_id, None)
+
+    files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all())
+    lang_counts: dict[str, int] = {}
+    dir_counts: dict[str, int] = {}
+    readme_text = ""
+    tech_stack: set[str] = set()
+    key_files: list[str] = []
+    package_deps: list[str] = []
+    tech_categories: dict[str, list[str]] = {
+        "frontend": [],
+        "mobile_desktop": [],
+        "backend": [],
+        "database": [],
+        "devops_testing": [],
+    }
+
+    def _add_cat(cat: str, name: str):
+        tech_stack.add(name)
+        if name not in tech_categories[cat]:
+            tech_categories[cat].append(name)
+
+    for f in files:
+        l = (f.language or "other").strip()
+        if l and l != "unknown":
+            lang_counts[l] = lang_counts.get(l, 0) + 1
+        parts = f.path.split("/")
+        if len(parts) > 1:
+            dir_counts[parts[0]] = dir_counts.get(parts[0], 0) + 1
+        lower = f.path.lower()
+        if lower in ("readme.md", "readme.rst", "readme.txt") and not readme_text:
+            readme_text = (f.content or "")[:1500]
+        if lower.endswith((
+            "package.json", "requirements.txt", "pyproject.toml", "dockerfile",
+            "docker-compose.yml", "go.mod", "cargo.toml", "pubspec.yaml", "androidmanifest.xml",
+        )):
+            key_files.append(f.path)
+            content_low = (f.content or "").lower()
+            import re as _re_kw
+            for kw, label, cat in (
+                ("next", "Next.js", "frontend"),
+                ("react-native", "React Native", "mobile_desktop"),
+                ("expo", "Expo", "mobile_desktop"),
+                ("flutter", "Flutter", "mobile_desktop"),
+                ("electron", "Electron", "mobile_desktop"),
+                ("tauri", "Tauri", "mobile_desktop"),
+                ("react", "React", "frontend"),
+                ("vue", "Vue.js", "frontend"),
+                ("angular", "Angular", "frontend"),
+                ("svelte", "Svelte", "frontend"),
+                ("vite", "Vite", "frontend"),
+                ("tailwind", "Tailwind CSS", "frontend"),
+                ("typescript", "TypeScript", "frontend"),
+                ("fastapi", "FastAPI", "backend"),
+                ("django", "Django", "backend"),
+                ("flask", "Flask", "backend"),
+                ("express", "Express.js", "backend"),
+                ("nestjs", "NestJS", "backend"),
+                ("uvicorn", "Uvicorn", "backend"),
+                ("pydantic", "Pydantic", "backend"),
+                ("sqlalchemy", "SQLAlchemy", "database"),
+                ("prisma", "Prisma", "database"),
+                ("mongoose", "Mongoose", "database"),
+                ("postgres", "PostgreSQL", "database"),
+                ("mysql", "MySQL", "database"),
+                ("sqlite", "SQLite", "database"),
+                ("redis", "Redis", "database"),
+                ("pytest", "Pytest", "devops_testing"),
+                ("jest", "Jest", "devops_testing"),
+                ("vitest", "Vitest", "devops_testing"),
+                ("docker", "Docker", "devops_testing"),
+            ):
+                if _re_kw.search(rf'(?:^|[^a-z0-9]){_re_kw.escape(kw)}(?:[^a-z0-9]|$)', content_low):
+                    _add_cat(cat, label)
+
+            if lower.endswith("package.json"):
+                try:
+                    pkg = json.loads(f.content or "{}")
+                    for dep_key in ("dependencies", "devDependencies"):
+                        for dep_name in (pkg.get(dep_key) or {}).keys():
+                            if dep_name not in package_deps:
+                                package_deps.append(dep_name)
+                except Exception:
+                    pass
+            elif lower.endswith("requirements.txt"):
+                for line in (f.content or "").splitlines():
+                    ln = line.strip().split("==")[0].split(">=")[0].split("<=")[0].split("[")[0].strip()
+                    if ln and not ln.startswith("#") and ln not in package_deps:
+                        package_deps.append(ln)
+
+    total_lang_files = sum(v for k, v in lang_counts.items() if k.lower() != "text") or sum(lang_counts.values()) or 1
+    lang_display = {
+        "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript",
+        "html": "HTML", "css": "CSS", "sql": "SQL", "markdown": "Markdown",
+        "json": "JSON", "yaml": "YAML", "go": "Go", "rust": "Rust", "java": "Java",
+        "vue": "Vue", "dart": "Dart", "kotlin": "Kotlin", "swift": "Swift", "shell": "Shell",
+    }
+    filtered_langs = [(k, v) for k, v in lang_counts.items() if k.lower() != "text"] or list(lang_counts.items())
+    top_langs = sorted(filtered_langs, key=lambda x: x[1], reverse=True)[:6]
+    languages_out = [
+        {"name": lang_display.get(k.lower(), k.capitalize()), "files": v, "percent": round((v * 100.0) / total_lang_files, 1)}
+        for k, v in top_langs
+    ]
+    tech_lower_seen = {t.lower() for t in tech_stack}
+    for l_name, _ in top_langs[:3]:
+        disp = lang_display.get(l_name.lower(), l_name.capitalize())
+        if l_name.lower() in ("python", "typescript", "javascript", "go", "rust", "java", "sql", "dart", "kotlin", "swift"):
+            if disp.lower() not in tech_lower_seen:
+                tech_stack.add(disp)
+                tech_lower_seen.add(disp.lower())
+
+    top_dirs = sorted(dir_counts.items(), key=lambda x: x[1], reverse=True)[:8]
+    symbols = list(db.scalars(select(Symbol).where(Symbol.snapshot_id == snapshot.id).limit(40)).all())
+    symbol_names = [s.name for s in symbols[:12]]
+
+    # Extract concrete features / endpoints / pages from scanned files
+    import re as _re
+    detected_features: list[str] = []
+    ui_pages: list[dict] = []
+    api_endpoints: list[str] = []
+    has_html_pages = False
+    for f in files:
+        content = f.content or ""
+        for m in _re.finditer(r'@(?:app|router)\.(get|post|put|patch|delete)\(\s*["\']([^"\']+)["\']', content):
+            ep = f"{m.group(1).upper()} {m.group(2)}"
+            if ep not in api_endpoints:
+                api_endpoints.append(ep)
+            detected_features.append(f"API {ep}")
+        for m in _re.finditer(r'(?:app|router)\.(get|post|put|patch|delete)\(\s*["\']([^"\']+)["\']', content):
+            ep = f"{m.group(1).upper()} {m.group(2)}"
+            if ep not in api_endpoints:
+                api_endpoints.append(ep)
+            detected_features.append(f"API {ep}")
+        if f.path.endswith(("page.tsx", "page.jsx", "page.ts", "page.js")):
+            route = "/" + _re.sub(r"^(?:frontend/)?(?:src/)?app/", "", f.path)
+            route = _re.sub(r"/?page\.(tsx|jsx|ts|js)$", "", route) or "/"
+            if not route.startswith("/"):
+                route = "/" + route
+            ui_pages.append({"route": route, "file_path": f.path})
+            detected_features.append(f"Trang giao diện {route}")
+        elif f.path.endswith(".html") and "node_modules" not in f.path:
+            has_html_pages = True
+            route = "/" + f.path.split("/")[-1]
+            ui_pages.append({"route": route, "file_path": f.path})
+            detected_features.append(f"Trang web {route}")
+    if not detected_features and symbol_names:
+        detected_features = [f"Module / hàm `{name}`" for name in symbol_names[:8]]
+    detected_features = list(dict.fromkeys(detected_features))[:16]
+
+    # Classify whether this is Web, Mobile App, Desktop App, Backend API, or Library/CLI
+    is_vi = lang != "en"
+    if tech_categories["mobile_desktop"]:
+        if any(x in tech_categories["mobile_desktop"] for x in ("Flutter", "React Native", "Expo")):
+            app_kind = "mobile"
+            app_kind_label = "Ứng dụng Di động (Mobile App)" if is_vi else "Mobile Application"
+        else:
+            app_kind = "desktop"
+            app_kind_label = "Ứng dụng Desktop" if is_vi else "Desktop Application"
+    elif ui_pages or has_html_pages or tech_categories["frontend"]:
+        if api_endpoints or tech_categories["backend"]:
+            app_kind = "web_fullstack"
+            app_kind_label = "Ứng dụng Web (Fullstack: Frontend + Backend)" if is_vi else "Fullstack Web Application"
+        else:
+            app_kind = "web_frontend"
+            app_kind_label = "Ứng dụng Web (Frontend / Static)" if is_vi else "Frontend / Static Web Application"
+    elif api_endpoints or tech_categories["backend"]:
+        app_kind = "backend_api"
+        app_kind_label = "Dịch vụ Backend API" if is_vi else "Backend API Service"
+    else:
+        app_kind = "library"
+        app_kind_label = "Thư viện / Công cụ CLI" if is_vi else "Library / CLI Tool"
+
+    # Summarize previous contributors' work
+    commits = list(
+        db.scalars(
+            select(CommitRecord)
+            .where(CommitRecord.repository_id == repo_id)
+            .order_by(CommitRecord.committed_at.desc().nullslast())
+            .limit(80)
+        ).all()
+    )
+    author_map: dict[str, dict] = {}
+    for c in commits:
+        name = c.author_name or "Unknown"
+        entry = author_map.setdefault(name, {"name": name, "commits": 0, "latest_msg": c.message or ""})
+        entry["commits"] += 1
+    previous_work = sorted(author_map.values(), key=lambda x: x["commits"], reverse=True)[:5]
+
+    is_vi = lang != "en"
+    clean_readme = _re.sub(r"<[^>]+>", " ", readme_text)
+    clean_readme = _re.sub(r"`([^`]+)`", r"\1", clean_readme)
+    readme_lines = [
+        _re.sub(r"\s+", " ", ln).strip()
+        for ln in clean_readme.splitlines()
+        if ln.strip() and not ln.strip().startswith(("#", "![", "[![", ">", "---", "==="))
+    ]
+    readme_lead = " ".join(ln for ln in readme_lines if len(ln) > 20)[:320]
+    if len(readme_lead) >= 315 and "." in readme_lead:
+        readme_lead = readme_lead[: readme_lead.rfind(".") + 1]
+
+    what_it_does = readme_lead or (
+        f"Dự án {repo.owner}/{repo.name} được xây dựng trên nền tảng {', '.join(sorted(tech_stack)[:5]) or 'đa module'}, gồm {snapshot.file_count} tệp mã nguồn và {snapshot.symbol_count} thành phần xử lý."
+        if is_vi
+        else f"Repository {repo.owner}/{repo.name} built with {', '.join(sorted(tech_stack)[:5]) or 'multi-module architecture'}, comprising {snapshot.file_count} files and {snapshot.symbol_count} symbols."
+    )
+
+    # Try Gemini / LLM synthesis if configured
+    ai_used = False
+    ai_text = ""
+    context_blocks = [
+        {
+            "path": "REPOSITORY_STRUCTURE",
+            "line_start": 1,
+            "line_end": max(1, len(files)),
+            "commit_sha": snapshot.commit_sha,
+            "content": (
+                f"Repo: {repo.owner}/{repo.name} (branch: {snapshot.branch or 'main'})\n"
+                f"Files: {snapshot.file_count}, Symbols: {snapshot.symbol_count}, Dependencies: {snapshot.dependency_count}\n"
+                f"Languages: {', '.join(f'{k} ({v})' for k, v in top_langs)}\n"
+                f"Top directories: {', '.join(f'{k}/ ({v} files)' for k, v in top_dirs)}\n"
+                f"Tech detected: {', '.join(sorted(tech_stack))}\n"
+                f"Detected features: {', '.join(detected_features[:8])}\n"
+                f"Previous contributors: {', '.join(p['name'] + ' (' + str(p['commits']) + ' commits)' for p in previous_work)}\n"
+                f"README excerpt:\n{readme_text[:800]}"
+            ),
+            "symbol_name": "overview",
+            "score": 1.0,
+        }
+    ]
+    prompt = (
+        "Hãy giải thích rõ ràng bằng tiếng Việt cho người tiếp nhận dự án: "
+        "(1) Dự án này làm về cái gì? (2) Dự án có những chức năng chính nào? (3) Người đi trước đã xây dựng những phần nào và công nghệ sử dụng là gì?"
+        if is_vi
+        else "Explain clearly for an onboarding engineer: (1) What does this project do? (2) What are its main features? (3) What did previous contributors build and what tech stack is used?"
+    )
+    try:
+        answer, _warnings = synthesize(prompt, context_blocks, history=[])
+        if answer and "chưa cấu hình llm" not in answer.lower() and "không khả dụng" not in answer.lower():
+            ai_text = answer
+            ai_used = True
+    except Exception:
+        ai_used = False
+
+    if not ai_text:
+        lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"
+        dir_str = ", ".join(f"{k}/" for k, _ in top_dirs[:5]) or ("Thư mục gốc" if is_vi else "Root directory")
+        tech_str = ", ".join(sorted(tech_stack)[:8]) or "—"
+        if is_vi:
+            ai_text = (
+                f"Mục tiêu hệ thống: {what_it_does}\n"
+                f"Kiến trúc & Công nghệ: Tổ chức theo các phân hệ {dir_str}; sử dụng {tech_str} với ngôn ngữ chủ đạo {lang_str}."
+            )
+        else:
+            ai_text = (
+                f"System Purpose: {what_it_does}\n"
+                f"Architecture & Stack: Organized into {dir_str}; powered by {tech_str} ({lang_str})."
+            )
+
+    return {
+        "summary": ai_text,
+        "app_kind": app_kind,
+        "app_kind_label": app_kind_label,
+        "what_it_does": what_it_does,
+        "main_features": detected_features,
+        "ui_pages": ui_pages[:20],
+        "api_endpoints": api_endpoints[:20],
+        "previous_work": previous_work,
+        "ai_generated": ai_used,
+        "technologies": sorted(tech_stack),
+        "tech_categories": tech_categories,
+        "package_deps": package_deps[:30],
+        "languages": languages_out,
+        "directories": [{"name": k, "files": v} for k, v in top_dirs],
+        "key_files": key_files[:8],
+    }
+
+
+@app.get("/api/repos/{repo_id}/ui-preview")
+def repo_ui_preview(
+    repo_id: str,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    import re as _re
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snapshot = _read_snapshot(db, repo_id, None)
+    files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all())
+
+    ui_files = [
+        f for f in files
+        if f.path.endswith(("page.tsx", "page.jsx", "page.ts", "page.js", ".html", "App.tsx", "App.jsx", "App.vue"))
+        and "node_modules" not in f.path
+    ]
+    component_map = {
+        f.path.split("/")[-1].rsplit(".", 1)[0]: f
+        for f in files
+        if f.path.endswith((".tsx", ".jsx", ".vue"))
+        and not f.path.endswith(("page.tsx", "page.jsx", "layout.tsx", "layout.jsx"))
+    }
+
+    def _clean_text(s: str) -> str:
+        # Preserve quoted strings inside JSX expressions like {vi ? "Trang chủ" : "Home"} or {t("title")}
+        def _keep_quoted(m: _re.Match) -> str:
+            expr = m.group(0)
+            q = _re.findall(r'["\']([^"\']{2,60})["\']', expr)
+            return (" " + q[0] + " ") if q else " "
+        s = _re.sub(r"\{[^}]{0,160}\}", _keep_quoted, s)
+        s = _re.sub(r"<[^>]+>", " ", s)
+        return _re.sub(r"\s+", " ", s).strip()
+
+    def _extract_ui_elements(content: str, file_path: str):
+        # Follow imported local components (1 level) so pages like Home -> HomeHero show full UI
+        combined = content
+        for m in _re.finditer(r'import\s+\w+\s+from\s+["\']([^"\']+)["\']', content):
+            imp = m.group(1).split("/")[-1]
+            if imp in component_map:
+                combined += "\n" + (component_map[imp].content or "")
+
+        headings: list[str] = []
+        for m in _re.finditer(r"<h[1-3][^>]*>(.*?)</h[1-3]>", combined, _re.S | _re.I):
+            txt = _clean_text(m.group(1))
+            if txt and len(txt) > 2 and txt not in headings:
+                headings.append(txt[:90])
+
+        buttons: list[str] = []
+        for m in _re.finditer(r"<button[^>]*>(.*?)</button>", combined, _re.S | _re.I):
+            txt = _clean_text(m.group(1))
+            if txt and 1 < len(txt) <= 45 and txt not in buttons:
+                buttons.append(txt)
+
+        inputs: list[str] = []
+        for m in _re.finditer(r'<input[^>]*placeholder=["\']([^"\']+)["\']', combined, _re.I):
+            ph = m.group(1).strip()
+            if ph and ph not in inputs:
+                inputs.append(ph[:60])
+        for m in _re.finditer(r'<textarea[^>]*placeholder=["\']([^"\']+)["\']', combined, _re.I):
+            ph = m.group(1).strip()
+            if ph and ph not in inputs:
+                inputs.append(ph[:60])
+        if not inputs:
+            for m in _re.finditer(r'<input[^>]*type=["\']([^"\']+)["\']', combined, _re.I):
+                t_name = m.group(1).strip()
+                if t_name not in ("hidden", "submit") and t_name not in inputs:
+                    inputs.append(t_name)
+
+        links: list[str] = []
+        for m in _re.finditer(r"<(?:Link|a)\b[^>]*>(.*?)</(?:Link|a)>", combined, _re.S | _re.I):
+            txt = _clean_text(m.group(1))
+            if txt and 1 < len(txt) <= 35 and txt not in links:
+                links.append(txt)
+
+        api_calls: list[str] = []
+        for m in _re.finditer(r'(?:fetch|api\.\w+)\(\s*[`"\']?([^`"\'\)]+)', combined):
+            call = m.group(1).strip()
+            if call and ("/api/" in call or len(call) < 40) and call not in api_calls:
+                api_calls.append(call)
+
+        has_table = bool(_re.search(r"<table\b|<dl\b", combined, _re.I))
+        has_chart = bool(_re.search(r"<svg\b|<canvas\b|chart", combined, _re.I))
+        has_form = bool(_re.search(r"<form\b", combined, _re.I)) or len(inputs) > 0
+        has_nav = bool(_re.search(r"<nav\b|navbar|header", combined, _re.I))
+
+        return {
+            "headings": headings[:5],
+            "buttons": buttons[:8],
+            "inputs": inputs[:6],
+            "links": links[:8],
+            "api_calls": api_calls[:6],
+            "layout_blocks": {
+                "nav": has_nav,
+                "hero": bool(headings),
+                "form": has_form,
+                "table_or_metrics": has_table,
+                "visual_or_chart": has_chart,
+            },
+        }
+
+    pages = []
+    for f in ui_files[:15]:
+        p = f.path
+        if p.endswith(("page.tsx", "page.jsx", "page.ts", "page.js")):
+            route = "/" + _re.sub(r"^(?:frontend/)?(?:src/)?app/", "", p)
+            route = _re.sub(r"/?page\.(tsx|jsx|ts|js)$", "", route) or "/"
+            if not route.startswith("/"):
+                route = "/" + route
+        elif p.endswith(".html"):
+            route = "/" + p.split("/")[-1]
+        else:
+            route = "/"
+
+        extracted = _extract_ui_elements(f.content or "", p)
+        title = extracted["headings"][0] if extracted["headings"] else (
+            "Trang chủ" if route == "/" else route.strip("/").replace("-", " ").title()
+        )
+        # Generate concise human-readable purpose for each page
+        purpose_parts: list[str] = []
+        if route == "/":
+            purpose_parts.append("Trang chính của ứng dụng")
+        elif "login" in route or "auth" in route:
+            purpose_parts.append("Trang xác thực & đăng nhập người dùng")
+        elif "profile" in route or "setting" in route:
+            purpose_parts.append("Trang quản lý hồ sơ & cấu hình")
+        elif "library" in route or "repo" in route or "list" in route:
+            purpose_parts.append("Trang danh sách & quản lý dữ liệu")
+        elif "guide" in route or "doc" in route or "about" in route or "support" in route:
+            purpose_parts.append("Trang hướng dẫn & thông tin hỗ trợ")
+        else:
+            purpose_parts.append(f"Trang chức năng {route}")
+        if extracted["inputs"]:
+            purpose_parts.append(f"có biểu mẫu nhập liệu ({len(extracted['inputs'])} trường)")
+        if extracted["api_calls"]:
+            purpose_parts.append(f"kết nối {len(extracted['api_calls'])} API")
+
+        pages.append({
+            "route": route,
+            "title": title,
+            "file_path": p,
+            "language": f.language or "tsx",
+            "purpose": ", ".join(purpose_parts) + ".",
+            **extracted,
+        })
+
+    # Sort "/" first
+    pages.sort(key=lambda x: (0 if x["route"] == "/" else 1, len(x["route"]), x["route"]))
+
+    # Build self-contained live_html if repo has static .html entry (e.g., index.html)
+    html_files = [f for f in files if f.path.endswith(".html") and "node_modules" not in f.path]
+    live_html: Optional[str] = None
+    live_html_path: Optional[str] = None
+    if html_files:
+        html_files.sort(key=lambda f: (0 if f.path.endswith("index.html") else 1, len(f.path)))
+        entry = html_files[0]
+        live_html_path = entry.path
+        html_src = entry.content or ""
+        by_path = {f.path: (f.content or "") for f in files}
+        base_dir = entry.path.rsplit("/", 1)[0] if "/" in entry.path else ""
+
+        def _resolve_asset(href: str) -> Optional[str]:
+            clean = href.split("?")[0].split("#")[0].lstrip("./")
+            candidates = [f"{base_dir}/{clean}".lstrip("/"), clean]
+            for c in candidates:
+                if c in by_path:
+                    return by_path[c]
+            return None
+
+        def _inline_css(m: _re.Match) -> str:
+            css = _resolve_asset(m.group(1))
+            return f"<style>\n{css}\n</style>" if css is not None else m.group(0)
+
+        def _inline_js(m: _re.Match) -> str:
+            js = _resolve_asset(m.group(1))
+            return f"<script>\n{js}\n</script>" if js is not None else m.group(0)
+
+        html_src = _re.sub(
+            r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']([^"\']+)["\'][^>]*>',
+            _inline_css,
+            html_src,
+            flags=_re.I,
+        )
+        html_src = _re.sub(
+            r'<script[^>]+src=["\']([^"\']+)["\'][^>]*>\s*</script>',
+            _inline_js,
+            html_src,
+            flags=_re.I,
+        )
+        live_html = html_src[:180_000]
+
+    has_backend_api = any(
+        _re.search(r"@(?:app|router)\.(get|post|put|delete)", f.content or "")
+        for f in files
+    )
+    if pages:
+        app_type = "web"
+        app_type_label = "Ứng dụng Web (Fullstack / Frontend)" if has_backend_api else "Ứng dụng Web (Frontend / Static)"
+    elif has_backend_api:
+        app_type = "api"
+        app_type_label = "Dịch vụ Backend API"
+    else:
+        app_type = "library"
+        app_type_label = "Thư viện / Công cụ CLI"
+
+    return {
+        "repo_name": f"{repo.owner}/{repo.name}",
+        "app_type": app_type,
+        "app_type_label": app_type_label,
+        "live_html": live_html,
+        "live_html_path": live_html_path,
+        "pages": pages,
+    }
+
+
+@app.post("/api/repos/{repo_id}/export/edited.zip")
+async def export_edited_zip(
+    repo_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    import io, zipfile
+    from fastapi.responses import StreamingResponse
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snapshot = _read_snapshot(db, repo_id, None)
+
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    edits: dict[str, str] = {}
+    raw_edits = body.get("edits") if isinstance(body, dict) else None
+    if isinstance(raw_edits, dict):
+        for k, v in raw_edits.items():
+            if isinstance(k, str) and isinstance(v, str):
+                edits[k] = v
+
+    files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all())
+    buf = io.BytesIO()
+    written_paths: set[str] = set()
+    root_prefix = f"{repo.name}-edited/"
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            content = edits.get(f.path, f.content or "")
+            zf.writestr(root_prefix + f.path.lstrip("/"), content.encode("utf-8", errors="replace"))
+            written_paths.add(f.path)
+        for path, content in edits.items():
+            if path not in written_paths:
+                zf.writestr(root_prefix + path.lstrip("/"), content.encode("utf-8", errors="replace"))
+    buf.seek(0)
+    filename = f"{repo.name}-edited.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/repos/{repo_id}/questions", response_model=AnswerOut)
@@ -335,7 +1110,7 @@ def code_edit(repo_id: str, payload: CodeEditRequest, db: Session = Depends(get_
 
 
 @app.get("/api/repos/{repo_id}/timeline")
-def timeline(repo_id: str, limit: int = Query(default=100, ge=1, le=300), db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+def timeline(repo_id: str, limit: int = Query(default=200, ge=1, le=500), branch: str | None = None, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
@@ -347,9 +1122,142 @@ def timeline(repo_id: str, limit: int = Query(default=100, ge=1, le=300), db: Se
     ).all()
     return [{
         "sha": c.sha, "short_sha": c.sha[:8], "author_name": c.author_name,
-        "message": c.message, "committed_at": c.committed_at,
+        "message": c.message, "committed_at": c.committed_at.isoformat() if c.committed_at else None,
         "additions": stat.additions if stat else None, "deletions": stat.deletions if stat else None,
     } for c, stat in commits]
+
+
+@app.get("/api/repos/{repo_id}/contributors")
+def contributors(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Return per-author commit contribution summary."""
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    commits = db.execute(
+        select(CommitRecord, CommitChangeStat)
+        .outerjoin(CommitChangeStat, CommitChangeStat.commit_id == CommitRecord.id)
+        .where(CommitRecord.repository_id == repo_id)
+        .order_by(CommitRecord.committed_at.desc())
+    ).all()
+    authors: dict[str, dict] = {}
+    for c, stat in commits:
+        name = c.author_name or "Unknown"
+        if name not in authors:
+            authors[name] = {"name": name, "commits": 0, "additions": 0, "deletions": 0, "first_commit": None, "last_commit": None}
+        authors[name]["commits"] += 1
+        if stat:
+            authors[name]["additions"] += stat.additions or 0
+            authors[name]["deletions"] += stat.deletions or 0
+        if c.committed_at:
+            ts = c.committed_at.isoformat()
+            if authors[name]["last_commit"] is None:
+                authors[name]["last_commit"] = ts
+            authors[name]["first_commit"] = ts
+    return sorted(authors.values(), key=lambda a: -a["commits"])
+
+
+@app.get("/api/repos/{repo_id}/branches")
+def list_branches(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Return distinct branches available in snapshots."""
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    rows = db.scalars(
+        select(Snapshot.branch).where(Snapshot.repository_id == repo_id, Snapshot.status == "ready").distinct()
+    ).all()
+    return {"branches": [b for b in rows if b], "canonical_url": repo.canonical_url}
+
+
+@app.get("/api/repos/{repo_id}/export/report.docx")
+def export_docx(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Generate a simple DOCX analysis report for download."""
+    from fastapi.responses import StreamingResponse
+    import io
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snap = latest_snapshot(db, repo_id)
+    if not snap:
+        raise HTTPException(status_code=409, detail="No completed snapshot available")
+    findings_rows = db.scalars(
+        select(Finding).where(Finding.snapshot_id == snap.id).limit(50)
+    ).all()
+    commits = db.execute(
+        select(CommitRecord, CommitChangeStat)
+        .outerjoin(CommitChangeStat, CommitChangeStat.commit_id == CommitRecord.id)
+        .where(CommitRecord.repository_id == repo_id)
+        .order_by(CommitRecord.committed_at.desc()).limit(30)
+    ).all()
+
+    # Build plain-text DOCX using a minimal approach (no python-docx required)
+    # Fallback: produce a UTF-8 text file wrapped as .docx using minimal ZIP+XML
+    # We'll generate a real minimal OOXML .docx
+    lines = [
+        f"AI Codebase Archaeologist – Báo cáo Phân tích",
+        f"Kho mã: {repo.owner}/{repo.name}",
+        f"URL: {repo.canonical_url}",
+        f"Commit SHA: {snap.commit_sha}",
+        f"Nhánh: {snap.branch or 'N/A'}",
+        f"",
+        f"=== SỐ LIỆU TỔNG QUAN ===",
+        f"Tệp: {snap.file_count}",
+        f"Ký hiệu: {snap.symbol_count}",
+        f"Phụ thuộc: {snap.dependency_count}",
+        f"Chunk lập chỉ mục: {snap.chunk_count}",
+        f"",
+        f"=== NỢ KỸ THUẬT ({len(findings_rows)} mục) ===",
+    ]
+    for f in findings_rows:
+        lines.append(f"[{f.severity.upper()}] {f.title}")
+        if f.evidence_path:
+            lines.append(f"  Tệp: {f.evidence_path}" + (f" L{f.line_start}" if f.line_start else ""))
+        lines.append(f"  {f.description}")
+    lines += ["", "=== LỊCH SỬ COMMIT (30 gần nhất) ==="]
+    for c, stat in commits:
+        dt = c.committed_at.strftime("%Y-%m-%d") if c.committed_at else "N/A"
+        add = f"+{stat.additions}" if stat else ""
+        lines.append(f"  {c.sha[:8]}  {dt}  {c.author_name}  {c.message[:80]}{('  ' + add) if add else ''}")
+
+    text_content = "\r\n".join(lines)
+
+    # Wrap in minimal OOXML .docx (ZIP)
+    import zipfile
+    content_types = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    word_rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+
+    def esc(s: str) -> str:
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+    paragraphs = "".join(
+        f'<w:p><w:r><w:t xml:space="preserve">{esc(line)}</w:t></w:r></w:p>'
+        for line in lines
+    )
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>' + paragraphs + '</w:body></w:document>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("word/_rels/document.xml.rels", word_rels)
+        zf.writestr("word/document.xml", doc_xml)
+    buf.seek(0)
+    filename = f"report_{repo.owner}_{repo.name}_{snap.commit_sha[:8]}.docx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/repos/{repo_id}/graph")
@@ -453,42 +1361,18 @@ def findings(repo_id: str, db: Session = Depends(get_db), user: Optional[User] =
     } for x in rows]
 
 
-@app.get("/api/repos/{repo_id}/pulls")
-def list_pull_requests(
-    repo_id: str,
-    limit: int = Query(default=50, ge=1, le=100),
-    db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_current_user_optional),
-):
-    repo = db.get(Repository, repo_id)
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
-    if user is not None:
-        require_repo_access(repo, user)
-    prs = db.scalars(
-        select(PullRequest).where(PullRequest.repository_id == repo_id)
-        .order_by(PullRequest.number.desc()).limit(limit)
-    ).all()
-    return [{
-        "id": p.id,
-        "number": p.number,
-        "title": p.title,
-        "state": p.state,
-        "author_name": p.author_name,
-        "head_sha": p.head_sha,
-        "base_branch": p.base_branch,
-        "merged_at": p.merged_at,
-        "closed_at": p.closed_at,
-        "created_at_gh": p.created_at_gh,
-    } for p in prs]
-
-
 def _snapshot_dict(s: Snapshot):
+    summary = None
+    if getattr(s, "summary_json", None):
+        try:
+            summary = json.loads(s.summary_json)
+        except Exception:
+            summary = None
     return {
         "id": s.id, "commit_sha": s.commit_sha, "branch": s.branch, "status": s.status,
         "file_count": s.file_count, "symbol_count": s.symbol_count,
         "dependency_count": s.dependency_count, "chunk_count": s.chunk_count,
-        "pr_count": s.pr_count,
+        "summary": summary,
         "created_at": s.created_at,
     }
 
@@ -497,10 +1381,10 @@ def _job_dict(job: AnalysisJob):
     return {
         "id": job.id, "repository_id": job.repository_id, "requested_ref": job.requested_ref,
         "status": job.status, "phase": job.phase, "progress": job.progress,
+        "files_processed": getattr(job, "files_processed", 0) or 0,
+        "files_total": getattr(job, "files_total", 0) or 0,
         "snapshot_id": job.snapshot_id, "error": job.error,
         "skipped_files": json.loads(job.skipped_files_json or "{}"),
-        "pr_status": job.pr_status,
-        "pr_count": job.pr_count,
         "created_at": job.created_at, "updated_at": job.updated_at,
     }
 
@@ -595,7 +1479,6 @@ def get_metrics(db: Session = Depends(get_db), user: Optional[User] = Depends(ge
             "dependencies": int(db.scalar(select(func.count(Dependency.id)).where(Dependency.snapshot_id.in_(snapshot_ids))) or 0) if snapshot_ids else 0,
             "chunks": int(db.scalar(select(func.count(Chunk.id)).where(Chunk.snapshot_id.in_(snapshot_ids))) or 0) if snapshot_ids else 0,
             "findings": int(db.scalar(select(func.count(Finding.id)).where(Finding.snapshot_id.in_(snapshot_ids))) or 0) if snapshot_ids else 0,
-            "pull_requests": int(db.scalar(select(func.count(PullRequest.id)).where(PullRequest.repository_id.in_(repo_ids))) or 0),
         },
         "llm_configured": bool(settings.llm_base_url and settings.llm_api_key and settings.llm_model),
     }

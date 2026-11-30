@@ -4,6 +4,7 @@ import "./globals.css";
 import "./excavation.css";
 import "./polish.css";
 import Header from "./components/Header";
+import Footer from "./components/Footer";
 import { ChatProvider } from "./components/ChatProvider";
 import { I18nProvider } from "../lib/i18n";
 
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <ChatProvider>
             <Header />
             <main id="main-content" tabIndex={-1}>{children}</main>
+            <Footer />
           </ChatProvider>
         </I18nProvider>
       </body>

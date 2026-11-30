@@ -47,6 +47,8 @@ export interface JobInfo {
   status: "queued" | "running" | "completed" | "failed";
   phase: string;
   progress: number;
+  files_processed?: number;
+  files_total?: number;
   snapshot_id?: string | null;
   pr_status?: string | null;
   pr_count?: number;
@@ -107,6 +109,68 @@ export interface TimelineCommit {
   author_name: string;
   message: string;
   committed_at: string | null;
+}
+
+export interface Contributor {
+  name: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+  first_commit: string | null;
+  last_commit: string | null;
+}
+
+export interface RepoSummary {
+  summary: string;
+  app_kind?: string;
+  app_kind_label?: string;
+  what_it_does?: string;
+  main_features?: string[];
+  ui_pages?: Array<{ route: string; file_path: string }>;
+  api_endpoints?: string[];
+  previous_work?: Array<{ name: string; commits: number; latest_msg: string }>;
+  ai_generated: boolean;
+  technologies: string[];
+  tech_categories?: {
+    frontend?: string[];
+    mobile_desktop?: string[];
+    backend?: string[];
+    database?: string[];
+    devops_testing?: string[];
+  };
+  package_deps?: string[];
+  languages: Array<{ name: string; files: number; percent?: number }>;
+  directories: Array<{ name: string; files: number }>;
+  key_files: string[];
+}
+
+export interface UIPreviewPage {
+  route: string;
+  title: string;
+  file_path: string;
+  language: string;
+  purpose?: string;
+  headings: string[];
+  buttons: string[];
+  inputs: string[];
+  links: string[];
+  api_calls: string[];
+  layout_blocks: {
+    nav: boolean;
+    hero: boolean;
+    form: boolean;
+    table_or_metrics: boolean;
+    visual_or_chart: boolean;
+  };
+}
+
+export interface UIPreviewData {
+  repo_name: string;
+  app_type: "web" | "api" | "library" | string;
+  app_type_label: string;
+  live_html?: string | null;
+  live_html_path?: string | null;
+  pages: UIPreviewPage[];
 }
 
 export interface GraphNode {
@@ -195,19 +259,6 @@ export interface FindingItem {
   meta: Record<string, any>;
 }
 
-export interface PullRequest {
-  id: string;
-  number: number;
-  title: string;
-  state: string;
-  author_name: string;
-  head_sha?: string | null;
-  base_branch?: string | null;
-  merged_at?: string | null;
-  closed_at?: string | null;
-  created_at_gh?: string | null;
-}
-
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -241,10 +292,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   repos: () => request<Repo[]>("/api/repos"),
 
-  createRepo: (url: string) =>
+  createRepo: (url: string, branch?: string) =>
     request<Repo>("/api/repos", {
       method: "POST",
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url, branch: branch || null })
     }),
 
   deleteRepo: (id: string) =>
@@ -254,10 +305,10 @@ export const api = {
 
   repo: (id: string) => request<Repo>(`/api/repos/${id}`),
 
-  sync: (id: string) =>
+  sync: (id: string, ref?: string) =>
     request<JobInfo>(`/api/repos/${id}/sync`, {
       method: "POST",
-      body: JSON.stringify({ ref: null })
+      body: JSON.stringify({ ref: ref ?? null })
     }),
 
   job: (id: string) => request<JobInfo>(`/api/jobs/${id}`),
@@ -290,7 +341,74 @@ export const api = {
 
   codeEdit: (id: string, data: {path: string; commit_sha: string; line_start: number; line_end: number; instruction?: string; replacement?: string}) => request<CodeEdit>(`/api/repos/${id}/code-edit`, {method: "POST", body: JSON.stringify(data)}),
 
-  timeline: (id: string) => request<TimelineCommit[]>(`/api/repos/${id}/timeline?limit=100`),
+  timeline: (id: string, limit = 200) => request<TimelineCommit[]>(`/api/repos/${id}/timeline?limit=${limit}`),
+
+  contributors: (id: string) => request<Contributor[]>(`/api/repos/${id}/contributors`),
+
+  branches: (id: string) => request<{ branches: string[]; canonical_url: string }>(`/api/repos/${id}/branches`),
+
+  exportDocx: (id: string) => `${API}/api/repos/${id}/export/report.docx`,
+
+  summary: (id: string, lang = "vi") => request<RepoSummary>(`/api/repos/${id}/summary?lang=${encodeURIComponent(lang)}`),
+
+  async downloadEditedZip(id: string, edits: Record<string, string>, repoName = "project") {
+    const token = getToken();
+    const res = await fetch(`${API}/api/repos/${id}/export/edited.zip`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ edits }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        msg = body.detail || msg;
+      } catch {}
+      throw new ApiError(res.status, msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${repoName}-edited.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  },
+
+  llmStatus: () => request<{ configured: boolean; base_url: string; model: string; masked_key: string }>("/api/llm/status"),
+
+  uploadZipRepo: async (file: File): Promise<{ repository_id: string; job_id: string; file_count: number; symbol_count: number }> => {
+    const token = getToken();
+    const res = await fetch(`${API}/api/repos/upload-zip`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Filename": encodeURIComponent(file.name),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: file,
+    });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        message = body.detail || message;
+      } catch {}
+      throw new ApiError(res.status, message);
+    }
+    return res.json();
+  },
+
+  uiPreview: (id: string) => request<UIPreviewData>(`/api/repos/${id}/ui-preview`),
+
+  configureLlm: (data: { base_url: string; api_key: string; model: string; test?: boolean }) =>
+    request<{ status: string; configured: boolean; base_url: string; model: string; masked_key: string; reply?: string }>("/api/llm/config", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 
   graph: (id: string, sha: string, focus = "") => request<GraphData>(`/api/repos/${id}/graph?${new URLSearchParams({ limit: "1000", commit_sha:sha, ...(focus ? { focus } : {}) })}`),
 
@@ -301,8 +419,6 @@ export const api = {
     }),
 
   findings: (id: string) => request<FindingItem[]>(`/api/repos/${id}/findings`),
-
-  pulls: (id: string) => request<PullRequest[]>(`/api/repos/${id}/pulls`),
 
   authStatus: () => request<{
     auth_configured?: boolean;

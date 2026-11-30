@@ -40,6 +40,7 @@ class Snapshot(Base):
     dependency_count: Mapped[int] = mapped_column(Integer, default=0)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     pr_count: Mapped[int] = mapped_column(Integer, default=0)
+    summary_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -52,6 +53,8 @@ class AnalysisJob(Base):
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     phase: Mapped[str] = mapped_column(String(64), default="queued")
     progress: Mapped[int] = mapped_column(Integer, default=0)
+    files_processed: Mapped[int] = mapped_column(Integer, default=0)
+    files_total: Mapped[int] = mapped_column(Integer, default=0)
     skipped_files_json: Mapped[str | None] = mapped_column(Text, default="{}")
     pr_status: Mapped[str] = mapped_column(String(32), default="pending")
     pr_count: Mapped[int] = mapped_column(Integer, default=0)

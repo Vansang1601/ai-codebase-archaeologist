@@ -10,24 +10,56 @@ If evidence is insufficient or ambiguous, say so explicitly. Do not invent files
 Keep claims tied to evidence identifiers like [E1], [E2]."""
 
 
+_RUNTIME_LLM: dict[str, str] = {}
+
+
+def set_runtime_llm_config(base_url: str, api_key: str, model: str) -> None:
+    _RUNTIME_LLM["base_url"] = base_url.strip()
+    _RUNTIME_LLM["api_key"] = api_key.strip()
+    _RUNTIME_LLM["model"] = model.strip()
+
+
+def get_effective_llm_config() -> tuple[str, str, str]:
+    settings = get_settings()
+    base_url = _RUNTIME_LLM.get("base_url") or settings.llm_base_url or ""
+    api_key = _RUNTIME_LLM.get("api_key") or settings.llm_api_key or ""
+    model = _RUNTIME_LLM.get("model") or settings.llm_model or ""
+    return base_url.strip(), api_key.strip(), model.strip()
+
+
+def get_llm_status() -> dict:
+    base_url, api_key, model = get_effective_llm_config()
+    configured = bool(base_url and api_key and model)
+    masked = ""
+    if api_key:
+        masked = api_key[:4] + "••••" + api_key[-4:] if len(api_key) > 8 else "••••"
+    return {
+        "configured": configured,
+        "base_url": base_url,
+        "model": model,
+        "masked_key": masked,
+    }
+
+
 def provider_error(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-        hints = {400: "Check model name and request settings", 401: "Check API key", 403: "Check key permissions and provider restrictions", 404: "Check model name and base URL", 429: "Quota or rate limit reached; retry later"}
+        hints = {400: "Check model name and request settings", 401: "Invalid or expired API key", 403: "Check key permissions and provider restrictions", 404: "Check model name and base URL", 429: "Quota or rate limit reached; retry later"}
         return f"LLM HTTP {status}: {hints.get(status, 'Provider request failed')}"
     if isinstance(exc, httpx.TimeoutException):
         return "LLM timeout; retry later or check provider connectivity"
-    return f"LLM unavailable ({type(exc).__name__})"
+    return f"LLM unavailable ({type(exc).__name__}): {exc}"
 
 
 def complete(messages: list[dict]) -> str:
     settings = get_settings()
-    if not settings.llm_base_url or not settings.llm_api_key or not settings.llm_model:
+    base_url, api_key, model = get_effective_llm_config()
+    if not base_url or not api_key or not model:
         raise ValueError("LLM not configured")
-    base = settings.llm_base_url.rstrip("/")
+    base = base_url.rstrip("/")
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
     with httpx.Client(timeout=settings.llm_timeout_seconds, follow_redirects=False) as client:
-        response = client.post(url, headers={"Authorization": f"Bearer {settings.llm_api_key}"}, json={"model": settings.llm_model, "messages": messages, "temperature": 0.1})
+        response = client.post(url, headers={"Authorization": f"Bearer {api_key}"}, json={"model": model, "messages": messages, "temperature": 0.1})
         response.raise_for_status()
         answer = response.json()["choices"][0]["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
@@ -52,8 +84,8 @@ def synthesize(
     evidence_blocks: list[dict],
     history: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
-    settings = get_settings()
-    if not settings.llm_base_url or not settings.llm_api_key or not settings.llm_model:
+    base_url, api_key, model = get_effective_llm_config()
+    if not base_url or not api_key or not model:
         lines = ["Chưa cấu hình LLM; hệ thống đang chạy ở chế độ evidence-only."]
         for idx, e in enumerate(evidence_blocks[:5], start=1):
             preview = " ".join(e["content"].strip().split())[:240]

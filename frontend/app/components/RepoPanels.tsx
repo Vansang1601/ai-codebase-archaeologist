@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type AskResult, type FileDetail, type SourceLocation, type Repo } from "../../lib/api";
+import { api, type AskResult, type Contributor, type FileDetail, type RepoSummary, type SourceLocation, type Repo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import FileTree from "./FileTree";
 import FileMap from "./FileMap";
-export { default as Graph } from "./DependencyMap";
+import DependencyMap from "./DependencyMap";
+export { DependencyMap as Graph };
 import Icon from "./Icon";
 import CodeEditPanel from "./CodeEdit";
 import { messageOf, ReadView, Status, useRead } from "./WorkspaceUI";
@@ -26,77 +27,350 @@ function sourceUrl(repo: Repo, sha: string, path: string, start?: number | null,
   );
 }
 
-export function Overview({ repo }: { repo: Repo }) {
-  const { t, locale } = useI18n();
-  const s = repo.snapshot!;
-  const metrics = [
-    [t.statFiles, "file_count"],
-    [t.statSymbols, "symbol_count"],
-    [t.statDeps, "dependency_count"],
-    [t.statChunks, "chunk_count"],
-    [t.statPulls, "pr_count"],
-  ] as const;
+// ─── AI & Structural Summary sub-component ───────────────────────────────────
+function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLocation) => void }) {
+  const { locale } = useI18n();
+  const vi = locale === "vi";
+  const [data, setData] = useState<RepoSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(true);
+  const commitSha = repo.snapshot?.commit_sha || "";
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError("");
+    api.summary(repo.id, locale)
+      .then((res) => { if (alive) { setData(res); setLoading(false); } })
+      .catch((e) => { if (alive) { setError(messageOf(e)); setLoading(false); } });
+    return () => { alive = false; };
+  }, [repo.id, locale]);
+
+  const catLabels: Array<[keyof NonNullable<RepoSummary["tech_categories"]>, string]> = [
+    ["frontend", "Frontend"],
+    ["mobile_desktop", vi ? "Mobile / Desktop" : "Mobile / Desktop"],
+    ["backend", "Backend"],
+    ["database", vi ? "Cơ sở dữ liệu" : "Database"],
+    ["devops_testing", "DevOps & Test"],
+  ];
 
   return (
-    <section className="panel">
-      <h2>{t.tabOverview}</h2>
-      <p className="muted">
-        {locale === "vi" ? "Số liệu của phiên bản đã lập chỉ mục." : "Index totals for this revision."}
-      </p>
-      <dl className="metrics">
-        {metrics.map(([name, key]) => {
-          const values = (repo.snapshot_history || []).map((point) => point[key] ?? 0);
-          const min = Math.min(...values),
-            max = Math.max(...values);
-          const points = values
-            .map((v, i) =>
-              [
-                2 + (i * 106) / (values.length - 1),
-                max === min ? 15 : 27 - ((v - min) * 24) / (max - min),
-              ].join(","),
-            )
-            .join(" ");
-          return (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{(s[key] ?? 0).toLocaleString(locale === "vi" ? "vi-VN" : "en-US")}</dd>
-              {values.length >= 2 && (
-                <svg
-                  viewBox="0 0 110 30"
-                  className="spark"
-                  role="img"
-                  aria-label={name + " · " + values.join(" → ")}
-                >
-                  <title>{values.join(" → ")}</title>
-                  <polyline points={points} />
-                </svg>
+    <div className="overview-summary-box">
+      <div className="overview-summary-header" onClick={() => setOpen((o) => !o)} style={{ cursor: "pointer" }}>
+        <span className="overview-summary-badge">
+          <Icon name="sparkles" size={14} />
+          {data?.ai_generated
+            ? (vi ? "Tổng quan Kiến trúc AI" : "AI Architecture Overview")
+            : (vi ? "Tổng quan Toàn diện Dự án" : "Comprehensive Project Overview")}
+        </span>
+        {data?.app_kind_label && (
+          <span className="preview-app-type-pill">{data.app_kind_label}</span>
+        )}
+        <span style={{ marginLeft: "auto", fontSize: "12px", opacity: 0.7 }}>{open ? "▲" : "▼"}</span>
+      </div>
+      {open && (
+        <div className="overview-summary-body">
+          {loading ? (
+            <span className="overview-summary-loading">
+              <span className="spinner" /> {vi ? "Đang tổng hợp thông tin dự án..." : "Synthesizing project overview..."}
+            </span>
+          ) : error ? (
+            <p className="notice error" style={{ marginTop: 8 }}>{error}</p>
+          ) : data ? (
+            <div className="summary-structured">
+              <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.75 }}>{data.summary}</div>
+
+              {data.languages && data.languages.length > 0 && (
+                <div className="summary-section">
+                  <h4>{vi ? "Ngôn ngữ lập trình sử dụng" : "Programming Languages"}</h4>
+                  <div className="lang-breakdown-grid">
+                    {data.languages.map((lg) => (
+                      <div key={lg.name} className="lang-breakdown-item">
+                        <div className="lang-breakdown-top">
+                          <span>{lg.name}</span>
+                          <span className="muted">
+                            {lg.files} {vi ? "tệp" : "files"}
+                            {lg.percent !== undefined ? ` (${lg.percent}%)` : ""}
+                          </span>
+                        </div>
+                        <div className="lang-bar-track">
+                          <div
+                            className="lang-bar-fill"
+                            style={{ width: `${Math.max(4, lg.percent ?? 10)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="summary-3cols">
+                {data.main_features && data.main_features.length > 0 && (
+                  <div className="summary-subcard">
+                    <h4>{vi ? "Chức năng & Thành phần chính" : "Key Pages & Endpoints"}</h4>
+                    <div className="feature-chips">
+                      {(data.ui_pages || []).slice(0, 6).map((pg) => (
+                        <button
+                          key={pg.file_path}
+                          type="button"
+                          className="feature-chip clickable"
+                          onClick={() => onOpen?.({ path: pg.file_path, commit_sha: commitSha })}
+                          title={pg.file_path}
+                        >
+                          {vi ? `Trang ${pg.route}` : `Page ${pg.route}`}
+                        </button>
+                      ))}
+                      {(data.ui_pages?.length || 0) > 6 && (
+                        <span className="feature-chip muted-chip">
+                          +{(data.ui_pages?.length || 0) - 6} {vi ? "trang khác" : "more pages"}
+                        </span>
+                      )}
+                      {(data.api_endpoints || []).slice(0, 6).map((ep) => (
+                        <span key={ep} className="feature-chip">API {ep}</span>
+                      ))}
+                      {(data.api_endpoints?.length || 0) > 6 && (
+                        <span className="feature-chip muted-chip">
+                          +{(data.api_endpoints?.length || 0) - 6} {vi ? "API khác" : "more APIs"}
+                        </span>
+                      )}
+                      {(!data.ui_pages?.length && !data.api_endpoints?.length) &&
+                        data.main_features.slice(0, 8).map((feat) => (
+                          <span key={feat} className="feature-chip">{feat}</span>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {data.previous_work && data.previous_work.length > 0 ? (
+                  <div className="summary-subcard">
+                    <h4>{vi ? "Người đi trước đã làm gì" : "Previous Contributors"}</h4>
+                    <ul className="contrib-mini-list">
+                      {data.previous_work.map((p) => (
+                        <li key={p.name}>
+                          <strong>{p.name}</strong> ({p.commits} commits)
+                          {p.latest_msg && <span className="muted"> — {p.latest_msg.slice(0, 65)}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : data.directories && data.directories.length > 0 ? (
+                  <div className="summary-subcard">
+                    <h4>{vi ? "Cấu trúc thư mục chính" : "Main Directories"}</h4>
+                    <div className="feature-chips">
+                      {data.directories.map((d) => (
+                        <span key={d.name} className="feature-chip">
+                          {d.name}/ ({d.files} {vi ? "tệp" : "files"})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {(data.tech_categories || data.technologies.length > 0) && (
+                <div className="summary-section">
+                  <h4>{vi ? "Công nghệ, Framework & Thư viện sử dụng" : "Tech Stack, Frameworks & Libraries"}</h4>
+                  {data.tech_categories && (
+                    <div className="tech-cat-list">
+                      {catLabels.map(([catKey, catName]) => {
+                        const items = data.tech_categories?.[catKey];
+                        if (!items || items.length === 0) return null;
+                        return (
+                          <div key={catKey} className="tech-cat-row">
+                            <span className="tech-cat-name">{catName}:</span>
+                            <div className="summary-tags">
+                              {items.map((tech) => (
+                                <span key={tech} className="summary-tag">{tech}</span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {data.package_deps && data.package_deps.length > 0 && (
+                    <div className="tech-cat-row" style={{ marginTop: 8 }}>
+                      <span className="tech-cat-name">{vi ? "Thư viện chính:" : "Key Packages:"}</span>
+                      <div className="summary-tags">
+                        {data.package_deps.slice(0, 12).map((pkg) => (
+                          <span key={pkg} className="summary-tag muted-tag">{pkg}</span>
+                        ))}
+                        {data.package_deps.length > 12 && (
+                          <span className="summary-tag muted-tag">+{data.package_deps.length - 12}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
-          );
-        })}
-      </dl>
-      <p className="metric-note">
-        {(repo.snapshot_history?.length || 0) > 1
-          ? (locale === "vi" ? "Xu hướng qua các phiên bản đã phân tích" : "Trend across indexed revisions") +
-            " · " +
-            repo.snapshot_history!.length
-          : locale === "vi"
-            ? "Xu hướng sẽ xuất hiện từ phiên bản đã phân tích thứ hai."
-            : "Trends appear after a second revision has been indexed."}
-      </p>
-      <dl className="facts">
-        <div>
-          <dt>{t.factSha}</dt>
-          <dd>
-            <code>{s.commit_sha}</code>
-          </dd>
+          ) : null}
         </div>
-        <div>
-          <dt>{t.factBranch}</dt>
-          <dd>{s.branch || t.factBranchUnknown}</dd>
+      )}
+    </div>
+  );
+}
+
+export function Overview({
+  repo,
+  location,
+  onOpen,
+  cited = [],
+  editedFiles = {},
+  onApplyEdit,
+}: {
+  repo: Repo;
+  location?: SourceLocation | null;
+  onOpen?: (source: SourceLocation) => void;
+  cited?: SourceLocation[];
+  editedFiles?: Record<string, string>;
+  onApplyEdit?: (path: string, content: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const vi = locale === "vi";
+  const s = repo.snapshot!;
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipErr, setZipErr] = useState("");
+  const editedCount = Object.keys(editedFiles).length;
+  const metrics = [
+    { name: t.statFiles, key: "file_count" as const, icon: "file" as const },
+    { name: t.statSymbols, key: "symbol_count" as const, icon: "code" as const },
+    { name: t.statDeps, key: "dependency_count" as const, icon: "graph" as const },
+    { name: t.statChunks, key: "chunk_count" as const, icon: "layers" as const },
+  ];
+
+  async function handleDownloadZip() {
+    if (zipBusy) return;
+    setZipBusy(true);
+    setZipErr("");
+    try {
+      await api.downloadEditedZip(repo.id, editedFiles, repo.name);
+    } catch (e) {
+      setZipErr(messageOf(e, locale));
+    } finally {
+      setZipBusy(false);
+    }
+  }
+
+  return (
+    <div className="overview-combined">
+      <section className="panel">
+        <div className="overview-top-bar">
+          <div>
+            <h2>{vi ? "Tổng quan Dự án" : "Project Overview"}</h2>
+            <p className="muted">
+              {vi
+                ? "Bức tranh toàn cảnh về mục tiêu, công nghệ, kiến trúc phụ thuộc và các chức năng cốt lõi của dự án."
+                : "Executive overview of project purpose, tech stack, dependency architecture, and core capabilities."}
+            </p>
+          </div>
+          <div className="export-actions-bar" style={{ marginTop: 0 }}>
+            <button
+              type="button"
+              className="export-docx-btn"
+              disabled={zipBusy}
+              onClick={handleDownloadZip}
+              title={vi ? "Tải toàn bộ dự án (gồm các tệp đã chỉnh sửa)" : "Download full project (.zip with edits)"}
+            >
+              {zipBusy ? <span className="spinner" /> : <Icon name="folder" size={15} />}
+              {editedCount > 0
+                ? (vi ? `Tải dự án đã sửa (${editedCount} tệp) .zip` : `Download edited (${editedCount}) .zip`)
+                : (vi ? "Tải mã nguồn .zip" : "Download .zip")}
+            </button>
+            <a
+              href={api.exportDocx(repo.id)}
+              download="report.docx"
+              className="export-docx-btn"
+              title={vi ? "Tải báo cáo kỹ thuật .docx" : "Download .docx technical report"}
+            >
+              <Icon name="file" size={15} />
+              {vi ? "Xuất báo cáo .docx" : "Export .docx"}
+            </a>
+          </div>
         </div>
-      </dl>
-    </section>
+        {zipErr && <p className="notice error">{zipErr}</p>}
+
+        <AISummaryBox repo={repo} onOpen={onOpen} />
+
+        <dl className="metrics" style={{ marginTop: 22 }}>
+          {metrics.map(({ name, key, icon }) => {
+            const values = (repo.snapshot_history || []).map((point) => point[key] ?? 0);
+            const min = Math.min(...values),
+              max = Math.max(...values);
+            const points = values
+              .map((v, i) =>
+                [
+                  2 + (i * 106) / (values.length - 1),
+                  max === min ? 15 : 27 - ((v - min) * 24) / (max - min),
+                ].join(","),
+              )
+              .join(" ");
+            return (
+              <div key={name} className="metric-card-tech">
+                <div className="metric-card-head">
+                  <dt>{name}</dt>
+                  <span className="metric-icon-badge" aria-hidden="true">
+                    <Icon name={icon} size={15} />
+                  </span>
+                </div>
+                <dd>{(s[key] ?? 0).toLocaleString(vi ? "vi-VN" : "en-US")}</dd>
+                {values.length >= 2 ? (
+                  <svg
+                    viewBox="0 0 110 30"
+                    className="spark spark-animated"
+                    role="img"
+                    aria-label={name + " · " + values.join(" → ")}
+                  >
+                    <title>{values.join(" → ")}</title>
+                    <polyline points={points} />
+                  </svg>
+                ) : (
+                  <div className="metric-pulse-bar" aria-hidden="true"><span /></div>
+                )}
+              </div>
+            );
+          })}
+        </dl>
+        <p className="metric-note">
+          {(repo.snapshot_history?.length || 0) > 1
+            ? (vi ? "Xu hướng qua các phiên bản đã phân tích" : "Trend across indexed revisions") +
+              " · " +
+              repo.snapshot_history!.length
+            : vi
+              ? "Xu hướng biến động sẽ hiển thị từ lần phân tích thứ hai."
+              : "Revision trends appear after a second indexed revision."}
+        </p>
+        <dl className="facts">
+          <div>
+            <dt>{t.factSha}</dt>
+            <dd>
+              <code>{s.commit_sha}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{t.factBranch}</dt>
+            <dd>{s.branch || t.factBranchUnknown}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {onOpen && (
+        <DependencyMap repo={repo} onOpen={onOpen} />
+      )}
+
+      {onOpen && (
+        <Files
+          repo={repo}
+          location={location ?? null}
+          onOpen={onOpen}
+          cited={cited}
+          editedFiles={editedFiles}
+          onApplyEdit={onApplyEdit}
+        />
+      )}
+    </div>
   );
 }
 
@@ -140,10 +414,44 @@ function CodeReader({ file, location }: { file: FileDetail; location: SourceLoca
   );
 }
 
-function SourceFile({ id, location }: { id: string; location: SourceLocation }) {
+function SourceFile({
+  id,
+  repoName,
+  location,
+  editedFiles,
+  onApplyEdit,
+}: {
+  id: string;
+  repoName: string;
+  location: SourceLocation;
+  editedFiles?: Record<string, string>;
+  onApplyEdit?: (path: string, content: string) => void;
+}) {
   const { path, commit_sha } = location;
   const read = useRead(useCallback(() => api.file(id, path, commit_sha), [id, path, commit_sha]));
-  return <ReadView read={read}>{(file) => <><CodeReader file={file} location={location} /><CodeEditPanel key={`${path}:${commit_sha}:${location.line_start}:${location.line_end}`} id={id} file={file} location={location}/></>}</ReadView>;
+  return (
+    <ReadView read={read}>
+      {(file) => {
+        const currentFile = editedFiles?.[file.path] !== undefined
+          ? { ...file, content: editedFiles[file.path] }
+          : file;
+        return (
+          <>
+            <CodeReader file={currentFile} location={location} />
+            <CodeEditPanel
+              key={`${path}:${commit_sha}:${location.line_start}:${location.line_end}`}
+              id={id}
+              repoName={repoName}
+              file={currentFile}
+              location={location}
+              editedFiles={editedFiles}
+              onApplyEdit={onApplyEdit}
+            />
+          </>
+        );
+      }}
+    </ReadView>
+  );
 }
 
 export function Files({
@@ -151,16 +459,22 @@ export function Files({
   location,
   onOpen,
   cited,
+  editedFiles = {},
+  onApplyEdit,
 }: {
   repo: Repo;
   location: SourceLocation | null;
   onOpen: (source: SourceLocation) => void;
   cited: SourceLocation[];
+  editedFiles?: Record<string, string>;
+  onApplyEdit?: (path: string, content: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const vi = locale === "vi";
   const sha = repo.snapshot!.commit_sha;
   const read = useRead(useCallback(() => api.files(repo.id, sha), [repo.id, sha]));
   const [query, setQuery] = useState("");
+  const [langFilter, setLangFilter] = useState("all");
   const path = location?.path || "";
   const setPath = (path: string) => onOpen({ path, commit_sha: repo.snapshot!.commit_sha });
 
@@ -170,13 +484,18 @@ export function Files({
       <ReadView read={read}>
         {(files) => {
           if (!files.length) return <p className="notice">{t.filesEmpty}</p>;
-          const matches = files.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()));
+          const langs = Array.from(new Set(files.map((f) => f.language).filter((l) => l && l !== "unknown"))).sort();
+          const matches = files.filter((f) => {
+            const matchText = f.path.toLowerCase().includes(query.trim().toLowerCase());
+            const matchLang = langFilter === "all" || f.language === langFilter;
+            return matchText && matchLang;
+          });
           return (
             <>
               <p className="muted">
-                {t.filesCountText} {files.length.toLocaleString(locale === "vi" ? "vi-VN" : "en-US")}{" "}
+                {t.filesCountText} {files.length.toLocaleString(vi ? "vi-VN" : "en-US")}{" "}
                 {repo.snapshot && repo.snapshot.file_count > files.length
-                  ? ` / ${repo.snapshot.file_count.toLocaleString(locale === "vi" ? "vi-VN" : "en-US")} ${t.filesCountTotal}`
+                  ? ` / ${repo.snapshot.file_count.toLocaleString(vi ? "vi-VN" : "en-US")} ${t.filesCountTotal}`
                   : t.filesCountTotal}
                 .
               </p>
@@ -190,18 +509,38 @@ export function Files({
                     placeholder={t.filesFilterPlaceholder}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  {langs.length > 1 && (
+                    <select
+                      aria-label={vi ? "Lọc theo ngôn ngữ" : "Filter by language"}
+                      value={langFilter}
+                      onChange={(e) => setLangFilter(e.target.value)}
+                      style={{ marginTop: 6, width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--rule)", background: "var(--surface)", color: "var(--text)", fontSize: 13 }}
+                    >
+                      <option value="all">{vi ? "Tất cả ngôn ngữ" : "All languages"}</option>
+                      {langs.map((l) => (
+                        <option key={l} value={l}>{l}</option>
+                      ))}
+                    </select>
+                  )}
                   <FileTree
                     files={matches}
                     active={path}
                     cited={cited}
                     sha={repo.snapshot!.commit_sha}
-                    filtering={Boolean(query.trim())}
+                    filtering={Boolean(query.trim() || langFilter !== "all")}
                     open={setPath}
                   />
                 </aside>
                 <div>
                   {location ? (
-                    <SourceFile key={location.commit_sha + path} id={repo.id} location={location} />
+                    <SourceFile
+                      key={location.commit_sha + path}
+                      id={repo.id}
+                      repoName={repo.name}
+                      location={location}
+                      editedFiles={editedFiles}
+                      onApplyEdit={onApplyEdit}
+                    />
                   ) : (
                     <p className="notice">{t.filesPrompt}</p>
                   )}
@@ -305,10 +644,10 @@ export function Ask({
           </span>
           <span className="inspector-tag">Evidence-First Grounded Engine</span>
         </div>
-        <h2>{vi ? "Soi Mã Nguồn & Giám Định Chuyên Sâu" : "Deep Code & Architecture Inspection"}</h2>
+        <h2>{vi ? "Phân tích Kiến trúc & Bảo mật Chuyên sâu" : "Deep Code & Architecture Inspection"}</h2>
         <p className="muted">
           {vi
-            ? "Mổ xẻ cú pháp AST, bóc tách cấu trúc hàm/lớp, thẩm tra bảo mật và đối chiếu bằng chứng mã nguồn tĩnh (kết luận cần được kiểm tra)."
+            ? "Phân tích cú pháp AST, bóc tách cấu trúc hàm/lớp, đánh giá bảo mật và đối chiếu bằng chứng mã nguồn tĩnh (kết luận cần được kiểm tra)."
             : "Deep AST dissection, function/class decomposition, security auditing, and static evidence verification with reviewable citations."}
         </p>
       </div>
@@ -367,12 +706,12 @@ export function Ask({
             {busy ? (
               <>
                 <span className="spinner" />
-                {vi ? "Đang soi mã..." : "Inspecting..."}
+                {vi ? "Đang phân tích..." : "Inspecting..."}
               </>
             ) : (
               <>
                 <Icon name="sparkles" size={15} />
-                {vi ? "Bắt đầu Giám định" : "Run Inspection"}
+                {vi ? "Thực thi phân tích" : "Run Inspection"}
               </>
             )}
           </button>
@@ -469,7 +808,7 @@ export function Ask({
                           title={vi ? "Mở trong trình duyệt tệp" : "Open in File Reader"}
                         >
                           <Icon name="file" size={13} />
-                          {vi ? "Soi & sửa tại dòng" : "Inspect & edit lines"}
+                          {vi ? "Mở & chỉnh sửa tại dòng" : "Inspect & edit lines"}
                         </button>
                       )}
                       <a
@@ -498,64 +837,236 @@ export const CodeInspector = Ask;
 
 export function Timeline({ repo }: { repo: Repo }) {
   const { t, locale } = useI18n();
+  const vi = locale === "vi";
+  const [branch, setBranch] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncErr, setSyncErr] = useState("");
+  const [expandedDiff, setExpandedDiff] = useState<string | null>(null);
   const read = useRead(useCallback(() => api.timeline(repo.id), [repo.id]));
+
+  // Load available branches
+  useEffect(() => {
+    api.branches(repo.id)
+      .then((r) => setBranches(r.branches || []))
+      .catch(() => {});
+  }, [repo.id]);
+
+  async function switchBranch(ref: string) {
+    if (syncing || !ref) return;
+    setBranch(ref);
+    setSyncing(true);
+    setSyncErr("");
+    try {
+      const next = await api.sync(repo.id, ref);
+      window.location.assign(`/repos/${repo.id}?job=${encodeURIComponent(next.id)}`);
+    } catch (e) {
+      setSyncErr(messageOf(e));
+      setSyncing(false);
+    }
+  }
+
+  // Helper: avatar initials + colour
+  function avatarColor(name: string) {
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return `hsl(${h} 55% 42%)`;
+  }
+  function initials(name: string) {
+    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  }
 
   return (
     <section className="panel">
       <h2>{t.timelineHeading}</h2>
       <p className="muted">{t.timelineSubhead}</p>
+
+      {/* Branch selector */}
+      {branches.length > 0 && (
+        <div className="branch-select-wrap">
+          <Icon name="branch" size={14} />
+          <select
+            value={branch}
+            onChange={(e) => switchBranch(e.target.value)}
+            disabled={syncing}
+            aria-label={vi ? "Chọn nhánh" : "Select branch"}
+          >
+            <option value="">{vi ? "— Nhánh hiện tại —" : "— Current branch —"}</option>
+            {branches.map((b) => (
+              <option key={b} value={b}>{b}</option>
+            ))}
+          </select>
+          {syncing && <span className="spinner" />}
+          {syncErr && <span className="notice error" style={{ marginLeft: 8, fontSize: 12 }}>{syncErr}</span>}
+        </div>
+      )}
+
       <ReadView read={read}>
-        {(rows) =>
-          rows.length ? (
-            <ol className="history layers-history" aria-label={t.timelineHeading}>
-              {rows.map((commit) => (
-                <li key={commit.sha}>
-                  <div className="commit-stratum">
-                    <i
-                      style={{
-                        height:
-                          commit.additions == null
-                            ? 3
-                            : Math.min(
-                                34,
-                                3 + Math.log2(1 + commit.additions + (commit.deletions || 0)) * 2.1,
-                              ),
-                        background:
-                          commit.additions == null
-                            ? "var(--rule)"
-                            : "hsl(" +
-                              Array.from(commit.author_name).reduce(
-                                (a, c) => (a * 31 + c.charCodeAt(0)) % 360,
-                                0,
-                              ) +
-                              " 36% 47%)",
-                      }}
-                    />
-                    <code>{commit.short_sha}</code>
+        {(rows) => {
+          if (!rows.length) return <p className="notice">{t.timelineEmpty}</p>;
+
+          // Group commits by date
+          const groups: { day: string; commits: typeof rows }[] = [];
+          for (const c of rows) {
+            const day = c.committed_at
+              ? new Date(c.committed_at).toLocaleDateString(vi ? "vi-VN" : "en-US", { year: "numeric", month: "long", day: "numeric" })
+              : (vi ? "Không rõ ngày" : "Unknown date");
+            const last = groups[groups.length - 1];
+            if (last?.day === day) last.commits.push(c);
+            else groups.push({ day, commits: [c] });
+          }
+
+          return (
+            <div className="github-timeline">
+              {groups.map(({ day, commits }) => (
+                <div key={day} className="timeline-day-group">
+                  <div className="timeline-day-label">
+                    <Icon name="clock" size={13} />
+                    {day} · <span style={{ opacity: 0.6 }}>{commits.length} commit{commits.length > 1 ? "s" : ""}</span>
                   </div>
-                  <div>
-                    <strong>{commit.message}</strong>
-                    <small>
-                      {commit.additions == null
-                        ? locale === "vi"
-                          ? "Chưa có thống kê dòng"
-                          : "Line counts unavailable"
-                        : "+" + commit.additions + " / −" + commit.deletions}{" "}
-                      · {commit.author_name}
-                      {commit.committed_at &&
-                        " · " +
-                          new Date(commit.committed_at).toLocaleDateString(
-                            locale === "vi" ? "vi-VN" : "en-US",
+                  <div className="timeline-commits">
+                    {commits.map((commit) => {
+                      const isExpanded = expandedDiff === commit.sha;
+                      const color = avatarColor(commit.author_name);
+                      const ghUrl = `${repo.canonical_url}/commit/${commit.sha}`;
+                      return (
+                        <div key={commit.sha} className={`timeline-commit-row${isExpanded ? " expanded" : ""}`}>
+                          <div
+                            className="timeline-avatar"
+                            style={{ background: color }}
+                            title={commit.author_name}
+                          >
+                            {initials(commit.author_name)}
+                          </div>
+                          <div className="timeline-commit-body">
+                            <div className="timeline-commit-main">
+                              <span className="timeline-commit-msg" title={commit.message}>
+                                {commit.message.length > 80 ? commit.message.slice(0, 77) + "…" : commit.message}
+                              </span>
+                              <div className="timeline-commit-meta">
+                                <strong>{commit.author_name}</strong>
+                                {commit.committed_at && (
+                                  <span className="timeline-commit-time">
+                                    · {new Date(commit.committed_at).toLocaleTimeString(vi ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" })}
+                                  </span>
+                                )}
+                                {commit.additions != null && (
+                                  <span className="timeline-stat-add">+{commit.additions}</span>
+                                )}
+                                {commit.deletions != null && (
+                                  <span className="timeline-stat-del">−{commit.deletions}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="timeline-commit-actions">
+                              <code className="timeline-sha">{commit.short_sha}</code>
+                              <a
+                                className="quiet small external-link"
+                                href={ghUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={vi ? "Xem trên GitHub" : "View on GitHub"}
+                              >
+                                <Icon name="github" size={13} />
+                              </a>
+                              <button
+                                type="button"
+                                className={`timeline-diff-btn quiet small${isExpanded ? " active" : ""}`}
+                                onClick={() => setExpandedDiff(isExpanded ? null : commit.sha)}
+                                title={vi ? "Xem diff" : "View diff"}
+                              >
+                                <Icon name="audit" size={13} />
+                                {isExpanded ? (vi ? "Đóng" : "Close") : "Diff"}
+                              </button>
+                            </div>
+                          </div>
+                          {isExpanded && (
+                            <div className="timeline-diff-panel">
+                              <p className="muted" style={{ fontSize: 13, padding: "10px 14px" }}>
+                                {vi
+                                  ? <>Xem diff đầy đủ trên <a href={ghUrl} target="_blank" rel="noreferrer">GitHub →</a></>
+                                  : <>View full diff on <a href={ghUrl} target="_blank" rel="noreferrer">GitHub →</a></>
+                                }
+                              </p>
+                            </div>
                           )}
-                    </small>
+                        </div>
+                      );
+                    })}
                   </div>
-                </li>
+                </div>
               ))}
-            </ol>
-          ) : (
-            <p className="notice">{t.timelineEmpty}</p>
-          )
-        }
+            </div>
+          );
+        }}
+      </ReadView>
+    </section>
+  );
+}
+
+// ─── Contributors ─────────────────────────────────────────────────────────────
+export function Contributors({ repo }: { repo: Repo }) {
+  const { locale } = useI18n();
+  const vi = locale === "vi";
+  const read = useRead(useCallback(() => api.contributors(repo.id), [repo.id]));
+
+  function avatarColor(name: string) {
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return `hsl(${h} 55% 42%)`;
+  }
+  function initials(name: string) {
+    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  }
+
+  return (
+    <section className="panel contributors-section">
+      <h2>{vi ? "Người trước đã làm gì" : "Contributor History"}</h2>
+      <p className="muted">
+        {vi
+          ? "Tóm tắt đóng góp theo từng tác giả trong lịch sử commit."
+          : "Per-author contribution summary from commit history."}
+      </p>
+      <ReadView read={read}>
+        {(contribs: Contributor[]) => {
+          if (!contribs.length)
+            return <p className="notice">{vi ? "Chưa có dữ liệu tác giả." : "No contributor data yet."}</p>;
+          return (
+            <div className="contributors-grid">
+              {contribs.map((c) => (
+                <div key={c.name} className="contributor-card">
+                  <div
+                    className="contributor-avatar"
+                    style={{ background: avatarColor(c.name) }}
+                  >
+                    {initials(c.name)}
+                  </div>
+                  <div className="contributor-info">
+                    <strong className="contributor-name">{c.name}</strong>
+                    <div className="contributor-stats">
+                      <span className="contributor-commits">
+                        🔖 {c.commits} commit{c.commits !== 1 ? "s" : ""}
+                      </span>
+                      <span className="timeline-stat-add">+{c.additions ?? 0}</span>
+                      <span className="timeline-stat-del">−{c.deletions ?? 0}</span>
+                    </div>
+                    {c.first_commit && (
+                      <div className="contributor-dates">
+                        <small>
+                          {vi ? "Lần đầu: " : "First: "}
+                          {new Date(c.first_commit).toLocaleDateString(vi ? "vi-VN" : "en-US")}
+                          {c.last_commit && c.last_commit !== c.first_commit && (
+                            <> · {vi ? "Gần nhất: " : "Last: "}{new Date(c.last_commit).toLocaleDateString(vi ? "vi-VN" : "en-US")}</>
+                          )}
+                        </small>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        }}
       </ReadView>
     </section>
   );
@@ -641,54 +1152,6 @@ export function Findings({ repo, onOpen }: { repo: Repo; onOpen: (location: Sour
             </ul>
           ) : (
             <p className="notice">{t.findingsEmpty}</p>
-          )
-        }
-      </ReadView>
-    </section>
-  );
-}
-
-export function PullRequests({ repo }: { repo: Repo }) {
-  const { t, locale } = useI18n();
-  const read = useRead(useCallback(() => api.pulls(repo.id), [repo.id]));
-
-  return (
-    <section className="panel">
-      <h2>{t.pullsHeading}</h2>
-      <p className="muted">{t.pullsSubhead}</p>
-      <ReadView read={read}>
-        {(rows) =>
-          rows.length ? (
-            <ol className="history">
-              {rows.map((pr) => (
-                <li key={pr.id}>
-                  <Status value={pr.merged_at ? "merged" : pr.state} />
-                  <div>
-                    <strong>
-                      <a
-                        href={`https://github.com/${repo.owner}/${repo.name}/pull/${pr.number}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        #{pr.number} {pr.title}
-                      </a>
-                    </strong>
-                    <small>
-                      @{pr.author_name}
-                      {pr.base_branch && ` · base: ${pr.base_branch}`}
-                      {pr.head_sha && ` · head: ${pr.head_sha.slice(0, 8)}`}
-                      {pr.merged_at
-                        ? ` · ${t.pullsMerged} ${new Date(pr.merged_at).toLocaleDateString(locale === "vi" ? "vi-VN" : "en-US")}`
-                        : pr.created_at_gh
-                          ? ` · ${t.pullsCreated} ${new Date(pr.created_at_gh).toLocaleDateString(locale === "vi" ? "vi-VN" : "en-US")}`
-                          : ""}
-                    </small>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="notice">{t.pullsEmpty}</p>
           )
         }
       </ReadView>

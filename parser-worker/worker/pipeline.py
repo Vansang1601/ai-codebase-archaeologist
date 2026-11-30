@@ -18,7 +18,7 @@ from .dependencies import build_dependencies
 from .chunking import make_chunks
 from .vectorizer import hash_vector
 from .findings import build_findings
-from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, Chunk, CommitChangeStat, CommitRecord, Finding, PullRequest
+from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, Chunk, CommitChangeStat, CommitRecord, Finding
 
 
 def update_job(db: Session, job: AnalysisJob, phase: str, progress: int):
@@ -26,73 +26,6 @@ def update_job(db: Session, job: AnalysisJob, phase: str, progress: int):
     job.progress = progress
     job.status = "running"
     db.commit()
-
-
-def sync_pull_requests(db: Session, repo: Repository, job: AnalysisJob, snapshot: Snapshot) -> None:
-    """Fetch Pull Request metadata from GitHub API."""
-    url = f"https://api.github.com/repos/{repo.owner}/{repo.name}/pulls?state=all&per_page=30"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "AI-Codebase-Archaeologist",
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            if resp.status == 200:
-                raw = json.loads(resp.read().decode("utf-8"))
-                count = 0
-                for item in raw:
-                    pr_num = item.get("number")
-                    if not pr_num:
-                        continue
-                    existing = db.scalar(
-                        select(PullRequest).where(
-                            PullRequest.repository_id == repo.id,
-                            PullRequest.number == pr_num,
-                        )
-                    )
-                    merged_at = None
-                    closed_at = None
-                    created_at_gh = None
-                    try:
-                        if item.get("merged_at"):
-                            merged_at = datetime.fromisoformat(item["merged_at"].replace("Z", "+00:00"))
-                        if item.get("closed_at"):
-                            closed_at = datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00"))
-                        if item.get("created_at"):
-                            created_at_gh = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
-                    except Exception:
-                        pass
-
-                    if not existing:
-                        db.add(PullRequest(
-                            repository_id=repo.id,
-                            number=pr_num,
-                            title=(item.get("title") or "")[:500],
-                            state=item.get("state") or "open",
-                            author_name=((item.get("user") or {}).get("login") or "")[:300],
-                            head_sha=(item.get("head") or {}).get("sha"),
-                            base_branch=(item.get("base") or {}).get("ref"),
-                            merged_at=merged_at,
-                            closed_at=closed_at,
-                            created_at_gh=created_at_gh,
-                        ))
-                    count += 1
-                job.pr_status = "completed"
-                job.pr_count = count
-                snapshot.pr_count = count
-                return
-    except urllib.error.HTTPError as exc:
-        if exc.code in (403, 429):
-            job.pr_status = "rate_limited"
-        elif exc.code in (401, 404):
-            job.pr_status = "unauthorized_or_not_found"
-        else:
-            job.pr_status = f"http_{exc.code}"
-    except Exception:
-        job.pr_status = "failed"
 
 
 def store_history(db: Session, repo_id: str, workdir: Path, limit: int):
@@ -200,6 +133,8 @@ def run_job(db: Session, job: AnalysisJob):
                 pass
 
         job.skipped_files_json = json.dumps(skipped)
+        job.files_total = len(scanned)
+        job.files_processed = 0
         db.commit()
         if not scanned:
             raise RuntimeError(
@@ -208,13 +143,17 @@ def run_job(db: Session, job: AnalysisJob):
 
         file_rows: dict[str, CodeFile] = {}
         parsed_by_path = {}
-        for f in scanned:
+        for idx, f in enumerate(scanned, start=1):
             row = CodeFile(
                 snapshot_id=snapshot.id, path=f.path, language=f.language, size_bytes=f.size_bytes,
                 line_count=f.line_count, content_hash=f.content_hash, content=f.content,
             )
             db.add(row)
             file_rows[f.path] = row
+            if idx % 20 == 0 or idx == len(scanned):
+                job.files_processed = idx
+                job.progress = 20 + int((idx / max(len(scanned), 1)) * 20)
+                db.commit()
         db.flush()
 
         update_job(db, job, "parsing", 42)
@@ -260,9 +199,6 @@ def run_job(db: Session, job: AnalysisJob):
 
         update_job(db, job, "history_mapping", 78)
         store_history(db, repo.id, workdir, settings.max_history_commits)
-
-        update_job(db, job, "pull_requests", 85)
-        sync_pull_requests(db, repo, job, snapshot)
         db.commit()
 
         update_job(db, job, "findings", 90)
