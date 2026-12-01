@@ -28,6 +28,16 @@ function sourceUrl(repo: Repo, sha: string, path: string, start?: number | null,
   );
 }
 
+function avatarColor(name: string) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 55% 42%)`;
+}
+
+function avatarInitials(name: string) {
+  return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+}
+
 // ─── AI & Structural Summary sub-component ───────────────────────────────────
 function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLocation) => void }) {
   const { locale } = useI18n();
@@ -867,16 +877,6 @@ export function Timeline({ repo }: { repo: Repo }) {
     }
   }
 
-  // Helper: avatar initials + colour
-  function avatarColor(name: string) {
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h} 55% 42%)`;
-  }
-  function initials(name: string) {
-    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-  }
-
   return (
     <section className="panel">
       <h2>{t.timelineHeading}</h2>
@@ -937,7 +937,7 @@ export function Timeline({ repo }: { repo: Repo }) {
                             style={{ background: color }}
                             title={commit.author_name}
                           >
-                            {initials(commit.author_name)}
+                            {avatarInitials(commit.author_name)}
                           </div>
                           <div className="timeline-commit-body">
                             <div className="timeline-commit-main">
@@ -1011,15 +1011,6 @@ export function Contributors({ repo }: { repo: Repo }) {
   const vi = locale === "vi";
   const read = useRead(useCallback(() => api.contributors(repo.id), [repo.id]));
 
-  function avatarColor(name: string) {
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h} 55% 42%)`;
-  }
-  function initials(name: string) {
-    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-  }
-
   return (
     <section className="panel contributors-section">
       <h2>{vi ? "Người trước đã làm gì" : "Contributor History"}</h2>
@@ -1040,7 +1031,7 @@ export function Contributors({ repo }: { repo: Repo }) {
                     className="contributor-avatar"
                     style={{ background: avatarColor(c.name) }}
                   >
-                    {initials(c.name)}
+                    {avatarInitials(c.name)}
                   </div>
                   <div className="contributor-info">
                     <strong className="contributor-name">{c.name}</strong>

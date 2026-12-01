@@ -1,14 +1,6 @@
 import type { ReactNode } from "react";
 
 const paths = {
-  palette: (
-    <>
-      <path d="M21 11a9 9 0 1 0-10 10c2 .2 2.8-1.3 2-2.8-.9-1.7-.3-3.2 1.7-3.2H17c2.5 0 4-1.4 4-4Z" />
-      <circle cx="7.5" cy="11" r=".8" />
-      <circle cx="10" cy="7" r=".8" />
-      <circle cx="15" cy="7.5" r=".8" />
-    </>
-  ),
   mail: (
     <>
       <rect x="3" y="5" width="18" height="14" rx="2" />

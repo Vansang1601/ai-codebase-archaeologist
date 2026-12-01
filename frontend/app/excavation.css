@@ -49,7 +49,6 @@
 .support-band .resource-head h2,
 .login-panel h1,
 .repo-head h1,
-.guide-example h2,
 .contact-feature h3 {
   font-family: var(--serif);
   font-optical-sizing: auto;
@@ -164,24 +163,6 @@
 }
 .info-card {
   background: var(--well);
-}
-.guide-example {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: clamp(18px, 3vw, 32px);
-  margin: 24px 0;
-  border-left: 3px solid var(--accent);
-  background: var(--tint);
-  border-radius: 0 12px 12px 0;
-}
-.guide-example svg {
-  flex: none;
-  color: var(--accent);
-}
-.guide-example p {
-  margin-top: 8px;
-  max-width: 80ch;
 }
 .metrics {
   border: 0;
@@ -384,24 +365,6 @@
     opacity: 1;
   }
 }
-.layers-history {
-  border: 0;
-  padding-left: 12px;
-  border-left: 2px solid var(--rule);
-}
-.layers-history li {
-  display: grid;
-  grid-template-columns: 90px 1fr;
-  gap: 17px;
-  align-items: center;
-}
-.commit-stratum i {
-  display: block;
-  width: 70px;
-  transform: skewY(-6deg);
-  border-radius: 2px;
-  margin-bottom: 5px;
-}
 .depth {
   display: inline-flex;
   align-items: center;
@@ -475,13 +438,6 @@
   }
   .dep-figure figcaption {
     font-size: 11px;
-  }
-  .layers-history li {
-    grid-template-columns: 70px 1fr;
-    gap: 9px;
-  }
-  .commit-stratum i {
-    width: 54px;
   }
   .survey figcaption {
     padding: 8px 12px;

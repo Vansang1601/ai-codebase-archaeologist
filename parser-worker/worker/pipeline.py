@@ -6,7 +6,6 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
