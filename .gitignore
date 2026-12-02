@@ -26,6 +26,7 @@ benchmarks/runs/*.json
 benchmarks/runs/*.csv
 !benchmarks/runs/.gitkeep
 codebase-archaeologist-chatbox-v1.zip
+codebase-archaeologist-v2.zip
 
 # Office temporary files
 ~$*

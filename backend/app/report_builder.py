@@ -298,17 +298,21 @@ def render_pdf(data: dict[str, Any]) -> bytes:
     pdf.set_auto_page_break(auto=True, margin=20)
     pdf.add_page()
     pdf.set_font("Times", "B", 16)
-    pdf.multi_cell(0, 8, _safe_txt(f"BAO CAO PHAN TICH DU AN: {data['repo_name']}"))
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(pdf.epw, 8, _safe_txt(f"BAO CAO PHAN TICH DU AN: {data['repo_name']}"))
     pdf.set_font("Times", "", 11)
-    pdf.cell(0, 7, _safe_txt(f"Mau: {data['template_label']} | Ngay: {data['generated_at']}"), ln=True)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(pdf.epw, 7, _safe_txt(f"Mau: {data['template_label']} | Ngay: {data['generated_at']}"))
     pdf.ln(4)
 
     for sec in data["sections"]:
         pdf.set_font("Times", "B", 14)
-        pdf.multi_cell(0, 7, _safe_txt(sec["title"]))
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(pdf.epw, 7, _safe_txt(sec["title"]))
         pdf.set_font("Times", "", 12)
         for p in sec["paragraphs"]:
-            pdf.multi_cell(0, 6, _safe_txt(p))
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(pdf.epw, 6, _safe_txt(p))
         pdf.ln(3)
 
     return bytes(pdf.output())
