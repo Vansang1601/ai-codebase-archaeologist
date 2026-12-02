@@ -598,10 +598,30 @@ export function Overview({
   );
 }
 
-function CodeReader({ file, location }: { file: FileDetail; location: SourceLocation }) {
+function CodeReader({
+  file,
+  location,
+  onJumpLine,
+}: {
+  file: FileDetail;
+  location: SourceLocation;
+  onJumpLine?: (line: number) => void;
+}) {
   const { locale } = useI18n();
+  const vi = locale === "vi";
   const mark = useRef<HTMLElement>(null);
   const pre = useRef<HTMLPreElement>(null);
+  const [lineLimit, setLineLimit] = useState(600);
+  const [showOutline, setShowOutline] = useState(false);
+
+  const start = location.line_start || 0;
+  const end = location.line_end || start;
+  const effectiveLimit = Math.max(lineLimit, end + 60);
+
+  useEffect(() => {
+    setLineLimit(600);
+  }, [file.path]);
+
   useEffect(() => {
     const reader = pre.current;
     if (!reader) return;
@@ -610,19 +630,66 @@ function CodeReader({ file, location }: { file: FileDetail; location: SourceLoca
     reader.focus({ preventScroll: true });
     reader.scrollIntoView({ block: "nearest" });
   }, [location]);
-  const lines = file.content.split("\n").map((line, i) => String(i + 1).padStart(4) + "  " + line);
-  const start = location.line_start || 0,
-    end = location.line_end || start;
+
+  const rawLines = file.content.split("\n");
+  const visibleSlice = rawLines.slice(0, effectiveLimit);
+  const lines = visibleSlice.map((line, i) => String(i + 1).padStart(4) + "  " + line);
+
+  const outline = rawLines
+    .map((ln, idx) => {
+      const m = ln.match(/^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      return m ? { name: m[1], line: idx + 1 } : null;
+    })
+    .filter((x): x is { name: string; line: number } => Boolean(x))
+    .slice(0, 30);
+
+  function explainSelection() {
+    const sel = typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
+    const prompt = sel
+      ? (vi ? `Giải thích đoạn mã sau trong tệp ${file.path}:\n\`\`\`\n${sel.slice(0, 1200)}\n\`\`\`` : `Explain this code in ${file.path}:\n\`\`\`\n${sel.slice(0, 1200)}\n\`\`\``)
+      : (vi ? `Giải thích vai trò và các hàm chính trong tệp ${file.path}.` : `Explain the role and main functions in ${file.path}.`);
+    window.dispatchEvent(new CustomEvent("archaeologist:ask", { detail: { prompt } }));
+  }
+
   return (
     <div className="reader">
-      <div className="reader-head">
-        <strong>{file.path}</strong>
-        <small>{file.commit_sha.slice(0, 8)}</small>
+      <div className="reader-head" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <strong>{file.path.split("/").join(" / ")}</strong>
+          <small className="lib-tag-chip">{file.language}</small>
+          <small>{rawLines.length} {vi ? "dòng" : "lines"} · {file.commit_sha.slice(0, 8)}</small>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {outline.length > 0 && (
+            <button type="button" className="quiet small" onClick={() => setShowOutline((v) => !v)}>
+              {vi ? `Cấu trúc (${outline.length})` : `Outline (${outline.length})`}
+            </button>
+          )}
+          <button type="button" className="quiet small" onClick={explainSelection}>
+            ✨ {vi ? "Giải thích đoạn đã chọn" : "Explain selection"}
+          </button>
+        </div>
       </div>
+
+      {showOutline && outline.length > 0 && (
+        <div className="reader-outline">
+          {outline.map((item) => (
+            <button
+              key={`${item.name}-${item.line}`}
+              type="button"
+              className="feature-chip clickable"
+              onClick={() => onJumpLine?.(item.line)}
+            >
+              {item.name}:{item.line}
+            </button>
+          ))}
+        </div>
+      )}
+
       <pre
         ref={pre}
         tabIndex={0}
-        aria-label={locale === "vi" ? "Mã nguồn kèm số dòng" : "Source code with line numbers"}
+        aria-label={vi ? "Mã nguồn kèm số dòng" : "Source code with line numbers"}
       >
         {start > 0 && start <= lines.length ? (
           <>
@@ -634,6 +701,17 @@ function CodeReader({ file, location }: { file: FileDetail; location: SourceLoca
           lines.join("\n")
         )}
       </pre>
+
+      {rawLines.length > visibleSlice.length && (
+        <div style={{ padding: "8px 12px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span className="muted" style={{ fontSize: 12.5 }}>
+            {vi ? `Đang hiển thị ${visibleSlice.length}/${rawLines.length} dòng (tệp lớn)` : `Showing ${visibleSlice.length}/${rawLines.length} lines`}
+          </span>
+          <button type="button" className="quiet small" onClick={() => setLineLimit((n) => n + 600)}>
+            {vi ? "Xem thêm 600 dòng" : "Load 600 more lines"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -642,12 +720,14 @@ function SourceFile({
   id,
   repoName,
   location,
+  onOpen,
   editedFiles,
   onApplyEdit,
 }: {
   id: string;
   repoName: string;
   location: SourceLocation;
+  onOpen: (source: SourceLocation) => void;
   editedFiles?: Record<string, string>;
   onApplyEdit?: (path: string, content: string) => void;
 }) {
@@ -661,7 +741,11 @@ function SourceFile({
           : file;
         return (
           <>
-            <CodeReader file={currentFile} location={location} />
+            <CodeReader
+              file={currentFile}
+              location={location}
+              onJumpLine={(ln) => onOpen({ path: file.path, commit_sha, line_start: ln, line_end: ln })}
+            />
             <CodeEditPanel
               key={`${path}:${commit_sha}:${location.line_start}:${location.line_end}`}
               id={id}
@@ -699,8 +783,30 @@ export function Files({
   const read = useRead(useCallback(() => api.files(repo.id, sha), [repo.id, sha]));
   const [query, setQuery] = useState("");
   const [langFilter, setLangFilter] = useState("all");
+  const [pillarFilter, setPillarFilter] = useState("all");
+  const [openTabs, setOpenTabs] = useState<string[]>([]);
+  const filterRef = useRef<HTMLInputElement>(null);
   const path = location?.path || "";
-  const setPath = (path: string) => onOpen({ path, commit_sha: repo.snapshot!.commit_sha });
+  const setPath = (p: string) => {
+    setOpenTabs((prev) => (prev.includes(p) ? prev : [...prev.slice(-5), p]));
+    onOpen({ path: p, commit_sha: repo.snapshot!.commit_sha });
+  };
+
+  useEffect(() => {
+    if (path) setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev.slice(-5), path]));
+  }, [path]);
+
+  // Phím tắt Ctrl+P tìm tệp nhanh
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        filterRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <section className="panel">
@@ -712,7 +818,14 @@ export function Files({
           const matches = files.filter((f) => {
             const matchText = f.path.toLowerCase().includes(query.trim().toLowerCase());
             const matchLang = langFilter === "all" || f.language === langFilter;
-            return matchText && matchLang;
+            const low = f.path.toLowerCase();
+            const matchPillar =
+              pillarFilter === "all" ||
+              (pillarFilter === "ui" && (low.includes("frontend/") || low.endsWith(".tsx") || low.endsWith(".jsx") || low.endsWith(".html"))) ||
+              (pillarFilter === "api" && (low.includes("router") || low.includes("route") || low.includes("main.py") || low.includes("api"))) ||
+              (pillarFilter === "db" && (low.includes("model") || low.includes("schema") || low.includes("migration") || low.endsWith(".sql"))) ||
+              (pillarFilter === "sec" && (low.includes("auth") || low.includes("security") || low.includes("test") || low.includes("config")));
+            return matchText && matchLang && matchPillar;
           });
           return (
             <>
@@ -725,14 +838,27 @@ export function Files({
               </p>
               <div className="explorer">
                 <aside>
-                  <label htmlFor="file-filter">{t.filesFilterLabel}</label>
+                  <label htmlFor="file-filter">{t.filesFilterLabel} (Ctrl+P)</label>
                   <input
+                    ref={filterRef}
                     type="search"
                     id="file-filter"
                     value={query}
                     placeholder={t.filesFilterPlaceholder}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  <select
+                    aria-label={vi ? "Lọc theo mục phân tích" : "Filter by analysis pillar"}
+                    value={pillarFilter}
+                    onChange={(e) => setPillarFilter(e.target.value)}
+                    style={{ marginTop: 6, width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--rule)", background: "var(--surface)", color: "var(--text)", fontSize: 13 }}
+                  >
+                    <option value="all">{vi ? "Mọi mục phân tích" : "All pillars"}</option>
+                    <option value="ui">{vi ? "1. Giao diện & UI" : "1. Frontend & UI"}</option>
+                    <option value="api">{vi ? "2. API & Backend" : "2. API & Backend"}</option>
+                    <option value="db">{vi ? "3. Cơ sở dữ liệu" : "3. Database & Models"}</option>
+                    <option value="sec">{vi ? "4. Bảo mật & Test" : "4. Security & Tests"}</option>
+                  </select>
                   {langs.length > 1 && (
                     <select
                       aria-label={vi ? "Lọc theo ngôn ngữ" : "Filter by language"}
@@ -756,12 +882,32 @@ export function Files({
                   />
                 </aside>
                 <div>
+                  {openTabs.length > 0 && (
+                    <div className="reader-tabs" role="tablist" aria-label={vi ? "Tệp đang mở" : "Open file tabs"}>
+                      {openTabs.map((tb) => (
+                        <div key={tb} className={`reader-tab${tb === path ? " active" : ""}`}>
+                          <button type="button" onClick={() => setPath(tb)} title={tb}>
+                            {tb.split("/").pop()}
+                          </button>
+                          <button
+                            type="button"
+                            className="reader-tab-close"
+                            onClick={() => setOpenTabs((prev) => prev.filter((x) => x !== tb))}
+                            aria-label="Close tab"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {location ? (
                     <SourceFile
                       key={location.commit_sha + path}
                       id={repo.id}
                       repoName={repo.name}
                       location={location}
+                      onOpen={onOpen}
                       editedFiles={editedFiles}
                       onApplyEdit={onApplyEdit}
                     />
