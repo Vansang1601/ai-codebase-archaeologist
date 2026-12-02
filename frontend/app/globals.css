@@ -34,10 +34,11 @@
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 88px; }
-body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; margin: 0; min-width: 280px; color: var(--text); background: var(--bg); font-size: 15.5px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; margin: 0; min-width: 280px; color: var(--text); background: var(--bg); font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
 h1,h2,h3,h4,p,figure,dl,dd { margin: 0; }
-h1,h2,h3 { line-height: 1.16; text-wrap: balance; }
-h1 { letter-spacing: -.055em; } h2 { font-size: clamp(24px,2.4vw,34px); font-weight: 600; letter-spacing: -.045em; } h3 { font-size: 19px; font-weight: 620; letter-spacing: -.028em; }
+h1,h2,h3 { line-height: 1.2; text-wrap: balance; }
+h1 { font-size: clamp(32px, 3vw, 40px); font-weight: 640; letter-spacing: -.04em; } h2 { font-size: clamp(24px, 2.2vw, 28px); font-weight: 600; letter-spacing: -.03em; } h3 { font-size: 20px; font-weight: 620; letter-spacing: -.02em; }
+small, .small { font-size: 14px; }
 a { color: var(--accent); text-underline-offset: 3px; } button,input,textarea { font: inherit; }
 button, .account-link { cursor: pointer; } button { color: inherit; }
 button, a, input, textarea { -webkit-tap-highlight-color: transparent; }
@@ -1782,4 +1783,389 @@ a.primary { border-radius: 99px; text-decoration: none; display: inline-flex; al
   background: var(--well);
   color: var(--muted);
   border-color: var(--line);
+}
+
+/* ─── Hệ thống Skeleton, Empty State & Toast toàn trang ───────────────────── */
+.skeleton-line {
+  height: 14px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--well) 25%, var(--tint) 50%, var(--well) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.skeleton-card {
+  padding: 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.empty-state {
+  padding: 36px 24px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--line);
+  background: var(--surface);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.toast-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  z-index: 80;
+  padding: 10px 18px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line,
+  .strata-scan-beam {
+    animation: none !important;
+  }
+  .strata-layer-card {
+    transition: none !important;
+  }
+}
+
+/* ─── Mặt cắt mã nguồn khảo cổ & URL validation ───────────────────────────── */
+.url-validation-hint {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.url-validation-hint.ok { color: var(--brand); }
+.url-validation-hint.bad { color: var(--error); }
+
+.strata-codebase {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+}
+
+.strata-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.strata-depth-badge {
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--tint);
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+.strata-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+  padding: 4px 2px;
+}
+
+.strata-scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--glow), transparent);
+  opacity: 0.65;
+  pointer-events: none;
+  animation: strata-scan 4.5s ease-in-out infinite;
+}
+
+@keyframes strata-scan {
+  0%, 100% { top: 4%; }
+  50% { top: 96%; }
+}
+
+.strata-layer-card {
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--text);
+  transition: transform 0.24s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.strata-layer-card:hover,
+.strata-layer-card.active {
+  transform: translateX(6px) translateY(-1px);
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.strata-layer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.strata-layer-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.strata-layer-file {
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.strata-layer-code {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.strata-counters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+.strata-counters strong {
+  display: block;
+  font-size: 18px;
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+.strata-counters span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ─── Thư viện, Thùng rác, Hàng đợi & Modal Dừng phân tích ─────────────────── */
+.lib-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.lib-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.lib-tab.active,
+.lib-tab:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.lib-tab-count {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--well);
+  font-size: 11.5px;
+  font-family: var(--mono);
+}
+
+.lib-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lib-select {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.lib-view-toggle {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.lib-view-toggle .active-view {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.lib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.lib-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.lib-card:hover {
+  border-color: var(--rule);
+  transform: translateY(-1px);
+}
+
+.lib-card.grid {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.lib-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.lib-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.lib-tag-chip {
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-card {
+  width: min(460px, 100%);
+  padding: 22px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.modal-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.job-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.job-stage-pill {
+  padding: 3px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.job-stage-pill.active {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.job-logs-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--muted);
 }

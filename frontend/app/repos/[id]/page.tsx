@@ -68,6 +68,8 @@ function Workspace({ id }: { id: string }) {
   const [revision, setRevision] = useState(0);
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [error, setError] = useState("");
 
   const tabDefs = [
@@ -120,6 +122,55 @@ function Workspace({ id }: { id: string }) {
       const url = new URL(window.location.href);
       url.searchParams.set("job", next.id);
       window.history.replaceState(window.history.state, "", url);
+      setJob(next);
+      setRevision((v) => v + 1);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // Luồng SSE cập nhật tiến độ realtime khi job đang chạy hoặc đang chờ
+  useEffect(() => {
+    if (!job?.id || !ongoing(job.status)) return;
+    const base = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+    const es = new EventSource(`${base}/api/jobs/${encodeURIComponent(job.id)}/stream`);
+    es.addEventListener("progress", (ev) => {
+      try {
+        const next = JSON.parse((ev as MessageEvent).data) as JobInfo;
+        setJob(next);
+        if (!ongoing(next.status)) {
+          es.close();
+          setRevision((v) => v + 1);
+        }
+      } catch {}
+    });
+    es.onerror = () => {
+      es.close();
+    };
+    return () => es.close();
+  }, [job?.id, job?.status]);
+
+  async function handleCancelChoice(mode: "keep" | "abort") {
+    if (!job) return;
+    setCancelBusy(true);
+    try {
+      const next = await api.cancelJob(job.id, mode);
+      setJob(next);
+      setShowCancelModal(false);
+      setRevision((v) => v + 1);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  async function handleResume() {
+    setSending(true);
+    try {
+      const next = await api.resumeRepo(id);
       setJob(next);
       setRevision((v) => v + 1);
     } catch (err) {
@@ -187,6 +238,20 @@ function Workspace({ id }: { id: string }) {
             <h1>{repo.name}</h1>
           </div>
           <div className="repo-actions">
+            {ongoing(job?.status) && job ? (
+              <button
+                type="button"
+                className="quiet"
+                style={{ color: "var(--warning)", borderColor: "var(--warning)" }}
+                onClick={() => setShowCancelModal(true)}
+              >
+                {vi ? "Dừng phân tích" : "Stop analysis"}
+              </button>
+            ) : (job?.status === "cancelled" || repo.status === "partial" || repo.status === "cancelled" || repo.status === "failed") ? (
+              <button type="button" className="primary" disabled={sending} onClick={handleResume}>
+                {vi ? "Tiếp tục phân tích" : "Resume analysis"}
+              </button>
+            ) : null}
             <button className="quiet" disabled={busy} onClick={sync} title={vi ? "Đồng bộ lại" : "Resync"}>
               <Icon name="refresh" size={15} />{busy ? t.btnResyncing : t.btnResync}
             </button>
@@ -214,24 +279,79 @@ function Workspace({ id }: { id: string }) {
       </div>
       {errorBox}
 
-      {job && (ongoing(job.status) || job.status === "failed") && (
+      {job && (ongoing(job.status) || job.status === "failed" || job.status === "cancelled") && (
         <div className="job-section">
           <StrataFigure expanded={ongoing(job.status)} phase={job.phase} />
           <div className="job" role="status">
-            <div>
-              <strong>{phaseLabel}</strong>
-              {/* File progress pill */}
-              {showFilePill ? (
-                <span className="file-progress-pill">
-                  <span className="spinner" />
-                  {vi ? `Đã đọc ${filesProcessed ?? 0} / ${filesTotal} tệp` : `Read ${filesProcessed ?? 0} / ${filesTotal} files`}
-                </span>
-              ) : (
-                <span>{job.progress}%</span>
-              )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <strong>
+                {job.status === "queued" && job.queue_position
+                  ? (vi ? `Đang chờ #${job.queue_position} (~${job.estimated_wait_seconds ?? 25}s)` : `Queued #${job.queue_position}`)
+                  : job.status === "cancelled"
+                    ? (vi ? "Đã dừng phân tích" : "Analysis stopped")
+                    : phaseLabel}
+              </strong>
+              <span className="muted" style={{ fontSize: 13 }}>
+                {job.progress}% · {job.elapsed_seconds ?? 0}s
+                {filesTotal && filesTotal > 0 ? ` · ${filesProcessed ?? 0}/${filesTotal} ${vi ? "tệp" : "files"}` : ""}
+              </span>
             </div>
+
+            <div className="job-stages">
+              {[
+                { key: "cloning", label: "Clone" },
+                { key: "scanning", label: vi ? "Quét cây" : "Scan" },
+                { key: "parsing", label: vi ? "Đọc tệp" : "Parse" },
+                { key: "indexing", label: vi ? "Đồ thị" : "Graph" },
+                { key: "history_mapping", label: "Git" },
+                { key: "findings", label: vi ? "Tổng hợp" : "Synthesize" },
+              ].map((st) => (
+                <span key={st.key} className={`job-stage-pill${job.phase === st.key ? " active" : ""}`}>
+                  {st.label}
+                </span>
+              ))}
+            </div>
+
+            {job.current_file && (
+              <div className="muted" style={{ fontSize: 12, fontFamily: "var(--mono)" }}>
+                {vi ? "Đang đọc:" : "Reading:"} {job.current_file}
+              </div>
+            )}
+
             <progress value={job.progress} max={100} aria-label={vi ? "Tiến độ phân tích" : "Indexing progress"} />
+
+            {job.logs && job.logs.length > 0 && (
+              <pre className="job-logs-box">{job.logs.slice(-6).join("\n")}</pre>
+            )}
             {job.error && <p className="notice error">{job.error}</p>}
+          </div>
+        </div>
+      )}
+
+      {showCancelModal && job && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={vi ? "Xác nhận dừng phân tích" : "Confirm stop analysis"}>
+          <div className="modal-card">
+            <h3>{vi ? "Bạn có chắc chắn muốn dừng?" : "Are you sure you want to stop?"}</h3>
+            <p className="muted" style={{ marginTop: 6 }}>
+              {vi ? "Chọn cách xử lý cho dự án đang phân tích:" : "Choose how to handle the active analysis:"}
+            </p>
+            <div className="modal-actions-col">
+              <button type="button" className="primary" disabled={cancelBusy} onClick={() => void handleCancelChoice("keep")}>
+                {vi ? "Dừng và giữ kết quả đã có (đánh dấu chưa hoàn tất)" : "Stop and keep partial results"}
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                style={{ color: "var(--error)", borderColor: "var(--error)" }}
+                disabled={cancelBusy}
+                onClick={() => void handleCancelChoice("abort")}
+              >
+                {vi ? "Dừng và hủy toàn bộ" : "Stop and abort completely"}
+              </button>
+              <button type="button" className="text-action" onClick={() => setShowCancelModal(false)}>
+                {vi ? "Quay lại" : "Cancel"}
+              </button>
+            </div>
           </div>
         </div>
       )}

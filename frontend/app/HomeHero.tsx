@@ -24,6 +24,12 @@ export default function HomeHero() {
   const [error, setError] = useState("");
   const [createdId, setCreatedId] = useState("");
 
+  const trimmedUrl = url.trim();
+  const urlValid =
+    !trimmedUrl ||
+    /^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/.test(trimmedUrl) ||
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmedUrl);
+
   async function analyze(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -227,31 +233,19 @@ export default function HomeHero() {
                   </button>
                 </>
               )}
-              <button className="primary" type="submit" disabled={busy}>
-                {busy ? (vi ? "Đang khởi tạo phân tích..." : t.btnAnalyzing) : (vi ? "Phân tích kho mã" : t.btnAnalyze)}
+              <button className="primary" type="submit" disabled={busy || (importMode === "url" && !!trimmedUrl && !urlValid)}>
+                {busy ? (vi ? "Đang khởi tạo phân tích..." : t.btnAnalyzing) : (vi ? "Bắt đầu phân tích" : "Start Analysis")}
                 {busy ? <span className="spinner" /> : <Icon name="arrow" size={16} />}
               </button>
             </form>
 
-            <div className="samples">
-              <span>{vi ? "Thử ngay với" : "Try with"}</span>
-              {["pallets/click", "pallets/flask"].map((sample) => (
-                <button
-                  type="button"
-                  key={sample}
-                  disabled={busy}
-                  onClick={() => {
-                    setUrl("https://github.com/" + sample);
-                    setError("");
-                    setCreatedId("");
-                    inputRef.current?.focus();
-                  }}
-                >
-                  {sample}
-                  <Icon name="upRight" size={11} />
-                </button>
-              ))}
-            </div>
+            {importMode === "url" && trimmedUrl && (
+              <div className={`url-validation-hint ${urlValid ? "ok" : "bad"}`} aria-live="polite">
+                {urlValid
+                  ? (vi ? "✓ Đường dẫn GitHub hợp lệ, sẵn sàng phân tích." : "✓ Valid GitHub repository URL.")
+                  : (vi ? "Định dạng hợp lệ: https://github.com/owner/repo" : "Expected format: https://github.com/owner/repo")}
+              </div>
+            )}
 
             {error && (
               <div className="notice error" role="alert">

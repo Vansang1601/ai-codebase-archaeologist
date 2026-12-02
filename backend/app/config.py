@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
 
+    # Thùng rác & Hàng đợi phân tích
+    trash_retention_days: int = 30
+    analysis_max_concurrent: int = 1
+
     # Giới hạn tốc độ đăng nhập
     max_login_attempts: int = 5
     rate_limit_window_seconds: int = 60
@@ -63,6 +67,8 @@ class Settings(BaseSettings):
         "min_evidence_score",
         "max_login_attempts",
         "rate_limit_window_seconds",
+        "trash_retention_days",
+        "analysis_max_concurrent",
         mode="before",
     )
     @classmethod

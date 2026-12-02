@@ -35,6 +35,12 @@ export interface Repo {
   name: string;
   canonical_url: string;
   status: string;
+  primary_language?: string | null;
+  tags?: string[];
+  deleted_at?: string | null;
+  purge_at?: string | null;
+  days_remaining?: number | null;
+  created_at?: string;
   active_job?: JobInfo | null;
   snapshot_history?: Snapshot[];
   snapshot?: Snapshot | null;
@@ -44,11 +50,17 @@ export interface JobInfo {
   id: string;
   repository_id: string;
   requested_ref?: string | null;
-  status: "queued" | "running" | "completed" | "failed";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
   phase: string;
   progress: number;
   files_processed?: number;
   files_total?: number;
+  current_file?: string | null;
+  logs?: string[];
+  cancelled_mode?: "keep" | "abort" | null;
+  queue_position?: number | null;
+  estimated_wait_seconds?: number | null;
+  elapsed_seconds?: number;
   snapshot_id?: string | null;
   pr_status?: string | null;
   pr_count?: number;
@@ -290,7 +302,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  repos: () => request<Repo[]>("/api/repos"),
+  repos: (includeTrash = false) =>
+    request<Repo[]>(`/api/repos${includeTrash ? "?include_trash=true" : ""}`),
 
   createRepo: (url: string, branch?: string) =>
     request<Repo>("/api/repos", {
@@ -299,8 +312,40 @@ export const api = {
     }),
 
   deleteRepo: (id: string) =>
-    request<{ status: string; id: string }>(`/api/repos/${id}`, {
+    request<{ status: string; id: string; retention_days?: number }>(`/api/repos/${id}`, {
       method: "DELETE"
+    }),
+
+  restoreRepo: (id: string) =>
+    request<{ status: string; id: string }>(`/api/repos/${id}/restore`, {
+      method: "POST"
+    }),
+
+  permanentDeleteRepo: (id: string) =>
+    request<{ status: string; id: string }>(`/api/repos/${id}/permanent`, {
+      method: "DELETE"
+    }),
+
+  emptyTrash: () =>
+    request<{ status: string; purged_count: number }>("/api/repos/trash/empty", {
+      method: "DELETE"
+    }),
+
+  updateRepoTags: (id: string, tags: string[]) =>
+    request<{ id: string; tags: string[] }>(`/api/repos/${id}/tags`, {
+      method: "PATCH",
+      body: JSON.stringify({ tags })
+    }),
+
+  resumeRepo: (id: string) =>
+    request<JobInfo>(`/api/repos/${id}/resume`, {
+      method: "POST"
+    }),
+
+  cancelJob: (jobId: string, mode: "keep" | "abort") =>
+    request<JobInfo>(`/api/jobs/${jobId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ mode })
     }),
 
   repo: (id: string) => request<Repo>(`/api/repos/${id}`),

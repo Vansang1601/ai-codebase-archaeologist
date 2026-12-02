@@ -2,90 +2,533 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { api, ApiError, setToken } from "../../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, ApiError, setToken, type Repo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon from "../components/Icon";
-import { ReadView, Status, useRead } from "../components/WorkspaceUI";
+import { Status } from "../components/WorkspaceUI";
+
+type LibTab = "all" | "running" | "queued" | "completed" | "stopped" | "trash";
+
+function effectiveState(r: Repo): "running" | "queued" | "completed" | "stopped" {
+  const st = (r.active_job?.status || r.status || "").toLowerCase();
+  if (st === "running") return "running";
+  if (st === "queued") return "queued";
+  if (st === "failed" || st === "cancelled" || st === "partial") return "stopped";
+  return "completed";
+}
 
 export default function RepositoryLibrary() {
   const { t, locale } = useI18n();
   const vi = locale === "vi";
   const router = useRouter();
-  const repos = useRead(api.repos);
+
+  const [rows, setRows] = useState<Repo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [unauthorized, setUnauthorized] = useState(false);
+
+  const [tab, setTab] = useState<LibTab>("all");
   const [query, setQuery] = useState("");
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const unauthorized = repos.state.status === "error"
-    && repos.state.error instanceof ApiError && repos.state.error.status === 401;
+  const [langFilter, setLangFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<"newest" | "name">("newest");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{ repo: Repo; jobId: string } | null>(null);
+  const [tagTarget, setTagTarget] = useState<Repo | null>(null);
+  const [tagInput, setTagInput] = useState("");
+  const [toast, setToast] = useState("");
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 3200);
+  }
+
+  const loadRepos = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await api.repos(true);
+      setRows(data);
+      setError("");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setUnauthorized(true);
+        setToken(null);
+        router.replace("/login");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Không tải được thư viện");
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [router]);
 
   useEffect(() => {
-    if (unauthorized) {
-      setToken(null);
-      router.replace("/login");
-    }
-  }, [unauthorized, router]);
+    void loadRepos(false);
+  }, [loadRepos]);
 
-  async function handleDelete(e: React.MouseEvent, id: string, name: string) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!confirm(vi ? `Bạn có chắc chắn muốn xóa kho "${name}" khỏi thư viện?` : `Are you sure you want to remove "${name}" from your library?`)) {
+  // Tự động làm mới nhẹ mỗi 3s khi có dự án đang chạy hoặc đang chờ
+  useEffect(() => {
+    const hasActive = rows.some((r) => !r.deleted_at && (effectiveState(r) === "running" || effectiveState(r) === "queued"));
+    if (!hasActive) return;
+    const timer = setInterval(() => void loadRepos(true), 3000);
+    return () => clearInterval(timer);
+  }, [rows, loadRepos]);
+
+  const activeRows = useMemo(() => rows.filter((r) => !r.deleted_at), [rows]);
+  const trashRows = useMemo(() => rows.filter((r) => !!r.deleted_at), [rows]);
+
+  const counts = useMemo(() => ({
+    all: activeRows.length,
+    running: activeRows.filter((r) => effectiveState(r) === "running").length,
+    queued: activeRows.filter((r) => effectiveState(r) === "queued").length,
+    completed: activeRows.filter((r) => effectiveState(r) === "completed").length,
+    stopped: activeRows.filter((r) => effectiveState(r) === "stopped").length,
+    trash: trashRows.length,
+  }), [activeRows, trashRows]);
+
+  const languages = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of activeRows) {
+      if (r.primary_language) s.add(r.primary_language);
+    }
+    return Array.from(s).sort();
+  }, [activeRows]);
+
+  const filtered = useMemo(() => {
+    const base = tab === "trash" ? trashRows : activeRows.filter((r) => (tab === "all" ? true : effectiveState(r) === tab));
+    const q = query.trim().toLowerCase();
+    const list = base.filter((r) => {
+      if (q) {
+        const hay = `${r.owner}/${r.name} ${(r.tags || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (langFilter !== "all" && r.primary_language !== langFilter) return false;
+      return true;
+    });
+    if (sortBy === "name") {
+      return [...list].sort((a, b) => `${a.owner}/${a.name}`.localeCompare(`${b.owner}/${b.name}`));
+    }
+    return list;
+  }, [tab, trashRows, activeRows, query, langFilter, sortBy]);
+
+  async function handleSoftDelete(repo: Repo) {
+    setBusyId(repo.id);
+    try {
+      const res = await api.deleteRepo(repo.id);
+      showToast(vi ? `Đã chuyển "${repo.name}" vào Thùng rác (giữ ${res.retention_days ?? 30} ngày).` : `Moved "${repo.name}" to Trash.`);
+      await loadRepos(true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRestore(repo: Repo) {
+    setBusyId(repo.id);
+    try {
+      await api.restoreRepo(repo.id);
+      showToast(vi ? `Đã khôi phục "${repo.name}".` : `Restored "${repo.name}".`);
+      await loadRepos(true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handlePermanentDelete(repo: Repo) {
+    if (!confirm(vi ? `Xóa vĩnh viễn "${repo.owner}/${repo.name}"? Hành động này không thể hoàn tác.` : `Permanently delete "${repo.owner}/${repo.name}"?`)) {
       return;
     }
-    setDeletingId(id);
+    setBusyId(repo.id);
     try {
-      await api.deleteRepo(id);
-      repos.retry();
+      await api.permanentDeleteRepo(repo.id);
+      showToast(vi ? `Đã xóa vĩnh viễn "${repo.name}".` : `Permanently deleted "${repo.name}".`);
+      await loadRepos(true);
     } finally {
-      setDeletingId(null);
+      setBusyId(null);
+    }
+  }
+
+  async function handleEmptyTrash() {
+    if (!confirm(vi ? `Dọn sạch toàn bộ ${trashRows.length} dự án trong Thùng rác?` : `Empty all ${trashRows.length} repositories in Trash?`)) {
+      return;
+    }
+    setBusyId("empty-trash");
+    try {
+      await api.emptyTrash();
+      showToast(vi ? "Đã dọn sạch Thùng rác." : "Trash emptied.");
+      await loadRepos(true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCancelChoice(mode: "keep" | "abort") {
+    if (!cancelTarget) return;
+    setBusyId(cancelTarget.repo.id);
+    try {
+      await api.cancelJob(cancelTarget.jobId, mode);
+      showToast(
+        mode === "keep"
+          ? (vi ? "Đã dừng phân tích và giữ kết quả hiện có." : "Analysis stopped; partial results kept.")
+          : (vi ? "Đã dừng và hủy tác vụ phân tích." : "Analysis aborted.")
+      );
+      setCancelTarget(null);
+      await loadRepos(true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleResume(repo: Repo) {
+    setBusyId(repo.id);
+    try {
+      const job = await api.resumeRepo(repo.id);
+      showToast(vi ? `Đã đưa "${repo.name}" vào hàng đợi tiếp tục phân tích.` : `Re-queued "${repo.name}".`);
+      router.push(`/repos/${repo.id}?job=${encodeURIComponent(job.id)}`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSaveTags(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tagTarget) return;
+    const tags = tagInput.split(",").map((s) => s.trim()).filter(Boolean);
+    setBusyId(tagTarget.id);
+    try {
+      await api.updateRepoTags(tagTarget.id, tags);
+      setTagTarget(null);
+      showToast(vi ? "Đã cập nhật thẻ dự án." : "Tags updated.");
+      await loadRepos(true);
+    } finally {
+      setBusyId(null);
     }
   }
 
   if (unauthorized) return null;
-  return <section className="wrap resource-page" aria-labelledby="library-title">
-    <header className="resource-head">
-      <h1 id="library-title">{t.libraryTitle}</h1>
-      <p>{vi ? "Mở lại một kho để xem kết quả phân tích và phiên bản mã nguồn đã lưu." : "Reopen a repository to explore its analysis and saved snapshot."}</p>
-    </header>
-    <div className="section-head">
-      <div className="heading-inline">
-        <h2>{vi ? "Kho mã" : "Repositories"}</h2>
-        {repos.state.status === "ready" && <span className="count">{repos.state.data.length}</span>}
+
+  const tabs: Array<{ key: LibTab; label: string; count: number }> = [
+    { key: "all", label: vi ? "Tất cả" : "All", count: counts.all },
+    { key: "running", label: vi ? "Đang phân tích" : "Running", count: counts.running },
+    { key: "queued", label: vi ? "Hàng đợi" : "Queued", count: counts.queued },
+    { key: "completed", label: vi ? "Hoàn thành" : "Completed", count: counts.completed },
+    { key: "stopped", label: vi ? "Đã dừng / Thất bại" : "Stopped / Failed", count: counts.stopped },
+    { key: "trash", label: vi ? "Thùng rác" : "Trash", count: counts.trash },
+  ];
+
+  return (
+    <section className="wrap resource-page" aria-labelledby="library-title">
+      <header className="resource-head">
+        <h1 id="library-title">{t.libraryTitle}</h1>
+        <p>{vi ? "Quản lý dự án đã phân tích, theo dõi hàng đợi, gắn thẻ và khôi phục từ Thùng rác." : "Manage analyzed projects, monitor queue status, tag repositories, and restore from Trash."}</p>
+      </header>
+
+      <div className="lib-tabs" role="tablist" aria-label={vi ? "Lọc theo trạng thái" : "Library tabs"}>
+        {tabs.map((tb) => (
+          <button
+            key={tb.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === tb.key}
+            className={`lib-tab${tab === tb.key ? " active" : ""}`}
+            onClick={() => setTab(tb.key)}
+          >
+            <span>{tb.label}</span>
+            <span className="lib-tab-count">{tb.count}</span>
+          </button>
+        ))}
       </div>
-      <button className="quiet small" disabled={repos.state.status === "loading"} onClick={repos.retry}><Icon name="refresh" size={15}/>{t.btnRefresh}</button>
-    </div>
-    <ReadView read={repos}>{rows => {
-      if (!rows.length) return <div className="empty-state">
-        <span className="empty-icon"><Icon name="repository" size={25}/></span>
-        <h3>{t.emptyLibraryTitle}</h3><p>{t.emptyLibraryDesc}</p>
-        <Link className="text-action" href="/#analyze">{vi ? "Thêm kho GitHub" : "Add a GitHub repository"}<Icon name="arrow" size={14}/></Link>
-      </div>;
-      const filtered = rows.filter(r => (r.owner + "/" + r.name).toLowerCase().includes(query.trim().toLowerCase()));
-      return <div className="repo-list">
-        {(rows.length > 1 || query) && <label className="repo-filter"><Icon name="search" size={16}/><input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={vi ? "Tìm theo chủ sở hữu hoặc tên kho…" : "Filter by owner or repository…"} aria-label={vi ? "Lọc kho mã" : "Filter repositories"}/></label>}
-        {filtered.map(r => <div key={r.id} className="repo-row-wrap">
-          <Link href={"/repos/" + r.id + "?from=library"} className="repo-row">
-            <span className="repo-symbol"><Icon name="repository" size={22}/></span>
-            <div className="row-details">
-              <strong><span>{r.owner} / </span>{r.name}</strong>
-              <small>{r.snapshot ? <><Icon name="commit" size={14}/>{r.snapshot.commit_sha.slice(0,7)} · {r.snapshot.file_count} {t.filesUnit} · {r.snapshot.symbol_count} symbols · {r.snapshot.pr_count ?? 0} PRs</> : t.noSnapshot}</small>
-            </div>
-            <Status value={r.status}/>
-            <Icon name="arrow" size={16}/>
-          </Link>
+
+      <div className="lib-toolbar">
+        <label className="repo-filter" style={{ flex: 1, minWidth: 220 }}>
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={vi ? "Tìm theo tên kho, chủ sở hữu hoặc thẻ…" : "Search by owner, repo, or tag…"}
+          />
+        </label>
+
+        {tab !== "trash" && (
+          <select
+            className="lib-select"
+            value={langFilter}
+            onChange={(e) => setLangFilter(e.target.value)}
+            aria-label={vi ? "Lọc ngôn ngữ" : "Filter language"}
+          >
+            <option value="all">{vi ? "Tất cả ngôn ngữ" : "All languages"}</option>
+            {languages.map((lg) => (
+              <option key={lg} value={lg}>{lg}</option>
+            ))}
+          </select>
+        )}
+
+        <select
+          className="lib-select"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as "newest" | "name")}
+          aria-label={vi ? "Sắp xếp" : "Sort by"}
+        >
+          <option value="newest">{vi ? "Mới nhất" : "Newest"}</option>
+          <option value="name">{vi ? "Tên A–Z" : "Name A–Z"}</option>
+        </select>
+
+        <div className="lib-view-toggle">
           <button
             type="button"
-            className="icon-button repo-row-delete"
-            title={vi ? "Xóa kho" : "Delete repository"}
-            disabled={deletingId === r.id}
-            onClick={(e) => handleDelete(e, r.id, `${r.owner}/${r.name}`)}
+            className={`quiet small${viewMode === "list" ? " active-view" : ""}`}
+            onClick={() => setViewMode("list")}
+            title={vi ? "Dạng danh sách" : "List view"}
           >
-            {deletingId === r.id ? <span className="spinner" /> : <Icon name="audit" size={15} />}
+            ☰
           </button>
-        </div>)}
-        {filtered.length === 0 && <p className="notice">{vi ? "Chưa có kho nào khớp với từ khóa." : "No repositories match this filter."}</p>}
-      </div>;
-    }}</ReadView>
-    {repos.state.status === "ready" && repos.state.data.length > 0 &&
-      <Link className="text-action resource-link" href="/#analyze">{vi ? "Phân tích kho khác" : "Analyze another repository"}<Icon name="arrow" size={15}/></Link>}
-  </section>;
+          <button
+            type="button"
+            className={`quiet small${viewMode === "grid" ? " active-view" : ""}`}
+            onClick={() => setViewMode("grid")}
+            title={vi ? "Dạng lưới" : "Grid view"}
+          >
+            ⊞
+          </button>
+        </div>
+
+        <button className="quiet small" disabled={loading} onClick={() => void loadRepos(false)}>
+          <Icon name="refresh" size={15} />
+          {t.btnRefresh}
+        </button>
+
+        {tab === "trash" && trashRows.length > 0 && (
+          <button
+            type="button"
+            className="quiet small"
+            style={{ color: "var(--error)", borderColor: "var(--error)" }}
+            disabled={busyId === "empty-trash"}
+            onClick={handleEmptyTrash}
+          >
+            {vi ? "Dọn thùng rác" : "Empty Trash"}
+          </button>
+        )}
+      </div>
+
+      {error && <p className="notice error">{error}</p>}
+
+      {loading ? (
+        <div className="repo-list" style={{ marginTop: 14 }}>
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="skeleton-card">
+              <div className="skeleton-line" style={{ width: "45%" }} />
+              <div className="skeleton-line" style={{ width: "70%" }} />
+            </div>
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="empty-state" style={{ marginTop: 16 }}>
+          <Icon name="repository" size={28} />
+          <h3>{tab === "trash" ? (vi ? "Thùng rác đang trống" : "Trash is empty") : (vi ? "Chưa có kho mã nào ở mục này" : "No repositories here")}</h3>
+          <p>{tab === "trash" ? (vi ? "Các dự án đã xóa sẽ được giữ ở đây trước khi tự động xóa vĩnh viễn." : "Deleted projects stay here before permanent purge.") : t.emptyLibraryDesc}</p>
+          {tab !== "trash" && (
+            <Link className="text-action" href="/#analyze">
+              {vi ? "Thêm kho GitHub mới" : "Add a GitHub repository"}
+              <Icon name="arrow" size={14} />
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className={viewMode === "grid" ? "lib-grid" : "repo-list"} style={{ marginTop: 14 }}>
+          {filtered.map((r) => {
+            const state = effectiveState(r);
+            const job = r.active_job;
+            const isTrash = tab === "trash";
+            return (
+              <div key={r.id} className={`lib-card${viewMode === "grid" ? " grid" : ""}`}>
+                <Link href={`/repos/${r.id}?from=library`} className="lib-card-main">
+                  <span className="repo-symbol"><Icon name="repository" size={20} /></span>
+                  <div className="row-details">
+                    <strong><span>{r.owner} / </span>{r.name}</strong>
+                    <small>
+                      {isTrash ? (
+                        <span style={{ color: "var(--warning)" }}>
+                          {vi
+                            ? `Còn ${r.days_remaining ?? 30} ngày sẽ bị xóa vĩnh viễn`
+                            : `${r.days_remaining ?? 30} days until permanent deletion`}
+                        </span>
+                      ) : state === "queued" && job?.queue_position ? (
+                        <>
+                          {vi
+                            ? `Đang chờ #${job.queue_position} · ước lượng ~${job.estimated_wait_seconds ?? 25}s`
+                            : `Queued #${job.queue_position} · est ~${job.estimated_wait_seconds ?? 25}s`}
+                        </>
+                      ) : state === "running" && job ? (
+                        <>
+                          {vi
+                            ? `Đang chạy (${job.progress}%) · ${job.phase}${job.current_file ? ` · ${job.current_file}` : ""}`
+                            : `Running (${job.progress}%) · ${job.phase}`}
+                        </>
+                      ) : r.snapshot ? (
+                        <>
+                          <Icon name="commit" size={13} />
+                          {r.snapshot.commit_sha.slice(0, 7)} · {r.snapshot.file_count} {t.filesUnit} · {r.snapshot.symbol_count} symbols
+                          {r.primary_language ? ` · ${r.primary_language}` : ""}
+                        </>
+                      ) : (
+                        t.noSnapshot
+                      )}
+                    </small>
+                    {r.tags && r.tags.length > 0 && (
+                      <div className="lib-tags-row">
+                        {r.tags.map((tg) => (
+                          <span key={tg} className="lib-tag-chip">{tg}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <Status value={job?.status === "cancelled" ? "cancelled" : r.status} />
+                </Link>
+
+                <div className="lib-card-actions">
+                  {!isTrash && (
+                    <>
+                      <button
+                        type="button"
+                        className="quiet small"
+                        onClick={() => {
+                          setTagTarget(r);
+                          setTagInput((r.tags || []).join(", "));
+                        }}
+                        title={vi ? "Gắn thẻ" : "Edit tags"}
+                      >
+                        {vi ? "+ Thẻ" : "+ Tag"}
+                      </button>
+
+                      {(state === "running" || state === "queued") && job && (
+                        <button
+                          type="button"
+                          className="quiet small"
+                          style={{ color: "var(--warning)" }}
+                          onClick={() => setCancelTarget({ repo: r, jobId: job.id })}
+                        >
+                          {vi ? "Dừng phân tích" : "Stop"}
+                        </button>
+                      )}
+
+                      {state === "stopped" && (
+                        <button
+                          type="button"
+                          className="quiet small"
+                          disabled={busyId === r.id}
+                          onClick={() => void handleResume(r)}
+                        >
+                          {vi ? "Tiếp tục" : "Resume"}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title={vi ? "Chuyển vào Thùng rác" : "Move to Trash"}
+                        disabled={busyId === r.id}
+                        onClick={() => void handleSoftDelete(r)}
+                      >
+                        {busyId === r.id ? <span className="spinner" /> : "🗑"}
+                      </button>
+                    </>
+                  )}
+
+                  {isTrash && (
+                    <>
+                      <button
+                        type="button"
+                        className="quiet small"
+                        disabled={busyId === r.id}
+                        onClick={() => void handleRestore(r)}
+                      >
+                        {vi ? "Khôi phục" : "Restore"}
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet small"
+                        style={{ color: "var(--error)" }}
+                        disabled={busyId === r.id}
+                        onClick={() => void handlePermanentDelete(r)}
+                      >
+                        {vi ? "Xóa vĩnh viễn" : "Delete forever"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Hộp thoại Dừng phân tích 2 lựa chọn */}
+      {cancelTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={vi ? "Xác nhận dừng phân tích" : "Confirm stop analysis"}>
+          <div className="modal-card">
+            <h3>{vi ? "Bạn có chắc chắn muốn dừng?" : "Are you sure you want to stop?"}</h3>
+            <p className="muted" style={{ marginTop: 6 }}>
+              {vi
+                ? `Dự án ${cancelTarget.repo.owner}/${cancelTarget.repo.name} đang được xử lý. Chọn cách dừng:`
+                : `Repository ${cancelTarget.repo.owner}/${cancelTarget.repo.name} is active. Choose how to stop:`}
+            </p>
+            <div className="modal-actions-col">
+              <button
+                type="button"
+                className="primary"
+                disabled={busyId === cancelTarget.repo.id}
+                onClick={() => void handleCancelChoice("keep")}
+              >
+                {vi ? "Dừng và giữ kết quả đã có (đánh dấu chưa hoàn tất)" : "Stop and keep partial results"}
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                style={{ color: "var(--error)", borderColor: "var(--error)" }}
+                disabled={busyId === cancelTarget.repo.id}
+                onClick={() => void handleCancelChoice("abort")}
+              >
+                {vi ? "Dừng và hủy toàn bộ" : "Stop and abort completely"}
+              </button>
+              <button type="button" className="text-action" onClick={() => setCancelTarget(null)}>
+                {vi ? "Quay lại" : "Cancel"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hộp thoại Gắn thẻ */}
+      {tagTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={vi ? "Gắn thẻ dự án" : "Tag repository"}>
+          <form className="modal-card" onSubmit={handleSaveTags}>
+            <h3>{vi ? `Gắn thẻ cho ${tagTarget.name}` : `Tags for ${tagTarget.name}`}</h3>
+            <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
+              {vi ? "Nhập các thẻ cách nhau bởi dấu phẩy (vd: backend, đồ-án, ưu-tiên)" : "Comma-separated tags"}
+            </p>
+            <input
+              type="text"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              placeholder="frontend, ai, v2"
+              style={{ marginTop: 10 }}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: 8, marginTop: 14, justifyContent: "flex-end" }}>
+              <button type="button" className="quiet small" onClick={() => setTagTarget(null)}>
+                {vi ? "Đóng" : "Close"}
+              </button>
+              <button type="submit" className="primary" disabled={busyId === tagTarget.id}>
+                {vi ? "Lưu thẻ" : "Save tags"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {toast && <div className="toast-banner" role="status">{toast}</div>}
+    </section>
+  );
 }

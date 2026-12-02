@@ -1,7 +1,8 @@
 from __future__ import annotations
 import logging
+import os
 import time
-from sqlalchemy import select
+from sqlalchemy import func, select
 from .config import get_settings
 from .database import Base, engine, SessionLocal
 from .models import AnalysisJob, Repository
@@ -13,6 +14,12 @@ settings = get_settings()
 
 
 def claim_job(db):
+    max_concurrent = max(1, int(os.getenv("ANALYSIS_MAX_CONCURRENT", "1") or "1"))
+    running_count = db.scalar(
+        select(func.count()).select_from(AnalysisJob).where(AnalysisJob.status == "running")
+    ) or 0
+    if running_count >= max_concurrent:
+        return None
     # `FOR UPDATE SKIP LOCKED` makes this safe to extend to multiple PostgreSQL workers.
     stmt = (
         select(AnalysisJob)

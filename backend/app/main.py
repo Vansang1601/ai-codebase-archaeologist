@@ -1,17 +1,20 @@
 from __future__ import annotations
+import asyncio
 import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, func, text
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, select, func, text
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from .config import get_settings
-from .database import Base, engine, get_db
-from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk
+from .database import Base, SessionLocal, engine, get_db
+from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk, ChatMessage
 from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest
 from .security import canonicalize_github_url, RepositoryUrlError
 from .retrieval import retrieve, evidence_url, latest_snapshot, hash_vector
@@ -25,6 +28,41 @@ from .chat_router import router as chat_router
 settings = get_settings()
 
 
+def _hard_delete_repo(db: Session, repo: Repository) -> None:
+    """Xóa vĩnh viễn dự án cùng toàn bộ chunk, lịch sử chat và dữ liệu liên quan."""
+    db.execute(delete(ChatMessage).where(ChatMessage.project_id == repo.id))
+    db.delete(repo)
+    db.commit()
+
+
+def _purge_expired_trash(db: Session) -> int:
+    now_dt = datetime.now(timezone.utc)
+    expired = list(
+        db.scalars(
+            select(Repository).where(
+                Repository.deleted_at.is_not(None),
+                Repository.purge_at.is_not(None),
+                Repository.purge_at <= now_dt,
+            )
+        ).all()
+    )
+    count = 0
+    for r in expired:
+        _hard_delete_repo(db, r)
+        count += 1
+    return count
+
+
+async def _trash_cleanup_loop():
+    while True:
+        try:
+            with SessionLocal() as db:
+                _purge_expired_trash(db)
+        except Exception:
+            pass
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
@@ -32,13 +70,24 @@ async def lifespan(app: FastAPI):
         for stmt in (
             "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS files_processed INTEGER DEFAULT 0",
             "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS files_total INTEGER DEFAULT 0",
+            "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS current_file VARCHAR(500)",
+            "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS logs_json TEXT DEFAULT '[]'",
+            "ALTER TABLE analysis_jobs ADD COLUMN IF NOT EXISTS cancelled_mode VARCHAR(32)",
             "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS summary_json TEXT",
+            "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS primary_language VARCHAR(64)",
+            "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS tags_json TEXT DEFAULT '[]'",
+            "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
+            "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS purge_at TIMESTAMPTZ",
         ):
             try:
                 conn.execute(text(stmt))
             except Exception:
                 pass
-    yield
+    task = asyncio.create_task(_trash_cleanup_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 app = FastAPI(title="AI Codebase Archaeologist API", version="0.2.0", lifespan=lifespan)
@@ -92,22 +141,61 @@ async def configure_llm(request: Request, user: User = Depends(get_current_user)
     return {"status": "saved", **get_llm_status()}
 
 @app.get("/api/repos")
-def list_repositories(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_repositories(
+    include_trash: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     tenant_id = get_user_tenant_id(user)
     q = select(Repository).where(
         Repository.tenant_id.in_([tenant_id, "00000000-0000-0000-0000-000000000001"])
-    ).order_by(Repository.created_at.desc())
-    repos = db.scalars(q).all()
+    )
+    if not include_trash:
+        q = q.where(Repository.deleted_at.is_(None))
+    repos = db.scalars(q.order_by(Repository.created_at.desc())).all()
+    now_dt = datetime.now(timezone.utc)
     out = []
     for repo in repos:
         snap = latest_snapshot(db, repo.id)
+        latest_job = db.scalar(
+            select(AnalysisJob)
+            .where(AnalysisJob.repository_id == repo.id)
+            .order_by(AnalysisJob.created_at.desc())
+            .limit(1)
+        )
+        days_remaining = None
+        if repo.purge_at is not None:
+            purge_utc = repo.purge_at if repo.purge_at.tzinfo else repo.purge_at.replace(tzinfo=timezone.utc)
+            days_remaining = max(0, (purge_utc - now_dt).days)
+        try:
+            tags = json.loads(repo.tags_json or "[]")
+        except Exception:
+            tags = []
+
+        # Suy ra ngôn ngữ chính nếu chưa lưu
+        prim_lang = repo.primary_language
+        if not prim_lang and snap:
+            prim_lang = db.scalar(
+                select(CodeFile.language)
+                .where(CodeFile.snapshot_id == snap.id, CodeFile.language.notin_(["text", "markdown", "json", "unknown"]))
+                .group_by(CodeFile.language)
+                .order_by(func.count(CodeFile.id).desc())
+                .limit(1)
+            )
+
         out.append({
             "id": repo.id,
             "owner": repo.owner,
             "name": repo.name,
             "canonical_url": repo.canonical_url,
             "status": repo.status,
+            "primary_language": prim_lang,
+            "tags": tags,
+            "deleted_at": repo.deleted_at,
+            "purge_at": repo.purge_at,
+            "days_remaining": days_remaining,
             "created_at": repo.created_at,
+            "active_job": _job_dict(latest_job, db) if latest_job else None,
             "snapshot": _snapshot_dict(snap) if snap else None,
         })
     return out
@@ -141,15 +229,112 @@ def create_repository(payload: RepositoryCreate, db: Session = Depends(get_db), 
 
 @app.delete("/api/repos/{repo_id}")
 def delete_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
-    """Delete a repository and all its associated snapshots, jobs, and analysis data."""
+    """Xóa mềm dự án: dừng tác vụ đang chạy nếu có và chuyển vào Thùng rác (giữ theo TRASH_RETENTION_DAYS)."""
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     if user is not None:
         require_repo_access(repo, user)
-    db.delete(repo)
+    # Dừng các job đang chạy hoặc đang chờ trước khi đưa vào thùng rác
+    active_jobs = db.scalars(
+        select(AnalysisJob).where(
+            AnalysisJob.repository_id == repo.id,
+            AnalysisJob.status.in_(["queued", "running"]),
+        )
+    ).all()
+    for j in active_jobs:
+        j.status = "cancelled"
+        j.phase = "cancelled_abort"
+        j.cancelled_mode = "abort"
+
+    now_dt = datetime.now(timezone.utc)
+    repo.deleted_at = now_dt
+    repo.purge_at = now_dt + timedelta(days=max(1, settings.trash_retention_days))
     db.commit()
-    return {"status": "deleted", "id": repo_id}
+    return {
+        "status": "trashed",
+        "id": repo_id,
+        "deleted_at": repo.deleted_at,
+        "purge_at": repo.purge_at,
+        "retention_days": settings.trash_retention_days,
+    }
+
+
+@app.post("/api/repos/{repo_id}/restore")
+def restore_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Khôi phục dự án từ Thùng rác."""
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    repo.deleted_at = None
+    repo.purge_at = None
+    db.commit()
+    return {"status": "restored", "id": repo_id}
+
+
+@app.delete("/api/repos/trash/empty")
+def empty_trash(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Dọn sạch toàn bộ dự án trong Thùng rác của người dùng hiện tại."""
+    tenant_id = get_user_tenant_id(user)
+    trashed = list(
+        db.scalars(
+            select(Repository).where(
+                Repository.tenant_id.in_([tenant_id, "00000000-0000-0000-0000-000000000001"]),
+                Repository.deleted_at.is_not(None),
+            )
+        ).all()
+    )
+    purged = 0
+    for r in trashed:
+        _hard_delete_repo(db, r)
+        purged += 1
+    return {"status": "emptied", "purged_count": purged}
+
+
+@app.delete("/api/repos/{repo_id}/permanent")
+def permanent_delete_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Xóa vĩnh viễn dự án cùng toàn bộ chunk, lịch sử chat và dữ liệu liên quan."""
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    _hard_delete_repo(db, repo)
+    return {"status": "permanently_deleted", "id": repo_id}
+
+
+@app.patch("/api/repos/{repo_id}/tags")
+async def update_repository_tags(
+    repo_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    body = await request.json()
+    raw_tags = body.get("tags") or []
+    clean_tags = list(dict.fromkeys(str(t).strip()[:32] for t in raw_tags if str(t).strip()))[:8]
+    repo.tags_json = json.dumps(clean_tags, ensure_ascii=False)
+    db.commit()
+    return {"id": repo.id, "tags": clean_tags}
+
+
+@app.post("/api/repos/{repo_id}/resume")
+def resume_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    """Tiếp tục phân tích dự án đã dừng hoặc bị lỗi."""
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    job = _queue_repo_sync(db, repo, repo.default_branch)
+    return _job_dict(job, db)
 
 
 def _queue_repo_sync(db: Session, repo: Repository, requested_ref: str | None = None) -> AnalysisJob:
@@ -377,7 +562,71 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: Optional[User] = D
         raise HTTPException(status_code=404, detail="Job not found")
     if user is not None:
         require_job_access(job, user)
-    return _job_dict(job)
+    return _job_dict(job, db)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(
+    job_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Dừng phân tích (mode='keep': giữ kết quả đã có; mode='abort': hủy toàn bộ)."""
+    job = db.get(AnalysisJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if user is not None:
+        require_job_access(job, user)
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    mode = str(body.get("mode") or "keep").strip().lower()
+    if mode not in ("keep", "abort"):
+        mode = "keep"
+
+    repo = db.get(Repository, job.repository_id)
+    job.status = "cancelled"
+    job.cancelled_mode = mode
+    job.phase = "cancelled_keep" if mode == "keep" else "cancelled_abort"
+    if repo:
+        repo.status = "partial" if mode == "keep" else "cancelled"
+    db.commit()
+    return _job_dict(job, db)
+
+
+@app.get("/api/jobs/{job_id}/stream")
+async def stream_job_progress(
+    job_id: str,
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Luồng SSE cập nhật tiến độ phân tích realtime."""
+    async def _gen():
+        last_payload = ""
+        for _ in range(180):
+            with SessionLocal() as db:
+                job = db.get(AnalysisJob, job_id)
+                if not job:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'Job not found'})}\n\n"
+                    return
+                if user is not None:
+                    require_job_access(job, user)
+                data = _job_dict(job, db)
+                # Serialize datetimes
+                for k in ("created_at", "updated_at"):
+                    if data.get(k) is not None and hasattr(data[k], "isoformat"):
+                        data[k] = data[k].isoformat()
+                encoded = json.dumps(data, ensure_ascii=False)
+                if encoded != last_payload:
+                    yield f"event: progress\ndata: {encoded}\n\n"
+                    last_payload = encoded
+                if job.status in ("completed", "failed", "cancelled"):
+                    return
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(_gen(), media_type="text/event-stream")
 
 
 @app.get("/api/repos/{repo_id}")
@@ -1386,15 +1635,53 @@ def _snapshot_dict(s: Snapshot):
     }
 
 
-def _job_dict(job: AnalysisJob):
+def _job_dict(job: AnalysisJob, db: Session | None = None):
+    queue_position = None
+    estimated_wait_seconds = None
+    if db is not None and job.status == "queued":
+        ahead = db.scalar(
+            select(func.count())
+            .select_from(AnalysisJob)
+            .where(AnalysisJob.status == "queued", AnalysisJob.created_at < job.created_at)
+        ) or 0
+        running = db.scalar(
+            select(func.count()).select_from(AnalysisJob).where(AnalysisJob.status == "running")
+        ) or 0
+        queue_position = int(ahead) + 1
+        estimated_wait_seconds = (int(ahead) + int(running)) * 25
+
+    elapsed_seconds = 0
+    if job.created_at:
+        end_dt = job.updated_at if job.status in ("completed", "failed", "cancelled") and job.updated_at else datetime.now(timezone.utc)
+        c_dt = job.created_at if job.created_at.tzinfo else job.created_at.replace(tzinfo=timezone.utc)
+        e_dt = end_dt if end_dt.tzinfo else end_dt.replace(tzinfo=timezone.utc)
+        elapsed_seconds = max(0, int((e_dt - c_dt).total_seconds()))
+
+    try:
+        logs = json.loads(getattr(job, "logs_json", None) or "[]")
+    except Exception:
+        logs = []
+
     return {
-        "id": job.id, "repository_id": job.repository_id, "requested_ref": job.requested_ref,
-        "status": job.status, "phase": job.phase, "progress": job.progress,
+        "id": job.id,
+        "repository_id": job.repository_id,
+        "requested_ref": job.requested_ref,
+        "status": job.status,
+        "phase": job.phase,
+        "progress": job.progress,
         "files_processed": getattr(job, "files_processed", 0) or 0,
         "files_total": getattr(job, "files_total", 0) or 0,
-        "snapshot_id": job.snapshot_id, "error": job.error,
+        "current_file": getattr(job, "current_file", None),
+        "logs": logs[-20:],
+        "cancelled_mode": getattr(job, "cancelled_mode", None),
+        "queue_position": queue_position,
+        "estimated_wait_seconds": estimated_wait_seconds,
+        "elapsed_seconds": elapsed_seconds,
+        "snapshot_id": job.snapshot_id,
+        "error": job.error,
         "skipped_files": json.loads(job.skipped_files_json or "{}"),
-        "created_at": job.created_at, "updated_at": job.updated_at,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
     }
 
 
