@@ -46,7 +46,7 @@ function renderInline(text: string) {
     }
     if (part.startsWith("`") && part.endsWith("`")) {
       return (
-        <code key={idx} style={{ padding: "1px 5px", borderRadius: 5, background: "rgba(139,92,246,0.18)", fontSize: "0.9em" }}>
+        <code key={idx} style={{ padding: "1px 5px", borderRadius: 5, background: "var(--tint)", border: "1px solid var(--line)", fontSize: "0.9em" }}>
           {part.slice(1, -1)}
         </code>
       );

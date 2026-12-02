@@ -2,7 +2,7 @@
 
 import type { FormEvent, RefObject } from "react";
 import type { EvidenceItem, Repo, SourceLocation } from "../../../lib/api";
-import AIOrb, { type OrbState } from "./AIOrb";
+import type { OrbState } from "./AIOrb";
 import Composer from "./Composer";
 import EvidencePanel from "./EvidencePanel";
 import MessageBubble, { type ChatBubbleMsg } from "./MessageBubble";
@@ -84,7 +84,21 @@ export default function ChatWindow({
       <div className="chat-aurora-bg" aria-hidden="true" />
 
       <header className="chat-header">
-        <AIOrb state={orbState} size={32} />
+        <span
+          style={{
+            display: "inline-flex",
+            padding: 2,
+            borderRadius: "50%",
+            border: `1.5px solid ${orbState === "idle" ? "var(--chat-glass-border)" : "var(--chat-accent-2)"}`,
+            boxShadow: orbState === "idle" ? "none" : "0 0 12px var(--glow)",
+            flexShrink: 0,
+          }}
+        >
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcSet="/doi-mat-icon-still.png" />
+            <img src="/doi-mat-icon.gif" width={34} height={34} alt="" style={{ borderRadius: "50%", display: "block" }} />
+          </picture>
+        </span>
         <div className="chat-header-info">
           <h3 className="chat-header-title">
             AI Archaeologist Chat
@@ -93,8 +107,9 @@ export default function ChatWindow({
                 fontSize: 10.5,
                 padding: "2px 7px",
                 borderRadius: 999,
-                background: llmConnected ? "rgba(16,185,129,0.2)" : "rgba(139,92,246,0.2)",
-                color: llmConnected ? "#34d399" : "#c4b5fd",
+                background: "var(--tint)",
+                border: "1px solid var(--chat-glass-border)",
+                color: "var(--accent)",
               }}
             >
               {llmConnected ? llmModelLabel || "API Ready" : "Mock / Evidence"}
