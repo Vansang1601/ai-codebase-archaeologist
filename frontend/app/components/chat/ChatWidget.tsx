@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { api, getToken, type EvidenceItem, type Repo, type SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { messageOf } from "../WorkspaceUI";
-import AIOrb, { type OrbState } from "./AIOrb";
+import type { OrbState } from "./AIOrb";
 import ChatWindow from "./ChatWindow";
 import type { ChatBubbleMsg } from "./MessageBubble";
 
@@ -310,8 +310,12 @@ export default function ChatWidget({
         className="chat-orb-trigger"
         onClick={() => onToggle(true)}
         aria-label="Mở AI Codebase Chatbox"
+        title="AI Codebase Chatbox"
       >
-        <AIOrb state="idle" size={28} />
+        <picture>
+          <source media="(prefers-reduced-motion: reduce)" srcSet="/doi-mat-icon-still.png" />
+          <img src="/doi-mat-icon.gif" width={42} height={42} alt="" style={{ borderRadius: "50%", display: "block" }} />
+        </picture>
         <span className="chat-orb-trigger-label">Hỏi AI</span>
       </button>
     );

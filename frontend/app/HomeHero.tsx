@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "./components/CardGrid";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
@@ -186,39 +187,45 @@ export default function HomeHero() {
                   </div>
                 </>
               ) : (
-                <div
-                  className="zip-upload-area"
-                  onClick={() => !busy && zipInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const file = e.dataTransfer.files?.[0];
-                    if (file && file.name.toLowerCase().endsWith(".zip")) {
-                      setZipFile(file);
-                      setError("");
-                    } else if (file) {
-                      setError(vi ? "Chỉ hỗ trợ tệp định dạng .zip" : "Only .zip files are supported.");
-                    }
-                  }}
-                >
+                <>
                   <input
                     ref={zipInputRef}
                     type="file"
                     accept=".zip"
-                    style={{ display: "none" }}
+                    hidden
+                    disabled={busy}
                     onChange={(e) => {
                       const file = e.target.files?.[0] || null;
                       setZipFile(file);
                       setError("");
                     }}
                   />
-                  <Icon name="folder" size={24} />
-                  <p>
-                    {zipFile
-                      ? `${zipFile.name} (${(zipFile.size / 1024 / 1024).toFixed(2)} MB)`
-                      : (vi ? "Kéo thả tệp .zip vào đây hoặc nhấn để chọn tệp" : "Drop a .zip archive here or click to browse")}
-                  </p>
-                </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="zip-upload-area"
+                    onClick={() => zipInputRef.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (busy) return;
+                      const file = e.dataTransfer.files?.[0];
+                      if (file && file.name.toLowerCase().endsWith(".zip")) {
+                        setZipFile(file);
+                        setError("");
+                      } else if (file) {
+                        setError(vi ? "Chỉ hỗ trợ tệp định dạng .zip" : "Only .zip files are supported.");
+                      }
+                    }}
+                  >
+                    <Icon name="folder" size={24} />
+                    <span>
+                      {zipFile
+                        ? `${zipFile.name} (${(zipFile.size / 1024 / 1024).toFixed(2)} MB)`
+                        : (vi ? "Kéo thả tệp .zip vào đây hoặc nhấn để chọn tệp" : "Drop a .zip archive here or click to browse")}
+                    </span>
+                  </button>
+                </>
               )}
               <button className="primary" type="submit" disabled={busy}>
                 {busy ? (vi ? "Đang khởi tạo phân tích..." : t.btnAnalyzing) : (vi ? "Phân tích kho mã" : t.btnAnalyze)}
@@ -272,7 +279,7 @@ export default function HomeHero() {
             </p>
           </div>
 
-          <div className="workflow-grid">
+          <CardGrid className="workflow-grid">
             {steps.map((s) => (
               <div key={s.num} className="workflow-card">
                 <div className="workflow-card-top">
@@ -285,7 +292,7 @@ export default function HomeHero() {
                 <p>{s.desc}</p>
               </div>
             ))}
-          </div>
+          </CardGrid>
         </div>
       </section>
     </>

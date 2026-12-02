@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "./CardGrid";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type AskResult, type Contributor, type FileDetail, type RepoSummary, type SourceLocation, type Repo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -25,6 +26,16 @@ function sourceUrl(repo: Repo, sha: string, path: string, start?: number | null,
     file +
     lines
   );
+}
+
+function avatarColor(name: string) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 55% 42%)`;
+}
+
+function avatarInitials(name: string) {
+  return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 }
 
 // ─── AI & Structural Summary sub-component ───────────────────────────────────
@@ -71,7 +82,7 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
       onMouseMove={onTiltMove}
       onMouseLeave={() => setTilt("")}
     >
-      <div className="overview-summary-header" onClick={() => setOpen((o) => !o)} style={{ cursor: "pointer" }}>
+      <button type="button" aria-expanded={open} className="overview-summary-header" onClick={() => setOpen((o) => !o)}>
         <span className="overview-summary-badge">
           <Icon name="sparkles" size={14} />
           {data?.ai_generated
@@ -82,7 +93,7 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
           <span className="preview-app-type-pill">{data.app_kind_label}</span>
         )}
         <span style={{ marginLeft: "auto", fontSize: "12px", opacity: 0.7 }}>{open ? "▲" : "▼"}</span>
-      </div>
+      </button>
       {open && (
         <div className="overview-summary-body">
           {loading ? (
@@ -784,7 +795,7 @@ export function Ask({
           {result.evidence.length > 0 && (
             <div className="dossier-evidences">
               <h4>{vi ? "Hồ sơ Bằng chứng Đối chiếu (Citing Evidences):" : "Verified Code Evidences:"}</h4>
-              <div className="evidence-grid">
+              <CardGrid className="evidence-grid">
                 {result.evidence.map((e, i) => (
                   <div key={i} className="evidence-card">
                     <div className="evidence-card-head">
@@ -838,7 +849,7 @@ export function Ask({
                     </div>
                   </div>
                 ))}
-              </div>
+              </CardGrid>
             </div>
           )}
         </div>
@@ -878,16 +889,6 @@ export function Timeline({ repo }: { repo: Repo }) {
       setSyncErr(messageOf(e));
       setSyncing(false);
     }
-  }
-
-  // Helper: avatar initials + colour
-  function avatarColor(name: string) {
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h} 55% 42%)`;
-  }
-  function initials(name: string) {
-    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   }
 
   return (
@@ -950,7 +951,7 @@ export function Timeline({ repo }: { repo: Repo }) {
                             style={{ background: color }}
                             title={commit.author_name}
                           >
-                            {initials(commit.author_name)}
+                            {avatarInitials(commit.author_name)}
                           </div>
                           <div className="timeline-commit-body">
                             <div className="timeline-commit-main">
@@ -1024,15 +1025,6 @@ export function Contributors({ repo }: { repo: Repo }) {
   const vi = locale === "vi";
   const read = useRead(useCallback(() => api.contributors(repo.id), [repo.id]));
 
-  function avatarColor(name: string) {
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `hsl(${h} 55% 42%)`;
-  }
-  function initials(name: string) {
-    return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-  }
-
   return (
     <section className="panel contributors-section">
       <h2>{vi ? "Người trước đã làm gì" : "Contributor History"}</h2>
@@ -1053,7 +1045,7 @@ export function Contributors({ repo }: { repo: Repo }) {
                     className="contributor-avatar"
                     style={{ background: avatarColor(c.name) }}
                   >
-                    {initials(c.name)}
+                    {avatarInitials(c.name)}
                   </div>
                   <div className="contributor-info">
                     <strong className="contributor-name">{c.name}</strong>

@@ -7,22 +7,22 @@
   --chat-accent-2: #06b6d4; /* Xanh cyan */
   --chat-accent-3: #ec4899; /* Hồng neon */
   --chat-gradient: linear-gradient(135deg, var(--chat-accent-1), var(--chat-accent-2) 55%, var(--chat-accent-3));
-  --chat-glass-bg: rgba(13, 18, 30, 0.84);
-  --chat-glass-panel: rgba(22, 29, 48, 0.72);
-  --chat-glass-border: rgba(139, 92, 246, 0.38);
-  --chat-glow: 0 18px 50px rgba(139, 92, 246, 0.28), 0 0 28px rgba(6, 182, 212, 0.16);
-  --chat-text: #f1f5f9;
-  --chat-muted: #94a3b8;
-  --chat-radius: 22px;
-}
-
-[data-theme="light"] {
-  --chat-glass-bg: rgba(255, 255, 255, 0.88);
-  --chat-glass-panel: rgba(241, 245, 249, 0.85);
+  --chat-glass-bg: rgba(255, 255, 255, 0.9);
+  --chat-glass-panel: rgba(241, 245, 249, 0.88);
   --chat-glass-border: rgba(139, 92, 246, 0.3);
   --chat-glow: 0 18px 46px rgba(139, 92, 246, 0.18), 0 0 24px rgba(6, 182, 212, 0.12);
   --chat-text: #0f172a;
   --chat-muted: #475569;
+  --chat-radius: 22px;
+}
+
+html.dark {
+  --chat-glass-bg: rgba(13, 18, 30, 0.86);
+  --chat-glass-panel: rgba(22, 29, 48, 0.74);
+  --chat-glass-border: rgba(139, 92, 246, 0.38);
+  --chat-glow: 0 18px 50px rgba(139, 92, 246, 0.28), 0 0 28px rgba(6, 182, 212, 0.16);
+  --chat-text: #f1f5f9;
+  --chat-muted: #94a3b8;
 }
 
 /* ─── Nút nổi góc phải ─────────────────────────────────────────────────────── */
@@ -418,15 +418,15 @@
   max-height: 110px;
   padding: 9px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.92);
   color: var(--chat-text);
   font-size: 13px;
   outline: none;
 }
 
-[data-theme="light"] .chat-composer textarea {
-  background: rgba(255, 255, 255, 0.9);
+html.dark .chat-composer textarea {
+  background: rgba(15, 23, 42, 0.55);
 }
 
 .chat-composer textarea:focus {

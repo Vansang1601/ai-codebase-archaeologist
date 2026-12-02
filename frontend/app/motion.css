@@ -1,0 +1,114 @@
+/* Each mask covers one fifth of the viewport. The old snapshot stays in place
+   while alternating slanted edges reveal the same content in the new palette. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme-peel]::view-transition-group(root),
+  html[data-theme-peel]::view-transition-old(root) {
+    animation: none;
+  }
+  html[data-theme-peel]::view-transition-old(root),
+  html[data-theme-peel]::view-transition-new(root) {
+    mix-blend-mode: normal;
+  }
+  html[data-theme-peel]::view-transition-new(root) {
+    --left-mask: linear-gradient(104deg, #000 49.7%, transparent 50%);
+    --right-mask: linear-gradient(284deg, #000 49.7%, transparent 50%);
+    --first: 100%;
+    --second: 75%;
+    --fourth: 25%;
+    --last: 0%;
+    mask-image: var(--left-mask), var(--right-mask), var(--left-mask), var(--right-mask), var(--left-mask);
+    mask-size: 250% calc(20% + 1px);
+    mask-repeat: no-repeat;
+    animation: theme-peel 820ms cubic-bezier(.35,0,.25,1) both;
+  }
+  html.dark[data-theme-peel]::view-transition-new(root) {
+    --first: 0%;
+    --second: 25%;
+    --fourth: 75%;
+    --last: 100%;
+  }
+
+  @keyframes theme-peel {
+    0%   { mask-position: 100% var(--first), 0% var(--second), 100% 50%, 0% var(--fourth), 100% var(--last); }
+    36%  { mask-position: 52% var(--first), 28% var(--second), 87% 50%, 5% var(--fourth), 100% var(--last); }
+    72%  { mask-position: 0% var(--first), 95% var(--second), 21% 50%, 62% var(--fourth), 56% var(--last); }
+    100% { mask-position: 0% var(--first), 100% var(--second), 0% 50%, 100% var(--fourth), 0% var(--last); }
+  }
+}
+
+.theme-shutters {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: repeat(5, 1fr);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+.theme-shutters > span {
+  margin: -1px -6vw;
+  background: linear-gradient(105deg, #2d563c, #102319 12%, #112318 80%, #497e5c);
+  clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
+}
+
+/* The existing numbered ::before badges on guide cards keep their own layer. */
+.motion-grid > * {
+  position: relative;
+  --card-edge: color-mix(in srgb, var(--accent) 65%, var(--line));
+}
+:root.dark .motion-grid > * {
+  background-image: linear-gradient(140deg, rgb(137 193 159 / 9%), transparent 65%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .motion-grid > * {
+    transition: transform 260ms cubic-bezier(.2,.75,.25,1), box-shadow 260ms ease, border-color 260ms ease;
+  }
+  .motion-grid > [data-arrived] {
+    animation: card-arrive 520ms cubic-bezier(.16,.8,.27,1) backwards;
+    animation-delay: var(--card-delay, 0ms);
+  }
+  @media (min-width: 701px) {
+    .motion-grid > :nth-child(3n+2) { --card-delay: 70ms; }
+    .motion-grid > :nth-child(3n) { --card-delay: 140ms; }
+  }
+  @keyframes card-arrive {
+    from { opacity: .52; translate: 0 19px; scale: .985; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+
+  .motion-grid > *::after {
+    content: "";
+    position: absolute;
+    inset: 0 14% auto 9%;
+    height: 2px;
+    border-radius: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--accent) 36%, var(--card-edge) 70%, transparent);
+    opacity: 0;
+    transform: scaleX(.12);
+    transform-origin: left center;
+    transition: opacity 200ms ease, transform 360ms cubic-bezier(.2,.75,.25,1);
+  }
+  .motion-grid :is(.info-card > svg, .workflow-icon, .api-step-num, .help-card-header svg),
+  .motion-grid .inspector-mode-card::before {
+    transition: transform 280ms ease, color 200ms ease, background-color 200ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .motion-grid > :hover {
+      transform: translateY(-4px);
+      border-color: var(--card-edge);
+      box-shadow: 0 12px 25px -15px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+    .motion-grid > :hover::after { opacity: 1; transform: scaleX(1); }
+    .motion-grid > :hover :is(.workflow-icon, .api-step-num, .help-card-header svg),
+    .motion-grid .info-card:hover > svg, .motion-grid .inspector-mode-card:hover::before {
+      transform: translateY(-2px) rotate(-5deg);
+      color: var(--accent);
+    }
+  }
+  .motion-grid > :focus-within, .motion-grid > :active {
+    border-color: var(--card-edge);
+  }
+  .motion-grid > :focus-within::after, .motion-grid > :active::after { opacity: 1; transform: scaleX(1); }
+}

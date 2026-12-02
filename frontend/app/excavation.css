@@ -49,7 +49,6 @@
 .support-band .resource-head h2,
 .login-panel h1,
 .repo-head h1,
-.guide-example h2,
 .contact-feature h3 {
   font-family: var(--serif);
   font-optical-sizing: auto;
@@ -71,6 +70,17 @@
 .survey {
   padding: 0;
   background: radial-gradient(ellipse at 60% 0%, color-mix(in srgb, var(--brand) 36%, #19251c), #111a17 80%);
+}
+:root.dark body {
+  background-image: radial-gradient(ellipse at 12% 64%, #112318 0, transparent 64%);
+  background-size: 100% 100vh;
+  background-attachment: fixed;
+}
+:root.dark .hero-band {
+  background: radial-gradient(ellipse at 18% 104%, #213f2d 0, #0e2016 34%, var(--bg) 72%);
+}
+:root.dark .survey {
+  background: radial-gradient(ellipse at 30% 85%, #2d563c, #112318 48%, var(--night) 90%);
 }
 .survey::before {
   display: none;
@@ -154,24 +164,6 @@
 .info-card {
   background: var(--well);
 }
-.guide-example {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: clamp(18px, 3vw, 32px);
-  margin: 24px 0;
-  border-left: 3px solid var(--accent);
-  background: var(--tint);
-  border-radius: 0 12px 12px 0;
-}
-.guide-example svg {
-  flex: none;
-  color: var(--accent);
-}
-.guide-example p {
-  margin-top: 8px;
-  max-width: 80ch;
-}
 .metrics {
   border: 0;
   gap: 3px;
@@ -214,6 +206,8 @@
   background-size: 14px 14px;
   color: #e3e9db;
 }
+:root.dark .dep-figure { background-color: var(--night); }
+:root.dark .dep-figure figcaption { background-color: var(--surface); }
 .dep-figure > svg,
 .file-map > svg {
   display: block;
@@ -371,24 +365,6 @@
     opacity: 1;
   }
 }
-.layers-history {
-  border: 0;
-  padding-left: 12px;
-  border-left: 2px solid var(--rule);
-}
-.layers-history li {
-  display: grid;
-  grid-template-columns: 90px 1fr;
-  gap: 17px;
-  align-items: center;
-}
-.commit-stratum i {
-  display: block;
-  width: 70px;
-  transform: skewY(-6deg);
-  border-radius: 2px;
-  margin-bottom: 5px;
-}
 .depth {
   display: inline-flex;
   align-items: center;
@@ -462,13 +438,6 @@
   }
   .dep-figure figcaption {
     font-size: 11px;
-  }
-  .layers-history li {
-    grid-template-columns: 70px 1fr;
-    gap: 9px;
-  }
-  .commit-stratum i {
-    width: 54px;
   }
   .survey figcaption {
     padding: 8px 12px;

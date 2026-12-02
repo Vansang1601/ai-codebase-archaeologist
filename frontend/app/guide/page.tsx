@@ -1,5 +1,6 @@
 "use client";
 
+import CardGrid from "../components/CardGrid";
 import Link from "next/link";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "../components/Icon";
@@ -269,7 +270,7 @@ export default function GuidePage() {
       <section className="rs-section" aria-labelledby="guide-areas">
         <h2 id="guide-areas">{copy.areasTitle}</h2>
         <p className="rs-lead">{copy.areasLead}</p>
-        <div className="card-grid">
+        <CardGrid className="card-grid">
           {copy.areas.map(({ icon, title, body }) => (
             <article key={title} className="info-card">
               <Icon name={icon} size={22} />
@@ -277,7 +278,7 @@ export default function GuidePage() {
               <p>{body}</p>
             </article>
           ))}
-        </div>
+        </CardGrid>
       </section>
 
       <section className="rs-section inspector-guide-section">
@@ -289,14 +290,14 @@ export default function GuidePage() {
           <p className="rs-lead">{copy.inspectorLead}</p>
         </div>
 
-        <div className="card-grid cols-2">
+        <CardGrid className="card-grid cols-2">
           {copy.inspectorModes.map((m) => (
             <article key={m.title} className="info-card inspector-mode-card">
               <h3>{m.title}</h3>
               <p>{m.desc}</p>
             </article>
           ))}
-        </div>
+        </CardGrid>
       </section>
 
       <section className="rs-section api-guide-section">
@@ -308,7 +309,7 @@ export default function GuidePage() {
           <p className="rs-lead">{copy.apiGuideLead}</p>
         </div>
 
-        <div className="api-steps-flow">
+        <CardGrid className="api-steps-flow">
           {copy.apiSteps.map((s) => (
             <div key={s.step} className="api-step-card">
               <div className="api-step-num">{s.step}</div>
@@ -318,7 +319,7 @@ export default function GuidePage() {
               </div>
             </div>
           ))}
-        </div>
+        </CardGrid>
       </section>
 
       <div className="resource-columns even rs-section">

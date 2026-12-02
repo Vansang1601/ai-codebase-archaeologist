@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .database import get_db
-from .auth_models import User, Tenant, TenantMember, AuthSession, AuthAuditLog
+from .auth_models import User, AuthSession, AuthAuditLog
 
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_HOURS = 24

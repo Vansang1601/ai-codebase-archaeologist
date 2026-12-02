@@ -3,11 +3,14 @@ import type { Metadata } from "next";
 import "./globals.css";
 import "./excavation.css";
 import "./polish.css";
+import "./motion.css";
 import "./components/chat/theme.css";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import { ChatProvider } from "./components/ChatProvider";
 import { I18nProvider } from "../lib/i18n";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "AI Codebase Archaeologist",
@@ -15,6 +18,16 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "";
+  const supportPhone = process.env.SUPPORT_PHONE?.trim() || "";
+  const supportGithub = process.env.SUPPORT_GITHUB?.trim() || "";
+  const socials = {
+    facebook: process.env.SOCIAL_FACEBOOK?.trim() || "",
+    linkedin: process.env.SOCIAL_LINKEDIN?.trim() || "",
+    youtube: process.env.SOCIAL_YOUTUBE?.trim() || "",
+    x: process.env.SOCIAL_X?.trim() || "",
+  };
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -38,7 +51,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <ChatProvider>
             <Header />
             <main id="main-content" tabIndex={-1}>{children}</main>
-            <Footer />
+            <Footer email={supportEmail} phone={supportPhone} github={supportGithub} socials={socials} />
           </ChatProvider>
         </I18nProvider>
       </body>
