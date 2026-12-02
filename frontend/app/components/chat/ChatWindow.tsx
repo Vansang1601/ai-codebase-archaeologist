@@ -231,12 +231,12 @@ export default function ChatWindow({
               style={{ width: 140, padding: "6px 10px", borderRadius: 8, border: "1px solid var(--chat-glass-border)", background: "rgba(0,0,0,0.22)", color: "var(--chat-text)" }}
             />
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button type="submit" className="chat-send-btn" disabled={apiBusy} style={{ padding: "6px 12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button type="submit" className="chat-send-btn" disabled={apiBusy} style={{ padding: "6px 12px", flexShrink: 0 }}>
               {apiBusy ? "Đang kiểm tra..." : "Lưu & Kiểm tra"}
             </button>
             {apiMsg && (
-              <span style={{ color: apiMsg.ok ? "#34d399" : "#f87171", fontSize: 11.5 }}>{apiMsg.text}</span>
+              <span style={{ color: apiMsg.ok ? "var(--brand)" : "var(--error)", fontSize: 11.5 }}>{apiMsg.text}</span>
             )}
           </div>
         </form>

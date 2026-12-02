@@ -27,7 +27,17 @@ def provider_error(exc: Exception) -> str:
             404: "Kiểm tra lại tên model hoặc Base URL",
             429: "Đã vượt quá hạn mức (quota) hoặc tốc độ gọi API; thử lại sau",
         }
-        return f"LLM HTTP {status}: {hints.get(status, 'Yêu cầu tới nhà cung cấp LLM thất bại')}"
+        detail = ""
+        try:
+            body = exc.response.json()
+            if isinstance(body, list) and body:
+                body = body[0]
+            if isinstance(body, dict):
+                detail = str((body.get("error") or {}).get("message") or body.get("detail") or "")[:140]
+        except Exception:
+            detail = (exc.response.text or "")[:120]
+        msg = f"LLM HTTP {status}: {hints.get(status, 'Yêu cầu tới nhà cung cấp LLM thất bại')}"
+        return f"{msg} ({detail})" if detail else msg
     if isinstance(exc, httpx.TimeoutException):
         return "LLM quá thời gian chờ (timeout); vui lòng thử lại sau"
     return f"Không kết nối được LLM ({type(exc).__name__}): {exc}"
