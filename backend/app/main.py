@@ -17,6 +17,7 @@ from .database import Base, SessionLocal, engine, get_db
 from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk, ChatMessage
 from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest
 from .security import canonicalize_github_url, RepositoryUrlError
+from .rate_limit import check_daily_quota
 from .retrieval import retrieve, evidence_url, latest_snapshot, hash_vector
 from .llm import synthesize, propose_edit, provider_error, get_llm_status, set_runtime_llm_config, complete
 from .code_edit import prepare_edit
@@ -202,7 +203,9 @@ def list_repositories(
 
 
 @app.post("/api/repos")
-def create_repository(payload: RepositoryCreate, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+def create_repository(payload: RepositoryCreate, request: Request, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    actor = user.id if user else (request.client.host if request.client else "anon")
+    check_daily_quota(actor, "repo", "RATE_LIMIT_REPOS_PER_DAY", 20, "phân tích kho mã")
     try:
         canonical = canonicalize_github_url(payload.url)
     except RepositoryUrlError as exc:

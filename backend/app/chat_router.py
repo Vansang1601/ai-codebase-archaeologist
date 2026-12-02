@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -13,6 +13,7 @@ from .auth_models import User
 from .database import get_db
 from .llm import get_llm_client, load_prompt, provider_error
 from .models import ChatMessage, Repository
+from .rate_limit import check_daily_quota
 from .retrieval import evidence_url, latest_snapshot, retrieve
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -87,9 +88,12 @@ def _save_turn(
 @router.post("")
 def chat_endpoint(
     payload: ChatRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_current_user_optional),
 ):
+    actor = user.id if user else (request.client.host if request.client else "anon")
+    check_daily_quota(actor, "chat", "RATE_LIMIT_CHAT_PER_DAY", 100, "hỏi Chatbox")
     project_id = (payload.project_id or "").strip() or None
     repo: Optional[Repository] = None
     snapshot = None
