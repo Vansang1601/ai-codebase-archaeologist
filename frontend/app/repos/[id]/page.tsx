@@ -7,6 +7,7 @@ import { api, type JobInfo, type SourceLocation, type Repo } from "../../../lib/
 import { useI18n } from "../../../lib/i18n";
 import { Findings, Overview, Timeline, Ask, Contributors } from "../../components/RepoPanels";
 import Icon from "../../components/Icon";
+import ReportExportModal from "../../components/ReportExportModal";
 import StrataFigure from "../../components/StrataFigure";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf, Status } from "../../components/WorkspaceUI";
@@ -70,6 +71,7 @@ function Workspace({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [error, setError] = useState("");
 
   const tabDefs = [
@@ -255,17 +257,18 @@ function Workspace({ id }: { id: string }) {
             <button className="quiet" disabled={busy} onClick={sync} title={vi ? "Đồng bộ lại" : "Resync"}>
               <Icon name="refresh" size={15} />{busy ? t.btnResyncing : t.btnResync}
             </button>
-            {/* Export docx — hiện sau khi có snapshot */}
+            {/* Export report modal (DOCX, PDF, MD + A4 preview) */}
             {repo.snapshot && (
-              <a
-                href={api.exportDocx(id)}
-                download="report.docx"
+              <button
+                type="button"
                 className="quiet export-docx-btn"
-                title={vi ? "Tải báo cáo .docx" : "Download .docx report"}
+                onClick={() => setReportOpen(true)}
+                title={vi ? "Xuất báo cáo & Xem trước A4" : "Export report & A4 preview"}
               >
-                📄 {vi ? "Xuất .docx" : "Export .docx"}
-              </a>
+                📄 {vi ? "Xuất báo cáo" : "Export report"}
+              </button>
             )}
+            <ReportExportModal repoId={id} open={reportOpen} onClose={() => setReportOpen(false)} />
             <button className="quiet danger-link" disabled={deleting || busy} onClick={handleDeleteRepo} title={vi ? "Xóa kho" : "Delete repository"}>
               {deleting ? <span className="spinner" /> : (vi ? "Xóa kho" : "Delete")}
             </button>

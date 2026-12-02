@@ -10,6 +10,7 @@ import DependencyMap from "./DependencyMap";
 export { DependencyMap as Graph };
 import Icon from "./Icon";
 import CodeEditPanel from "./CodeEdit";
+import ReportExportModal from "./ReportExportModal";
 import { messageOf, ReadView, Status, useRead } from "./WorkspaceUI";
 
 function sourceUrl(repo: Repo, sha: string, path: string, start?: number | null, end?: number | null) {
@@ -457,6 +458,7 @@ export function Overview({
   const s = repo.snapshot!;
   const [zipBusy, setZipBusy] = useState(false);
   const [zipErr, setZipErr] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
   const editedCount = Object.keys(editedFiles).length;
   const metrics = [
     { name: t.statFiles, key: "file_count" as const, icon: "file" as const },
@@ -503,17 +505,18 @@ export function Overview({
                 ? (vi ? `Tải dự án đã sửa (${editedCount} tệp) .zip` : `Download edited (${editedCount}) .zip`)
                 : (vi ? "Tải mã nguồn .zip" : "Download .zip")}
             </button>
-            <a
-              href={api.exportDocx(repo.id)}
-              download="report.docx"
+            <button
+              type="button"
               className="export-docx-btn"
-              title={vi ? "Tải báo cáo kỹ thuật .docx" : "Download .docx technical report"}
+              onClick={() => setReportOpen(true)}
+              title={vi ? "Xuất báo cáo & Xem trước A4 (DOCX, PDF, MD)" : "Export report & A4 preview"}
             >
               <Icon name="file" size={15} />
-              {vi ? "Xuất báo cáo .docx" : "Export .docx"}
-            </a>
+              {vi ? "Xuất báo cáo" : "Export report"}
+            </button>
           </div>
         </div>
+        <ReportExportModal repoId={repo.id} open={reportOpen} onClose={() => setReportOpen(false)} />
         {zipErr && <p className="notice error">{zipErr}</p>}
 
         <AISummaryBox repo={repo} onOpen={onOpen} />

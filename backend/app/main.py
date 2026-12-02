@@ -1899,3 +1899,65 @@ def get_metrics(db: Session = Depends(get_db), user: Optional[User] = Depends(ge
         },
         "llm_configured": bool(settings.llm_base_url and settings.llm_api_key and settings.llm_model),
     }
+
+
+@app.get("/api/repos/{repo_id}/export/preview")
+def export_report_preview(
+    repo_id: str,
+    template: str = Query(default="academic"),
+    sections: str = Query(default=""),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Trả về dữ liệu xem trước theo trang A4 khớp 100% với bản tải về."""
+    from .report_builder import build_report_data
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snap = _read_snapshot(db, repo_id, None)
+    sec_list = [s.strip() for s in sections.split(",") if s.strip()] if sections else None
+    return build_report_data(db, repo, snap, template=template, selected_sections=sec_list)
+
+
+@app.get("/api/repos/{repo_id}/export/report")
+def export_report_file(
+    repo_id: str,
+    format: str = Query(default="docx"),
+    template: str = Query(default="academic"),
+    sections: str = Query(default=""),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Xuất báo cáo chuẩn A4 theo định dạng DOCX, PDF hoặc Markdown."""
+    import io
+    from .report_builder import build_report_data, render_docx, render_markdown, render_pdf
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if user is not None:
+        require_repo_access(repo, user)
+    snap = _read_snapshot(db, repo_id, None)
+    sec_list = [s.strip() for s in sections.split(",") if s.strip()] if sections else None
+    data = build_report_data(db, repo, snap, template=template, selected_sections=sec_list)
+
+    fmt = format.strip().lower()
+    if fmt == "md" or fmt == "markdown":
+        content = render_markdown(data)
+        ext, media = "md", "text/markdown; charset=utf-8"
+    elif fmt == "pdf":
+        content = render_pdf(data)
+        ext, media = "pdf", "application/pdf"
+    else:
+        content = render_docx(data)
+        ext, media = "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    filename = f"{data['filename_base']}.{ext}"
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

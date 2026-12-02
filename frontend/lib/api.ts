@@ -427,6 +427,18 @@ export const api = {
 
   exportDocx: (id: string) => `${API}/api/repos/${id}/export/report.docx`,
 
+  reportPreview: (id: string, template: string, sections: string[]) =>
+    request<{
+      filename_base: string;
+      repo_name: string;
+      template_label: string;
+      generated_at: string;
+      sections: Array<{ key: string; title: string; paragraphs: string[] }>;
+    }>(`/api/repos/${id}/export/preview?${new URLSearchParams({ template, ...(sections.length ? { sections: sections.join(",") } : {}) })}`),
+
+  reportDownloadUrl: (id: string, format: "docx" | "pdf" | "md", template: string, sections: string[]) =>
+    `${API}/api/repos/${id}/export/report?${new URLSearchParams({ format, template, ...(sections.length ? { sections: sections.join(",") } : {}) })}`,
+
   summary: (id: string, lang = "vi") => request<RepoSummary>(`/api/repos/${id}/summary?lang=${encodeURIComponent(lang)}`),
 
   async downloadEditedZip(id: string, edits: Record<string, string>, repoName = "project") {
