@@ -132,11 +132,44 @@ export interface Contributor {
   last_commit: string | null;
 }
 
+export interface SummaryPillar {
+  id: string;
+  title: string;
+  files_read: number;
+  files_total: number;
+  coverage_pct: number;
+  extracted_count: number;
+  evidence_count: number;
+  highlights: Array<{ label: string; path: string; line: number }>;
+  low_coverage_warning: boolean;
+  skipped_files: Array<{ path: string; reason: string }>;
+}
+
 export interface RepoSummary {
   summary: string;
+  analyzed_at?: string | null;
   app_kind?: string;
   app_kind_label?: string;
   what_it_does?: string;
+  kpi?: {
+    total_files: number;
+    files_read: number;
+    symbols: number;
+    endpoints: number;
+    dependencies: number;
+    commits: number;
+    contributors: number;
+  };
+  project_profile?: {
+    topic: string;
+    purpose: string;
+    audience: string;
+    problem_solved: string;
+  };
+  feature_cards?: Array<{ title: string; desc: string; path: string; line: number }>;
+  architecture_layers?: Array<{ id: string; label: string; count: number; samples: string[] }>;
+  four_pillars?: SummaryPillar[];
+  git_timeline?: Array<{ date: string; commits: number }>;
   main_features?: string[];
   ui_pages?: Array<{ route: string; file_path: string }>;
   api_endpoints?: string[];

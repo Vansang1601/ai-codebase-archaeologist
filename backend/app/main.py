@@ -973,11 +973,132 @@ def repo_summary(
                 f"Architecture & Stack: Organized into {dir_str}; powered by {tech_str} ({lang_str})."
             )
 
+    # Tính toán KPI, 4 mục phân tích chính, sơ đồ kiến trúc & dòng thời gian Git (PHẦN 5)
+    latest_job_row = db.scalar(
+        select(AnalysisJob).where(AnalysisJob.repository_id == repo_id).order_by(AnalysisJob.created_at.desc()).limit(1)
+    )
+    skipped_raw = {}
+    if latest_job_row and latest_job_row.skipped_files_json:
+        try:
+            skipped_raw = json.loads(latest_job_row.skipped_files_json or "{}")
+        except Exception:
+            skipped_raw = {}
+    skipped_list = [
+        {"path": k, "reason": str(v)}
+        for k, v in (skipped_raw.items() if isinstance(skipped_raw, dict) else [])
+    ][:12]
+    total_files_est = max(snapshot.file_count, (latest_job_row.files_total or snapshot.file_count) if latest_job_row else snapshot.file_count)
+
+    findings_rows = list(db.scalars(select(Finding).where(Finding.snapshot_id == snapshot.id).limit(50)).all())
+    fe_files = [f for f in files if any(x in f.path.lower() for x in ("frontend/", "app/", "pages/", "components/", ".tsx", ".jsx", ".vue", ".html"))]
+    api_files = [f for f in files if any(x in (f.content or "") for x in ("@app.", "@router.", "router.", "fetch(", "/api/"))]
+    db_files = [f for f in files if any(x in f.path.lower() for x in ("model", "schema", "migration", ".sql", "prisma", "database"))]
+    sec_files = [f for f in files if any(x in f.path.lower() for x in ("auth", "security", "test", ".env", "config"))]
+
+    def _pillar(pid: str, title: str, subset: list[CodeFile], extracted: int, ev_list: list[dict]):
+        f_total = max(len(subset), 1) if subset else 0
+        f_read = len(subset)
+        cov = round((f_read * 100.0) / max(1, f_total), 1) if f_total > 0 else 0.0
+        # Nếu có tệp bị bỏ qua thuộc nhóm này hoặc độ phủ < 80% -> cảnh báo chưa đọc đủ
+        low_cov = (cov < 80.0) or (len(skipped_list) > 0 and f_read == 0)
+        return {
+            "id": pid,
+            "title": title,
+            "files_read": f_read,
+            "files_total": f_total,
+            "coverage_pct": cov,
+            "extracted_count": extracted,
+            "evidence_count": len(ev_list),
+            "highlights": ev_list[:4],
+            "low_coverage_warning": low_cov,
+            "skipped_files": skipped_list[:5] if low_cov else [],
+        }
+
+    arch_highlights = [{"label": f"{s.name}", "path": s.qualified_name.split(":")[0] if ":" in s.qualified_name else (fe_files[0].path if fe_files else ""), "line": s.line_start} for s in symbols[:4]]
+    api_highlights = [{"label": ep, "path": api_files[0].path if api_files else "chưa xác định", "line": 1} for ep in api_endpoints[:4]]
+    db_highlights = [{"label": f.path.split("/")[-1], "path": f.path, "line": 1} for f in db_files[:4]]
+    sec_highlights = [{"label": fn.title, "path": fn.evidence_path or (sec_files[0].path if sec_files else "chưa xác định"), "line": fn.line_start or 1} for fn in findings_rows[:4]]
+
+    four_pillars = [
+        _pillar("architecture", "1. Kiến trúc & Module" if is_vi else "1. Architecture & Modules", files, snapshot.symbol_count, arch_highlights),
+        _pillar("api_flow", "2. API & Luồng dữ liệu" if is_vi else "2. API & Data Flow", api_files, len(api_endpoints) + len(ui_pages), api_highlights),
+        _pillar("database", "3. Cơ sở dữ liệu & Mô hình" if is_vi else "3. Database & Models", db_files, len(db_files), db_highlights),
+        _pillar("security_debt", "4. Bảo mật & Nợ kỹ thuật" if is_vi else "4. Security & Tech Debt", sec_files, len(findings_rows), sec_highlights),
+    ]
+
+    # Sơ đồ kiến trúc 4 lớp
+    ext_services = [t for t in tech_stack if t in ("PostgreSQL", "Redis", "Docker", "MySQL")]
+    architecture_layers = [
+        {"id": "frontend", "label": "Frontend UI", "count": len(fe_files), "samples": [f.path for f in fe_files[:3]]},
+        {"id": "backend", "label": "Backend & API", "count": len(api_files), "samples": [f.path for f in api_files[:3]]},
+        {"id": "database", "label": "Database & ORM", "count": len(db_files), "samples": [f.path for f in db_files[:3]]},
+        {"id": "external", "label": "Dịch vụ & Hạ tầng", "count": len(ext_services), "samples": ext_services[:4] or ["chưa xác định"]},
+    ]
+
+    # Lưới thẻ chức năng chính có bằng chứng
+    feature_cards = []
+    for pg in ui_pages[:3]:
+        feature_cards.append({
+            "title": f"Giao diện {pg['route']}",
+            "desc": f"Xử lý hiển thị & tương tác người dùng tại route {pg['route']}.",
+            "path": pg["file_path"],
+            "line": 1,
+        })
+    for ep in api_endpoints[:3]:
+        feature_cards.append({
+            "title": f"Endpoint {ep}",
+            "desc": f"Cung cấp dịch vụ xử lý dữ liệu qua {ep}.",
+            "path": api_files[0].path if api_files else "chưa xác định",
+            "line": 1,
+        })
+    if not feature_cards:
+        for s in symbols[:4]:
+            p_path = s.qualified_name.split(":")[0] if ":" in s.qualified_name else "chưa xác định"
+            feature_cards.append({
+                "title": s.name,
+                "desc": f"Thành phần xử lý {s.kind} được trích xuất từ mã nguồn.",
+                "path": p_path,
+                "line": s.line_start,
+            })
+
+    # Dòng thời gian Git theo ngày
+    day_counts: dict[str, int] = {}
+    for c in commits:
+        if c.committed_at:
+            d_str = c.committed_at.strftime("%Y-%m-%d")
+            day_counts[d_str] = day_counts.get(d_str, 0) + 1
+    git_timeline = [{"date": k, "commits": v} for k, v in sorted(day_counts.items())[-14:]]
+
+    total_commits_count = db.scalar(select(func.count()).select_from(CommitRecord).where(CommitRecord.repository_id == repo_id)) or len(commits)
+    kpi = {
+        "total_files": total_files_est,
+        "files_read": snapshot.file_count,
+        "symbols": snapshot.symbol_count,
+        "endpoints": len(api_endpoints),
+        "dependencies": snapshot.dependency_count,
+        "commits": int(total_commits_count),
+        "contributors": len(author_map),
+    }
+
+    project_profile = {
+        "topic": app_kind_label,
+        "purpose": what_it_does,
+        "audience": "Kỹ sư phần mềm, người tiếp nhận dự án & nhóm phát triển" if is_vi else "Software engineers & onboarding developers",
+        "problem_solved": f"Tổ chức và vận hành hệ thống {repo.name} với {snapshot.file_count} tệp, {len(api_endpoints)} API và {len(ui_pages)} màn hình." if is_vi else f"Powers {repo.name} across {snapshot.file_count} files.",
+    }
+
     summary_payload = {
         "summary": ai_text,
+        "analyzed_at": snapshot.created_at.isoformat() if snapshot.created_at else None,
         "app_kind": app_kind,
         "app_kind_label": app_kind_label,
         "what_it_does": what_it_does,
+        "kpi": kpi,
+        "project_profile": project_profile,
+        "feature_cards": feature_cards[:6],
+        "architecture_layers": architecture_layers,
+        "four_pillars": four_pillars,
+        "git_timeline": git_timeline,
         "main_features": detected_features,
         "ui_pages": ui_pages[:20],
         "api_endpoints": api_endpoints[:20],

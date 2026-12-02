@@ -104,7 +104,89 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
             <p className="notice error" style={{ marginTop: 8 }}>{error}</p>
           ) : data ? (
             <div className="summary-structured">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+                <div className="muted" style={{ fontSize: 13 }}>
+                  {data.analyzed_at
+                    ? (vi ? `Phân tích lúc: ${new Date(data.analyzed_at).toLocaleString("vi-VN")}` : `Analyzed: ${new Date(data.analyzed_at).toLocaleString("en-US")}`)
+                    : null}
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="quiet small"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent("archaeologist:ask", {
+                          detail: { prompt: vi ? "Tóm tắt kiến trúc và luồng chính của dự án này?" : "Summarize the architecture and main flows of this project?" },
+                        })
+                      )
+                    }
+                  >
+                    💬 {vi ? "Hỏi Chatbox" : "Ask Chatbox"}
+                  </button>
+                  {data.key_files?.[0] && (
+                    <button
+                      type="button"
+                      className="quiet small"
+                      onClick={() => onOpen?.({ path: data.key_files[0], commit_sha: commitSha })}
+                    >
+                      📂 {vi ? "Mở mã nguồn" : "Open source"}
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.75 }}>{data.summary}</div>
+
+              {/* 2. Thẻ KPI */}
+              {data.kpi && (
+                <div className="dash-kpi-grid">
+                  <div className="dash-kpi-card"><span>{vi ? "Tổng tệp" : "Total files"}</span><strong>{data.kpi.total_files.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>{vi ? "Tệp đã đọc" : "Files read"}</span><strong>{data.kpi.files_read.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>{vi ? "Hàm / Lớp" : "Symbols"}</span><strong>{data.kpi.symbols.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>Endpoint</span><strong>{data.kpi.endpoints.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>{vi ? "Phụ thuộc" : "Dependencies"}</span><strong>{data.kpi.dependencies.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>Commit</span><strong>{data.kpi.commits.toLocaleString()}</strong></div>
+                  <div className="dash-kpi-card"><span>{vi ? "Người đóng góp" : "Contributors"}</span><strong>{data.kpi.contributors.toLocaleString()}</strong></div>
+                </div>
+              )}
+
+              {/* 3. Dự án này là gì */}
+              {data.project_profile && (
+                <div className="dash-profile-grid">
+                  <div className="dash-profile-item"><strong>{vi ? "Đề tài & Loại hình" : "Topic"}</strong>{data.project_profile.topic}</div>
+                  <div className="dash-profile-item"><strong>{vi ? "Mục đích" : "Purpose"}</strong>{data.project_profile.purpose}</div>
+                  <div className="dash-profile-item"><strong>{vi ? "Đối tượng sử dụng" : "Audience"}</strong>{data.project_profile.audience}</div>
+                  <div className="dash-profile-item"><strong>{vi ? "Vấn đề giải quyết" : "Problem solved"}</strong>{data.project_profile.problem_solved}</div>
+                </div>
+              )}
+
+              {/* 4. Lưới Chức năng chính */}
+              {data.feature_cards && data.feature_cards.length > 0 && (
+                <div className="summary-section">
+                  <h4>{vi ? "Chức năng chính (kèm bằng chứng)" : "Core Features (with Evidence)"}</h4>
+                  <div className="dash-feature-grid">
+                    {data.feature_cards.map((fc, idx) => (
+                      <div key={idx} className="dash-feature-card">
+                        <strong style={{ fontSize: 14 }}>{fc.title}</strong>
+                        <p className="muted" style={{ fontSize: 13 }}>{fc.desc}</p>
+                        {fc.path !== "chưa xác định" ? (
+                          <button
+                            type="button"
+                            className="feature-chip clickable"
+                            style={{ alignSelf: "flex-start" }}
+                            onClick={() => onOpen?.({ path: fc.path, commit_sha: commitSha, line_start: fc.line })}
+                          >
+                            {fc.path}:{fc.line}
+                          </button>
+                        ) : (
+                          <span className="feature-chip muted-chip">chưa xác định</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {data.languages && data.languages.length > 0 && (
                 <div className="summary-section">
@@ -127,6 +209,123 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
                         </div>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 6. Sơ đồ kiến trúc tương tác */}
+              {data.architecture_layers && data.architecture_layers.length > 0 && (
+                <div className="summary-section">
+                  <h4>{vi ? "Sơ đồ kiến trúc hệ thống" : "System Architecture Layers"}</h4>
+                  <div className="dash-arch-flow">
+                    {data.architecture_layers.map((layer) => (
+                      <div key={layer.id} className="dash-arch-node">
+                        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 650, fontSize: 13.5 }}>
+                          <span>{layer.label}</span>
+                          <span style={{ color: "var(--accent)", fontFamily: "var(--mono)" }}>{layer.count}</span>
+                        </div>
+                        <div className="feature-chips">
+                          {layer.samples.map((smp) =>
+                            smp.includes("/") ? (
+                              <button
+                                key={smp}
+                                type="button"
+                                className="feature-chip clickable"
+                                onClick={() => onOpen?.({ path: smp, commit_sha: commitSha })}
+                              >
+                                {smp.split("/").pop()}
+                              </button>
+                            ) : (
+                              <span key={smp} className="feature-chip muted-chip">{smp}</span>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 7. 4 MỤC PHÂN TÍCH CHÍNH */}
+              {data.four_pillars && data.four_pillars.length > 0 && (
+                <div className="summary-section">
+                  <h4>{vi ? "4 Mục phân tích chính" : "4 Main Analysis Pillars"}</h4>
+                  <div className="dash-pillars-grid">
+                    {data.four_pillars.map((pl) => (
+                      <div key={pl.id} className="dash-pillar-card">
+                        <div className="dash-pillar-head">
+                          <div>
+                            <strong style={{ fontSize: 14.5 }}>{pl.title}</strong>
+                            <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                              {vi
+                                ? `Đã đọc ${pl.files_read}/${pl.files_total} tệp · trích xuất ${pl.extracted_count} chi tiết · ${pl.evidence_count} bằng chứng`
+                                : `Read ${pl.files_read}/${pl.files_total} files · ${pl.extracted_count} items · ${pl.evidence_count} evidence`}
+                            </div>
+                          </div>
+                          <div
+                            className="dash-cov-ring"
+                            style={{
+                              background: `conic-gradient(var(--accent) ${pl.coverage_pct * 3.6}deg, var(--well) 0deg)`,
+                            }}
+                            title={`${pl.coverage_pct}%`}
+                          >
+                            <span>{Math.round(pl.coverage_pct)}%</span>
+                          </div>
+                        </div>
+
+                        {pl.highlights.length > 0 && (
+                          <div className="feature-chips">
+                            {pl.highlights.map((hl, i) =>
+                              hl.path && hl.path !== "chưa xác định" ? (
+                                <button
+                                  key={i}
+                                  type="button"
+                                  className="feature-chip clickable"
+                                  onClick={() => onOpen?.({ path: hl.path, commit_sha: commitSha, line_start: hl.line })}
+                                >
+                                  {hl.label} ({hl.path.split("/").pop()}:{hl.line})
+                                </button>
+                              ) : (
+                                <span key={i} className="feature-chip muted-chip">{hl.label}</span>
+                              )
+                            )}
+                          </div>
+                        )}
+
+                        {pl.low_coverage_warning && (
+                          <div style={{ fontSize: 12, color: "var(--warning)", background: "var(--warning-bg)", padding: "7px 10px", borderRadius: 8 }}>
+                            <strong>⚠ {vi ? "Chưa đọc đủ" : "Incomplete coverage"}</strong>
+                            {pl.skipped_files.length > 0 && (
+                              <div style={{ marginTop: 4 }}>
+                                {pl.skipped_files.map((sk) => (
+                                  <div key={sk.path}>• {sk.path} ({sk.reason})</div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 8. Dòng thời gian Git */}
+              {data.git_timeline && data.git_timeline.length > 0 && (
+                <div className="summary-section">
+                  <h4>{vi ? "Dòng thời gian Git (Commit gần đây)" : "Git Commit Timeline"}</h4>
+                  <div className="dash-git-bars" role="img" aria-label={vi ? "Biểu đồ commit theo ngày" : "Daily commit chart"}>
+                    {(() => {
+                      const maxC = Math.max(1, ...data.git_timeline.map((d) => d.commits));
+                      return data.git_timeline.map((d) => (
+                        <div
+                          key={d.date}
+                          className="dash-git-bar"
+                          style={{ height: `${Math.max(12, Math.round((d.commits * 100) / maxC))}%` }}
+                          title={`${d.date}: ${d.commits} commits`}
+                        />
+                      ));
+                    })()}
                   </div>
                 </div>
               )}
