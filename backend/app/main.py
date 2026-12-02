@@ -20,6 +20,7 @@ from .code_edit import prepare_edit
 from .auth import get_current_user, get_current_user_optional, get_user_tenant_id, require_repo_access, require_job_access
 from .auth_models import User, Tenant, TenantMember, AuthAccount, GitHubInstallation, AuthSession, AuthAuditLog  # ensure tables are registered
 from .auth_routes import router as auth_router
+from .chat_router import router as chat_router
 
 settings = get_settings()
 
@@ -57,6 +58,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth_router)
+app.include_router(chat_router)
 
 
 @app.get("/health")
@@ -70,7 +72,7 @@ def llm_status():
 
 
 @app.post("/api/llm/config")
-async def configure_llm(request: Request):
+async def configure_llm(request: Request, user: User = Depends(get_current_user)):
     body = await request.json()
     base_url = str(body.get("base_url") or "").strip()
     api_key = str(body.get("api_key") or "").strip()
@@ -78,6 +80,8 @@ async def configure_llm(request: Request):
     test_conn = bool(body.get("test", True))
     if not base_url or not api_key or not model:
         raise HTTPException(status_code=400, detail="Vui lòng nhập đầy đủ Base URL, API Key và Model.")
+    if not (base_url.startswith("https://") or base_url.startswith(("http://localhost", "http://127.0.0.1"))):
+        raise HTTPException(status_code=400, detail="Base URL phải dùng https (hoặc localhost).")
     set_runtime_llm_config(base_url, api_key, model)
     if test_conn:
         try:
@@ -86,7 +90,6 @@ async def configure_llm(request: Request):
         except Exception as exc:
             raise HTTPException(status_code=400, detail=provider_error(exc)) from exc
     return {"status": "saved", **get_llm_status()}
-
 
 @app.get("/api/repos")
 def list_repositories(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -721,7 +724,7 @@ def repo_summary(
                 f"Architecture & Stack: Organized into {dir_str}; powered by {tech_str} ({lang_str})."
             )
 
-    return {
+    summary_payload = {
         "summary": ai_text,
         "app_kind": app_kind,
         "app_kind_label": app_kind_label,
@@ -738,6 +741,12 @@ def repo_summary(
         "directories": [{"name": k, "files": v} for k, v in top_dirs],
         "key_files": key_files[:8],
     }
+    try:
+        snapshot.summary_json = json.dumps(summary_payload, ensure_ascii=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+    return summary_payload
 
 
 @app.get("/api/repos/{repo_id}/ui-preview")

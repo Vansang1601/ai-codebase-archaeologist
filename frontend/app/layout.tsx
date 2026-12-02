@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import "./excavation.css";
 import "./polish.css";
+import "./components/chat/theme.css";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import { ChatProvider } from "./components/ChatProvider";

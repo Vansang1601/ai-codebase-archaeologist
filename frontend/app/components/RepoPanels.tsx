@@ -35,7 +35,16 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(true);
+  const [tilt, setTilt] = useState("");
   const commitSha = repo.snapshot?.commit_sha || "";
+
+  function onTiltMove(e: React.MouseEvent<HTMLDivElement>) {
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rx = ((e.clientY - rect.top) / rect.height - 0.5) * -3;
+    const ry = ((e.clientX - rect.left) / rect.width - 0.5) * 3;
+    setTilt(`perspective(1100px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`);
+  }
 
   useEffect(() => {
     let alive = true;
@@ -56,7 +65,12 @@ function AISummaryBox({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLo
   ];
 
   return (
-    <div className="overview-summary-box">
+    <div
+      className="overview-summary-box tilt-3d-card"
+      style={tilt ? { transform: tilt } : undefined}
+      onMouseMove={onTiltMove}
+      onMouseLeave={() => setTilt("")}
+    >
       <div className="overview-summary-header" onClick={() => setOpen((o) => !o)} style={{ cursor: "pointer" }}>
         <span className="overview-summary-badge">
           <Icon name="sparkles" size={14} />

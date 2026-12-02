@@ -1,39 +1,20 @@
-# Architecture
+# Kiến Trúc Hệ Thống — AI Codebase Archaeologist
 
-## Data flow
+```mermaid
+flowchart LR
+    U[Người dùng / Trình duyệt] -->|Next.js :3000| FE[Frontend UI + ChatWidget 3D]
+    FE -->|REST & SSE /api/chat| BE[FastAPI Backend :8000]
+    BE -->|Đọc/Ghi| DB[(PostgreSQL :5432)]
+    BE -->|Hàng đợi Sync| WK[Parser Worker]
+    WK -->|Clone & Bóc tách AST| DB
+    BE -->|RAG + Intent Router| LLM[LLM Registry]
+    LLM -->|openai_compatible| EXT[Gemini / OpenAI / Ollama / vLLM]
+    LLM -->|mock| MOCK[Mock / Evidence-Only]
+    LLM -->|custom| CUST[CustomLocalModelClient]
+```
 
-1. The user registers a public GitHub repository URL.
-2. Backend validates and canonicalizes the URL.
-3. Backend creates an `AnalysisJob` row with `queued` status.
-4. Worker locks one queued job, clones the repository into a UUID work directory and records the exact HEAD SHA.
-5. Worker scans only allowed text files and stores a versioned `Snapshot`.
-6. Worker extracts symbols/import dependencies and creates symbol-aware chunks.
-7. Worker computes deterministic local vectors and Git history metadata.
-8. Worker creates debt findings and marks the job `completed`.
-9. Q&A retrieves only chunks from the selected snapshot and returns file/SHA/line evidence.
-10. Optional LLM synthesis receives only those retrieved chunks; repository content is treated as untrusted evidence, not instructions.
-
-## Core invariants
-
-- `Snapshot.commit_sha` is immutable.
-- `CodeFile`, `Symbol`, `Dependency`, `Chunk`, `Finding` belong to exactly one snapshot.
-- Retrieval always filters by `repository_id` and `snapshot_id`.
-- Citation line numbers are 1-based.
-- Missing evidence returns `grounded=false`.
-- Impact traversal has a configurable maximum depth.
-
-## MVP queue
-
-For a 3-person school project and a single worker, PostgreSQL is sufficient as the queue:
-`queued -> running -> completed|failed`.
-This avoids introducing Redis before it is needed. If concurrent workers become necessary,
-move queue dispatch to Redis/Celery/RQ while keeping the job table as the system of record.
-
-## Parser strategy
-
-- Python: native `ast` module for classes/functions/imports.
-- JavaScript/TypeScript: conservative import/class/function extraction for the MVP.
-- Upgrade path: Tree-sitter registry per language with parser coverage metrics.
-
-The UI and schema do not depend on a specific parser implementation, so Tree-sitter can replace
-individual language adapters without breaking API contracts.
+## Các thành phần chính
+- **Frontend (`frontend/`)**: Next.js 15 + React 19. Giao diện tổng quan dự án (phân loại Web/App, ngôn ngữ %, công nghệ, phụ thuộc, cây thư mục/sửa code) và Chatbox Glassmorphism (`components/chat/*`).
+- **Backend (`backend/app/`)**: FastAPI, SQLAlchemy, Pydantic Settings, xác thực OAuth GitHub/Google + JWT, upload `.zip`, xuất `.docx`/`.zip`, và `chat_router.py` (SSE streaming + lưu lịch sử `chat_messages`).
+- **Lớp LLM (`backend/app/llm/`)**: Giao diện trừu tượng `LLMClient`, hỗ trợ streaming SSE, prompt tách riêng tại `prompts/*.md`.
+- **Parser Worker (`parser-worker/`)**: Clone kho mã GitHub, phân tích AST, đồ thị phụ thuộc, lịch sử commit và tìm lỗi/nợ kỹ thuật.

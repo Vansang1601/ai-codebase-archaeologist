@@ -378,7 +378,25 @@ export const api = {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   },
 
-  llmStatus: () => request<{ configured: boolean; base_url: string; model: string; masked_key: string }>("/api/llm/status"),
+  llmStatus: () => request<{ provider?: string; configured: boolean; base_url: string; model: string; masked_key: string }>("/api/llm/status"),
+
+  chatHistory: (projectId: string) =>
+    request<{
+      project_id: string;
+      messages: Array<{
+        id: string;
+        role: "user" | "assistant";
+        intent?: string;
+        content: string;
+        evidence?: EvidenceItem[];
+        created_at?: string | null;
+      }>;
+    }>(`/api/chat/history/${encodeURIComponent(projectId)}`),
+
+  clearChatHistory: (projectId: string) =>
+    request<{ status: string; project_id: string }>(`/api/chat/history/${encodeURIComponent(projectId)}`, {
+      method: "DELETE",
+    }),
 
   uploadZipRepo: async (file: File): Promise<{ repository_id: string; job_id: string; file_count: number; symbol_count: number }> => {
     const token = getToken();
