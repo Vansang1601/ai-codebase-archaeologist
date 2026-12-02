@@ -437,6 +437,7 @@ html.dark .chat-composer textarea {
   color: var(--on-action, #fff);
   font-weight: 600;
   font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
 }

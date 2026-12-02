@@ -181,7 +181,7 @@ export default function ChatWindow({
               className="chat-quick-chip"
               onClick={() => {
                 setApiBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai");
-                setApiModelInput("gemini-2.5-flash");
+                setApiModelInput("gemini-3.8-flash");
               }}
             >
               Gemini

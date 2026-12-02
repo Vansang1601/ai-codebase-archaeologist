@@ -43,7 +43,7 @@ export default function ChatWidget({
   const [llmModelLabel, setLlmModelLabel] = useState("");
   const [apiBaseUrl, setApiBaseUrl] = useState("https://generativelanguage.googleapis.com/v1beta/openai");
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [apiModelInput, setApiModelInput] = useState("gemini-2.5-flash");
+  const [apiModelInput, setApiModelInput] = useState("gemini-3.8-flash");
   const [apiBusy, setApiBusy] = useState(false);
   const [apiMsg, setApiMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
