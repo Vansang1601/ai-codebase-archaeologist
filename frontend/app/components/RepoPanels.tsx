@@ -581,7 +581,7 @@ export function Overview({
       </section>
 
       {onOpen && (
-        <DependencyMap repo={repo} onOpen={onOpen} />
+        <DependencyMap repo={repo} location={location} onOpen={onOpen} />
       )}
 
       {onOpen && (

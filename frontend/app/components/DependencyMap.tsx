@@ -13,23 +13,42 @@ function dirColor(path: string) {
   return colors[hash % colors.length];
 }
 
-function layout(data: GraphData, focus: string) {
+function layout(
+  data: GraphData,
+  focus: string,
+  depthLimit: number,
+  relationFilter: string,
+  showAll: boolean,
+) {
   const weights = new Map<string, number>();
-  for (const e of data.edges) for (const p of [e.source, e.target]) weights.set(p, (weights.get(p) || 0) + 1);
+  const filteredEdges = relationFilter === "all"
+    ? data.edges
+    : data.edges.filter((e) => e.kind.toLowerCase().includes(relationFilter));
+  for (const e of filteredEdges) for (const p of [e.source, e.target]) weights.set(p, (weights.get(p) || 0) + 1);
   const ranked = [...data.nodes].sort(
     (a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || a.id.localeCompare(b.id),
   );
   const center = focus || ranked[0]?.id || data.all_paths[0];
   const ids = new Set<string>(center ? [center] : []);
-  for (const path of ids)
-    for (const e of data.edges) {
-      if (ids.size >= 20) break;
-      if (e.source === path) ids.add(e.target);
-      else if (e.target === path) ids.add(e.source);
+
+  if (showAll) {
+    for (const n of ranked.slice(0, 60)) ids.add(n.id);
+  } else if (center) {
+    let frontier = [center];
+    for (let d = 0; d < depthLimit; d++) {
+      const next: string[] = [];
+      for (const cur of frontier) {
+        for (const e of filteredEdges) {
+          if (ids.size >= 28) break;
+          const nb = e.source === cur ? e.target : e.target === cur ? e.source : null;
+          if (nb && !ids.has(nb)) {
+            ids.add(nb);
+            next.push(nb);
+          }
+        }
+      }
+      frontier = next;
     }
-  for (const n of ranked) {
-    if (ids.size >= 20) break;
-    ids.add(n.id);
   }
   const nodes = [...ids].map((path, i) => {
     const a = i * 2.39996,
@@ -37,7 +56,7 @@ function layout(data: GraphData, focus: string) {
     return { path, x: 340 + 244 * r * Math.cos(a), y: 157 + 116 * r * Math.sin(a) };
   });
   const byId = new Map(nodes.map((n) => [n.path, n]));
-  const edges = data.edges
+  const edges = filteredEdges
     .filter((e) => byId.has(e.source) && byId.has(e.target))
     .map((e) => ({ ...e, a: byId.get(e.source)!, b: byId.get(e.target)! }));
   // A fixed seed and iteration count keep the layout still as selections change.
@@ -90,17 +109,28 @@ function MapView({
     [selected, setSelected] = useState(focus),
     [hover, setHover] = useState("");
   const [zoom, setZoom] = useState(1);
+  const [depthLimit, setDepthLimit] = useState(1);
+  const [relationFilter, setRelationFilter] = useState("all");
+  const [showAll, setShowAll] = useState(false);
   const impact = useRead(
     useCallback(
-      () => (selected ? api.impact(repo.id, selected, 2, data.snapshot_sha) : Promise.resolve(null)),
-      [repo.id, selected, data.snapshot_sha],
+      () => (selected ? api.impact(repo.id, selected, depthLimit, data.snapshot_sha) : Promise.resolve(null)),
+      [repo.id, selected, depthLimit, data.snapshot_sha],
     ),
   );
   const select = (path: string) => {
     setSelected(path);
     setSearch(path);
+    setShowAll(false);
   };
-  const map = useMemo(() => layout(data, focus), [data, focus]);
+  const map = useMemo(
+    () => layout(data, focus, depthLimit, relationFilter, showAll),
+    [data, focus, depthLimit, relationFilter, showAll],
+  );
+  const activeTarget = selected || focus || map.nodes[0]?.path || "";
+  const upstream = data.edges.filter((e) => e.target === activeTarget);
+  const downstream = data.edges.filter((e) => e.source === activeTarget);
+  const isHeuristic = activeTarget && !/\.(py|ts|tsx|js|jsx|java)$/i.test(activeTarget);
   const result =
     impact.state.status === "ready" && impact.state.data?.target_path === selected ? impact.state.data : null;
   const depths = new Map<string, number>();
@@ -141,7 +171,79 @@ function MapView({
           ))}
         </datalist>
       </form>
-      <div className="graph-tools"><button className="quiet small" onClick={()=>locate("")}>{vi?"Toàn bộ đồ thị":"Overview"}</button><button className="quiet small" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button><span>{Math.round(zoom*100)}%</span><button className="quiet small" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button><button className="quiet small" onClick={()=>setZoom(1)}>{vi?"Đặt lại":"Reset"}</button>{selected && onOpen && data.all_paths.includes(selected) && <button className="quiet small" onClick={()=>onOpen({path:selected,commit_sha:data.snapshot_sha})}>{vi?"Mở mã nguồn":"Open source"}</button>}</div>
+      <div className="graph-tools">
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
+          {vi ? "Độ sâu:" : "Depth:"}
+          <select className="lib-select" value={depthLimit} onChange={(e) => { setDepthLimit(Number(e.target.value)); setShowAll(false); }}>
+            <option value={1}>1 {vi ? "cấp (mặc định)" : "hop"}</option>
+            <option value={2}>2 {vi ? "cấp" : "hops"}</option>
+            <option value={3}>3 {vi ? "cấp" : "hops"}</option>
+          </select>
+        </label>
+        <select className="lib-select" value={relationFilter} onChange={(e) => setRelationFilter(e.target.value)}>
+          <option value="all">{vi ? "Mọi quan hệ" : "All relations"}</option>
+          <option value="import">import</option>
+          <option value="call">{vi ? "gọi hàm" : "call"}</option>
+          <option value="api">{vi ? "gọi API" : "API"}</option>
+          <option value="db">{vi ? "truy vấn DB" : "DB query"}</option>
+        </select>
+        <button
+          className="quiet small"
+          onClick={() => {
+            if (!showAll && data.nodes.length > 50 && !confirm(vi ? `Đồ thị có ${data.nodes.length} tệp, hiển thị nhiều có thể khó nhìn. Tiếp tục?` : "Large graph warning. Continue?")) {
+              return;
+            }
+            setShowAll((v) => !v);
+          }}
+        >
+          {showAll ? (vi ? "Thu gọn 1 cấp" : "Focus 1 hop") : (vi ? "Hiện toàn bộ" : "Show all")}
+        </button>
+        <button className="quiet small" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button>
+        <span>{Math.round(zoom*100)}%</span>
+        <button className="quiet small" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button>
+        <button className="quiet small" onClick={()=>setZoom(1)}>{vi?"Đặt lại":"Reset"}</button>
+        {activeTarget && onOpen && data.all_paths.includes(activeTarget) && (
+          <button className="quiet small" onClick={()=>onOpen({path:activeTarget,commit_sha:data.snapshot_sha})}>{vi?"Mở mã nguồn":"Open source"}</button>
+        )}
+      </div>
+
+      {activeTarget && (
+        <div className="dep-locate-bar">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <strong>{vi ? "Đường đi:" : "Path:"}</strong>
+            <span className="mono" style={{ fontSize: 12.5 }}>{activeTarget.split("/").join(" / ")}</span>
+            {isHeuristic && <span className="lib-tag-chip">{vi ? "ước đoán (heuristic)" : "heuristic"}</span>}
+          </div>
+          <div className="dep-branches-grid">
+            <div>
+              <strong style={{ fontSize: 12, color: "var(--accent)" }}>
+                {vi ? `↑ Thượng nguồn (${upstream.length} tệp gọi tới)` : `↑ Upstream (${upstream.length})`}
+              </strong>
+              <div className="feature-chips" style={{ marginTop: 6 }}>
+                {upstream.slice(0, 6).map((e) => (
+                  <button key={e.id} type="button" className="feature-chip clickable" onClick={() => { select(e.source); locate(e.source); }}>
+                    {e.source.split("/").pop()} ({e.kind})
+                  </button>
+                ))}
+                {upstream.length === 0 && <span className="muted" style={{ fontSize: 12 }}>—</span>}
+              </div>
+            </div>
+            <div>
+              <strong style={{ fontSize: 12, color: "var(--accent)" }}>
+                {vi ? `↓ Hạ nguồn (${downstream.length} phụ thuộc)` : `↓ Downstream (${downstream.length})`}
+              </strong>
+              <div className="feature-chips" style={{ marginTop: 6 }}>
+                {downstream.slice(0, 6).map((e) => (
+                  <button key={e.id} type="button" className="feature-chip clickable" onClick={() => { select(e.target); locate(e.target); }}>
+                    {e.target.split("/").pop()} ({e.kind})
+                  </button>
+                ))}
+                {downstream.length === 0 && <span className="muted" style={{ fontSize: 12 }}>—</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <figure className="dep-figure">
         <svg
           viewBox={`${340-340/zoom} ${153-153/zoom} ${680/zoom} ${306/zoom}`}
@@ -292,17 +394,18 @@ function MapView({
     </>
   );
 }
-export default function Graph({ repo, onOpen }: { repo: Repo; onOpen?: (source: SourceLocation) => void }) {
+export default function Graph({ repo, location, onOpen }: { repo: Repo; location?: SourceLocation | null; onOpen?: (source: SourceLocation) => void }) {
   const { t } = useI18n();
   const [focus, setFocus] = useState("");
+  const effectiveFocus = location?.path || focus;
   const sha = repo.snapshot!.commit_sha;
-  const read = useRead(useCallback(() => api.graph(repo.id, sha, focus), [repo.id, sha, focus]));
+  const read = useRead(useCallback(() => api.graph(repo.id, sha, effectiveFocus), [repo.id, sha, effectiveFocus]));
   return (
     <section className="panel">
       <h2>{t.graphHeading}</h2>
       <p className="muted">{t.graphSubhead}</p>
       <ReadView read={read}>
-        {(data) => <MapView key={focus} {...{ repo, data, focus }} locate={setFocus} onOpen={onOpen} />}
+        {(data) => <MapView key={effectiveFocus} repo={repo} data={data} focus={effectiveFocus} locate={setFocus} onOpen={onOpen} />}
       </ReadView>
     </section>
   );

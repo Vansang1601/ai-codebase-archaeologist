@@ -2324,3 +2324,20 @@ a.primary { border-radius: 99px; text-decoration: none; display: inline-flex; al
   background: var(--accent);
   opacity: 0.85;
 }
+
+.dep-locate-bar {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dep-branches-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
