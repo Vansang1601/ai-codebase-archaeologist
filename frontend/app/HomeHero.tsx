@@ -7,7 +7,15 @@ import { useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import Icon from "./components/Icon";
-import StrataFigure from "./components/StrataFigure";
+import dynamic from "next/dynamic";
+import type { PyramidPhase } from "./components/PyramidArchitecture";
+
+const PyramidArchitecture = dynamic(() => import("./components/PyramidArchitecture"), {
+  ssr: false,
+  loading: () => (
+    <div className="arc-pyramid-stage" aria-hidden="true" />
+  ),
+});
 import { messageOf } from "./components/WorkspaceUI";
 
 export default function HomeHero() {
@@ -29,6 +37,14 @@ export default function HomeHero() {
     !trimmedUrl ||
     /^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/.test(trimmedUrl) ||
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmedUrl);
+
+  const pyramidPhase: PyramidPhase = error
+    ? "error"
+    : busy
+      ? "analyzing"
+      : importMode === "url"
+        ? (trimmedUrl && urlValid ? "ready" : "idle")
+        : (zipFile ? "ready" : "idle");
 
   async function analyze(event: FormEvent) {
     event.preventDefault();
@@ -109,17 +125,17 @@ export default function HomeHero() {
           <div className="hero-copy">
             <div className="hero-badge">
               <Icon name="sparkles" size={14} />
-              <span>{vi ? "AI KHẢO CỔ MÃ NGUỒN · BÀN GIAO & KẾ THỪA DỰ ÁN" : "AI CODEBASE ARCHAEOLOGIST · HANDOVER & ONBOARDING"}</span>
+              <span>{vi ? "AI PHÂN TÍCH MÃ NGUỒN" : "AI CODEBASE ARCHAEOLOGIST"}</span>
             </div>
             <h1>
               {vi
-                ? "Phân tích code của người đi trước để hiểu trọn vẹn dự án."
-                : "Analyze legacy & predecessor code to understand the entire project."}
+                ? "Giải mã dự án cũ theo cách trực quan và dễ hiểu hơn."
+                : "Decode legacy codebases visually and intuitively."}
             </h1>
             <p>
               {vi
-                ? "Web sử dụng AI phân tích toàn bộ kho mã của người đi trước: giúp bạn nắm rõ dự án làm về cái gì, có những chức năng chính nào, từng tác giả trước đây đã làm gì, hỗ trợ hỏi đáp Chatbox AI, chỉnh sửa mã nguồn và tải về dự án đã sửa (.zip) hoặc báo cáo (.docx)."
-                : "AI Codebase Archaeologist analyzes your predecessor's repository so you immediately know what the project does, its core features, what each contributor built, edit code safely, and download the edited project (.zip) or .docx report."}
+                ? "Phân tích kho mã nguồn, bóc tách kiến trúc hệ thống và dẫn bạn đến đúng vị trí cần đọc, cần hiểu và cần chỉnh sửa."
+                : "Analyze repositories, map system architecture layers, and jump straight to the files you need to read, understand, and refactor."}
             </p>
 
             <div className="import-tabs" role="tablist" aria-label={vi ? "Nguồn mã nguồn" : "Source input mode"}>
@@ -247,13 +263,28 @@ export default function HomeHero() {
               </div>
             )}
 
+            <div style={{ marginTop: "14px", fontSize: "14px", color: "var(--muted)" }}>
+              {vi ? "Chưa có kho mã? " : "No repository handy? "}
+              <Link
+                href="/library"
+                style={{
+                  color: "var(--brand)",
+                  fontWeight: 600,
+                  textDecoration: "underline",
+                  textUnderlineOffset: "3px",
+                }}
+              >
+                {vi ? "Xem dự án mẫu →" : "View sample project →"}
+              </Link>
+            </div>
+
             {error && (
               <div className="notice error" role="alert">
                 {error} {createdId && <Link href={"/repos/" + createdId}>{t.openToRetry}</Link>}
               </div>
             )}
           </div>
-          <StrataFigure expanded={busy} phase={busy ? "queued" : undefined} />
+          <PyramidArchitecture phase={pyramidPhase} locale={locale} />
         </div>
       </section>
 

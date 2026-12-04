@@ -31,3 +31,27 @@ codebase-archaeologist-v2.zip
 # Office temporary files
 ~$*
 *.files/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Debug files
+chatbot_debug.txt
+chat_router.txt
+
+# Machine learning artifacts
+*.safetensors
+*.gguf
+*.ckpt
+checkpoints/
+ml/adapters/
+
+# Dependencies and cache
+node_modules/
+.next/
+__pycache__/
+.venv/
+venv/
+

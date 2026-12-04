@@ -2,26 +2,26 @@
    DESIGN TOKENS — CHATBOX ĐỒNG BỘ MÀU XANH LÁ CÔNG NGHỆ TOÀN TRANG
    ============================================================================ */
 :root {
-  --chat-accent-1: var(--brand, #057a55);
-  --chat-accent-2: var(--brand-light, #34d399);
-  --chat-accent-3: var(--glow, #10b981);
-  --chat-gradient: linear-gradient(135deg, var(--brand, #057a55), var(--glow, #10b981));
-  --chat-glass-bg: color-mix(in srgb, var(--surface, #ffffff) 94%, transparent);
-  --chat-glass-panel: color-mix(in srgb, var(--well, #f0f4f1) 90%, transparent);
-  --chat-glass-border: var(--line, #c4dcd0);
-  --chat-glow: 0 18px 46px rgba(5, 122, 85, 0.2), 0 0 24px rgba(16, 185, 129, 0.12);
-  --chat-text: var(--text, #0a2018);
-  --chat-muted: var(--muted, #3d6354);
-  --chat-radius: 20px;
+  --chat-accent-1: var(--brand, #059669);
+  --chat-accent-2: var(--glow, #10B981);
+  --chat-accent-3: var(--brand, #059669);
+  --chat-gradient: linear-gradient(135deg, #059669, #10B981);
+  --chat-glass-bg: color-mix(in srgb, var(--surface, #FFFFFF) 94%, transparent);
+  --chat-glass-panel: color-mix(in srgb, var(--well, #EDF4F0) 90%, transparent);
+  --chat-glass-border: var(--line, rgba(16, 185, 129, 0.16));
+  --chat-glow: 0 16px 38px rgba(5, 150, 105, 0.16), 0 2px 10px rgba(10, 31, 22, 0.06);
+  --chat-text: var(--text, #0A1F16);
+  --chat-muted: var(--muted, #425E51);
+  --chat-radius: 14px;
 }
 
 html.dark {
-  --chat-glass-bg: color-mix(in srgb, var(--surface, #102319) 92%, transparent);
-  --chat-glass-panel: color-mix(in srgb, var(--well, #193326) 88%, transparent);
-  --chat-glass-border: var(--line, #2b4c38);
-  --chat-glow: 0 18px 50px rgba(5, 122, 85, 0.3), 0 0 28px rgba(73, 126, 92, 0.2);
-  --chat-text: var(--text, #edf6ef);
-  --chat-muted: var(--muted, #afc7b7);
+  --chat-glass-bg: color-mix(in srgb, var(--surface, #0E1412) 92%, transparent);
+  --chat-glass-panel: color-mix(in srgb, var(--well, #151E1B) 90%, transparent);
+  --chat-glass-border: var(--line, rgba(52, 211, 153, 0.16));
+  --chat-glow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px rgba(16, 185, 129, 0.18);
+  --chat-text: var(--text, #F2F7F4);
+  --chat-muted: var(--muted, #96ACA0);
 }
 
 /* ─── Nút nổi góc phải ─────────────────────────────────────────────────────── */
@@ -36,9 +36,7 @@ html.dark {
   padding: 8px 14px 8px 10px;
   border-radius: 999px;
   border: 1px solid var(--chat-glass-border);
-  background: var(--chat-glass-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface);
   color: var(--chat-text);
   box-shadow: var(--chat-glow);
   cursor: pointer;
@@ -46,15 +44,15 @@ html.dark {
 }
 
 .chat-orb-trigger:hover {
-  transform: translateY(-3px) scale(1.02);
-  box-shadow: 0 20px 55px rgba(5, 122, 85, 0.35), 0 0 28px rgba(16, 185, 129, 0.24);
-  border-color: var(--chat-accent-2);
+  transform: translateY(-2px);
+  box-shadow: 0 16px 36px rgba(32, 57, 42, 0.16);
+  border-color: var(--chat-accent-1);
 }
 
 .chat-orb-trigger-label {
   font-size: 13px;
-  font-weight: 650;
-  color: var(--chat-accent-2);
+  font-weight: 600;
+  color: var(--chat-text);
 }
 
 /* ─── Quả cầu AI 3D (CSS 3D mượt 60fps) ───────────────────────────────────── */
@@ -126,15 +124,13 @@ html.dark {
   height: min(640px, calc(100vh - 86px));
   border-radius: var(--chat-radius);
   border: 1px solid var(--chat-glass-border);
-  background: var(--chat-glass-bg);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background: var(--surface);
   box-shadow: var(--chat-glow);
   color: var(--chat-text);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: chat-spring-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: chat-spring-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .chat-window-shell.fullscreen {

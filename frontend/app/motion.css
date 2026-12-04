@@ -47,7 +47,7 @@
 }
 .theme-shutters > span {
   margin: -1px -6vw;
-  background: linear-gradient(105deg, #2d563c, #102319 12%, #112318 80%, #497e5c);
+  background: linear-gradient(105deg, #065F46, #070A09 16%, #08120E 80%, #10B981);
   clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
 }
 
@@ -57,7 +57,7 @@
   --card-edge: color-mix(in srgb, var(--accent) 65%, var(--line));
 }
 :root.dark .motion-grid > * {
-  background-image: linear-gradient(140deg, rgb(137 193 159 / 9%), transparent 65%);
+  background-image: linear-gradient(140deg, rgba(16, 185, 129, 0.08), transparent 65%);
 }
 
 @media (prefers-reduced-motion: no-preference) {

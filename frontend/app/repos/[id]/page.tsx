@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, type JobInfo, type SourceLocation, type Repo } from "../../../lib/api";
@@ -8,9 +9,37 @@ import { useI18n } from "../../../lib/i18n";
 import { Findings, Overview, Timeline, Ask, Contributors } from "../../components/RepoPanels";
 import Icon from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
-import StrataFigure from "../../components/StrataFigure";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf, Status } from "../../components/WorkspaceUI";
+
+const PyramidArchitecture = dynamic(() => import("../../components/PyramidArchitecture"), {
+  ssr: false,
+  loading: () => <div className="arc-pyramid-viewport" style={{ height: 320 }} aria-hidden="true" />,
+});
+
+const ANALYSIS_STAGES = [
+  { key: "cloning", en: "Clone & Fetch", vi: "Tải mã nguồn", tier: 0 },
+  { key: "scanning", en: "Scan Tree", vi: "Quét cấu trúc cây", tier: 1 },
+  { key: "parsing", en: "Parse AST", vi: "Phân tích cú pháp AST", tier: 2 },
+  { key: "indexing", en: "Dependency Graph", vi: "Lập đồ thị phụ thuộc", tier: 3 },
+  { key: "history_mapping", en: "Git History", vi: "Ánh xạ lịch sử Git", tier: 4 },
+  { key: "findings", en: "Synthesize & Audit", vi: "Tổng hợp & Kiểm định", tier: 5 },
+] as const;
+
+function stageIndexFromPhase(phase?: string): number {
+  if (!phase || phase === "queued" || phase === "claimed") return 0;
+  const idx = ANALYSIS_STAGES.findIndex((s) => s.key === phase);
+  if (idx >= 0) return idx;
+  if (phase === "completed" || phase === "snapshot_reused") return 5;
+  return 0;
+}
+
+function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 function ongoing(status?: string) {
   return status === "queued" || status === "running";
@@ -73,6 +102,26 @@ function Workspace({ id }: { id: string }) {
   const [cancelBusy, setCancelBusy] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [error, setError] = useState("");
+  const [liveElapsed, setLiveElapsed] = useState(0);
+
+  const activeJobId = job?.id;
+  const activeJobStatus = job?.status;
+  const activeJobElapsed = job?.elapsed_seconds ?? 0;
+
+  // Đồng bộ đồng hồ thực tế theo giây khi tiến trình đang chạy hoặc chờ
+  useEffect(() => {
+    if (!activeJobId) {
+      setLiveElapsed(0);
+      return;
+    }
+    setLiveElapsed(activeJobElapsed);
+    if (!ongoing(activeJobStatus)) return;
+    const anchor = Date.now();
+    const timer = setInterval(() => {
+      setLiveElapsed(activeJobElapsed + Math.floor((Date.now() - anchor) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeJobId, activeJobStatus, activeJobElapsed]);
 
   const tabDefs = [
     { label: vi ? "Tổng quan & Mã nguồn" : "Overview & Code", Component: Overview, icon: "overview" },
@@ -146,7 +195,7 @@ function Workspace({ id }: { id: string }) {
           es.close();
           setRevision((v) => v + 1);
         }
-      } catch {}
+      } catch { }
     });
     es.onerror = () => {
       es.close();
@@ -224,11 +273,20 @@ function Workspace({ id }: { id: string }) {
   const busy = sending || ongoing(job?.status) || ongoing(repo.status);
   const phaseLabel = job ? (t.phases as Record<string, string>)[job.phase] || job.phase : "";
 
-  // File progress pill
-  const jobAny = job as any;
-  const filesProcessed: number | undefined = jobAny?.files_processed;
-  const filesTotal: number | undefined = jobAny?.files_total;
-  const showFilePill = ongoing(job?.status) && filesTotal && filesTotal > 0;
+  // File progress pill & analysis telemetry
+  const filesProcessed = job?.files_processed;
+  const filesTotal = job?.files_total;
+  const activeStageIdx = stageIndexFromPhase(job?.phase);
+  const elapsedLabel = formatDuration(liveElapsed);
+  const etaLabel = !job
+    ? ""
+    : job.status === "queued" && job.estimated_wait_seconds != null
+      ? `~${formatDuration(job.estimated_wait_seconds)}`
+      : job.status === "running" && job.progress >= 8 && job.progress < 100 && liveElapsed >= 1
+        ? `~${formatDuration(Math.max(1, Math.round((liveElapsed * (100 - job.progress)) / job.progress)))}`
+        : job.status === "running"
+          ? (vi ? "Đang đo tốc độ..." : "Estimating...")
+          : "";
 
   return (
     <div className="wrap workspace">
@@ -284,44 +342,82 @@ function Workspace({ id }: { id: string }) {
 
       {job && (ongoing(job.status) || job.status === "failed" || job.status === "cancelled") && (
         <div className="job-section">
-          <StrataFigure expanded={ongoing(job.status)} phase={job.phase} />
+          <div className="job-model-col">
+            <PyramidArchitecture
+              variant="analysis"
+              phase={job.status === "failed" ? "error" : ongoing(job.status) ? "analyzing" : "complete"}
+              locale={locale}
+              activeLayer={activeStageIdx}
+              progress={job.progress}
+              elapsedText={elapsedLabel}
+              etaText={etaLabel}
+              stageText={phaseLabel}
+              currentFile={job.current_file}
+            />
+          </div>
           <div className="job" role="status">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <strong>
-                {job.status === "queued" && job.queue_position
-                  ? (vi ? `Đang chờ #${job.queue_position} (~${job.estimated_wait_seconds ?? 25}s)` : `Queued #${job.queue_position}`)
-                  : job.status === "cancelled"
-                    ? (vi ? "Đã dừng phân tích" : "Analysis stopped")
-                    : phaseLabel}
-              </strong>
-              <span className="muted" style={{ fontSize: 13 }}>
-                {job.progress}% · {job.elapsed_seconds ?? 0}s
-                {filesTotal && filesTotal > 0 ? ` · ${filesProcessed ?? 0}/${filesTotal} ${vi ? "tệp" : "files"}` : ""}
-              </span>
+            <div className="job-header-row">
+              <div>
+                <div className="job-eyebrow">
+                  <span className={`job-status-dot${ongoing(job.status) ? " active" : ""}`} aria-hidden="true" />
+                  <span>
+                    {vi
+                      ? `Tầng ${String(activeStageIdx + 1).padStart(2, "0")}/06 · ${ANALYSIS_STAGES[activeStageIdx]?.vi || phaseLabel}`
+                      : `Layer ${String(activeStageIdx + 1).padStart(2, "0")}/06 · ${ANALYSIS_STAGES[activeStageIdx]?.en || phaseLabel}`}
+                  </span>
+                </div>
+                <strong className="job-main-title">
+                  {job.status === "queued" && job.queue_position
+                    ? (vi ? `Đang chờ hàng đợi #${job.queue_position} (~${job.estimated_wait_seconds ?? 25}s)` : `Queued #${job.queue_position}`)
+                    : job.status === "cancelled"
+                      ? (vi ? "Đã dừng phân tích" : "Analysis stopped")
+                      : phaseLabel}
+                </strong>
+              </div>
+              <div className="job-metrics-pills">
+                <span className="job-metric-chip">
+                  <Icon name="clock" size={13} />
+                  {vi ? "Thời gian chạy:" : "Elapsed:"} <strong>{elapsedLabel}</strong>
+                </span>
+                {etaLabel && (
+                  <span className="job-metric-chip">
+                    {vi ? "Còn lại:" : "Est. left:"} <strong>{etaLabel}</strong>
+                  </span>
+                )}
+                {filesTotal && filesTotal > 0 ? (
+                  <span className="job-metric-chip">
+                    <strong>{filesProcessed ?? 0}/{filesTotal}</strong> {vi ? "tệp" : "files"}
+                  </span>
+                ) : null}
+                <span className="job-metric-chip accent">
+                  <strong>{job.progress}%</strong>
+                </span>
+              </div>
             </div>
 
-            <div className="job-stages">
-              {[
-                { key: "cloning", label: "Clone" },
-                { key: "scanning", label: vi ? "Quét cây" : "Scan" },
-                { key: "parsing", label: vi ? "Đọc tệp" : "Parse" },
-                { key: "indexing", label: vi ? "Đồ thị" : "Graph" },
-                { key: "history_mapping", label: "Git" },
-                { key: "findings", label: vi ? "Tổng hợp" : "Synthesize" },
-              ].map((st) => (
-                <span key={st.key} className={`job-stage-pill${job.phase === st.key ? " active" : ""}`}>
-                  {st.label}
-                </span>
-              ))}
+            <div className={`job-progress-track${ongoing(job.status) ? " is-running" : ""}`} role="progressbar" aria-valuenow={job.progress} aria-valuemin={0} aria-valuemax={100} aria-label={vi ? "Tiến độ phân tích" : "Indexing progress"}>
+              <div className="job-progress-fill" style={{ width: `${Math.min(100, Math.max(0, job.progress))}%` }} />
+            </div>
+
+            <div className="job-stages-grid">
+              {ANALYSIS_STAGES.map((st, idx) => {
+                const isDone = job.status === "completed" || idx < activeStageIdx;
+                const isActive = ongoing(job.status) && idx === activeStageIdx;
+                return (
+                  <div key={st.key} className={`job-stage-step${isActive ? " active" : ""}${isDone ? " done" : ""}`}>
+                    <span className="job-stage-index">{isDone ? "✓" : String(idx + 1).padStart(2, "0")}</span>
+                    <span className="job-stage-name">{vi ? st.vi : st.en}</span>
+                  </div>
+                );
+              })}
             </div>
 
             {job.current_file && (
-              <div className="muted" style={{ fontSize: 12, fontFamily: "var(--mono)" }}>
-                {vi ? "Đang đọc:" : "Reading:"} {job.current_file}
+              <div className="job-current-file">
+                <span>{vi ? "Đang xử lý tệp:" : "Processing:"}</span>
+                <code>{job.current_file}</code>
               </div>
             )}
-
-            <progress value={job.progress} max={100} aria-label={vi ? "Tiến độ phân tích" : "Indexing progress"} />
 
             {job.logs && job.logs.length > 0 && (
               <pre className="job-logs-box">{job.logs.slice(-6).join("\n")}</pre>
