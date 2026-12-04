@@ -12,6 +12,7 @@ from .auth import get_current_user_optional, require_repo_access
 from .auth_models import User
 from .database import get_db
 from .llm import get_llm_client, load_prompt, provider_error
+from .llm.chat_provider import get_chat_client, get_chat_status
 from .models import ChatMessage, Repository
 from .rate_limit import check_daily_quota
 from .retrieval import evidence_url, latest_snapshot, retrieve
@@ -83,6 +84,11 @@ def _save_turn(
         evidence_json=json.dumps(evidence_items, ensure_ascii=False) if evidence_items else None,
     ))
     db.commit()
+
+
+@router.get("/status")
+def chat_status():
+    return get_chat_status()
 
 
 @router.post("")
@@ -174,7 +180,18 @@ def chat_endpoint(
                 messages.append({"role": turn["role"], "content": str(turn["content"])[:2000]})
         messages.append({"role": "user", "content": payload.message})
 
-    client = get_llm_client()
+    try:
+        if intent == "general":
+            # Do not forward repository evidence or old project history.
+            messages = [messages[0], messages[-1]]
+            client = get_chat_client()
+        else:
+            client = get_llm_client()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
 
     if not payload.stream:
         try:
