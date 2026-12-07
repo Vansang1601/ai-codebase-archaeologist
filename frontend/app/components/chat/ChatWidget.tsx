@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken, type EvidenceItem, type Repo, type SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { messageOf } from "../WorkspaceUI";
 import type { OrbState } from "./AIOrb";
+import ChatFace from "./ChatFace";
 import ChatWindow from "./ChatWindow";
 import type { ChatBubbleMsg } from "./MessageBubble";
 
@@ -38,15 +39,6 @@ export default function ChatWidget({
   const [statusText, setStatusText] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
 
-  const [showConfig, setShowConfig] = useState(false);
-  const [llmConnected, setLlmConnected] = useState(false);
-  const [llmModelLabel, setLlmModelLabel] = useState("");
-  const [apiBaseUrl, setApiBaseUrl] = useState("https://generativelanguage.googleapis.com/v1beta/openai");
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [apiModelInput, setApiModelInput] = useState("gemini-3.8-flash");
-  const [apiBusy, setApiBusy] = useState(false);
-  const [apiMsg, setApiMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -74,17 +66,7 @@ export default function ChatWidget({
   }, [projectKey]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    inputRef.current?.focus();
-    api
-      .llmStatus()
-      .then((s) => {
-        setLlmConnected(s.configured);
-        setLlmModelLabel(s.model || "");
-        if (s.base_url) setApiBaseUrl(s.base_url);
-        if (s.model) setApiModelInput(s.model);
-      })
-      .catch(() => {});
+    if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
 
   useEffect(() => {
@@ -252,30 +234,6 @@ export default function ChatWidget({
     } catch {}
   }
 
-  async function saveApiConfig(e: FormEvent) {
-    e.preventDefault();
-    if (apiBusy) return;
-    setApiBusy(true);
-    setApiMsg(null);
-    try {
-      const res = await api.configureLlm({
-        base_url: apiBaseUrl.trim(),
-        api_key: apiKeyInput.trim(),
-        model: apiModelInput.trim(),
-        test: true,
-      });
-      setLlmConnected(true);
-      setLlmModelLabel(res.model);
-      setApiKeyInput("");
-      setApiMsg({ ok: true, text: `Kết nối thành công (${res.model})!` });
-    } catch (err) {
-      setLlmConnected(false);
-      setApiMsg({ ok: false, text: messageOf(err, locale) });
-    } finally {
-      setApiBusy(false);
-    }
-  }
-
   // Lắng nghe sự kiện hỏi nhanh từ các component khác
   useEffect(() => {
     function onExternalAsk(ev: Event) {
@@ -312,11 +270,7 @@ export default function ChatWidget({
         aria-label="Mở AI Codebase Chatbox"
         title="AI Codebase Chatbox"
       >
-        <picture>
-          <source media="(prefers-reduced-motion: reduce)" srcSet="/doi-mat-icon-still.png" />
-          <img src="/doi-mat-icon.gif" width={42} height={42} alt="" style={{ borderRadius: "50%", display: "block" }} />
-        </picture>
-        <span className="chat-orb-trigger-label">Hỏi AI</span>
+        <ChatFace size={38} />
       </button>
     );
   }
@@ -329,19 +283,6 @@ export default function ChatWidget({
       statusText={statusText}
       fullscreen={fullscreen}
       onToggleFullscreen={() => setFullscreen((f) => !f)}
-      showConfig={showConfig}
-      onToggleConfig={() => setShowConfig((s) => !s)}
-      llmConnected={llmConnected}
-      llmModelLabel={llmModelLabel}
-      apiBaseUrl={apiBaseUrl}
-      setApiBaseUrl={setApiBaseUrl}
-      apiKeyInput={apiKeyInput}
-      setApiKeyInput={setApiKeyInput}
-      apiModelInput={apiModelInput}
-      setApiModelInput={setApiModelInput}
-      apiBusy={apiBusy}
-      apiMsg={apiMsg}
-      onSaveConfig={saveApiConfig}
       onClearHistory={handleClearHistory}
       onClose={() => onToggle(false)}
       question={question}

@@ -13,8 +13,14 @@
   --chat-text: var(--text, #0A1F16);
   --chat-muted: var(--muted, #425E51);
   --chat-radius: 14px;
+  --chat-eye: #047857;
+  --chat-trigger-bg: linear-gradient(145deg, #FFFFFF 0%, #ECFDF5 58%, #D1FAE5 100%);
+  --chat-trigger-border: rgba(5, 150, 105, 0.36);
+  --chat-trigger-shadow: 0 12px 30px rgba(5, 150, 105, 0.22), 0 2px 8px rgba(10, 31, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --chat-trigger-hover-shadow: 0 16px 38px rgba(5, 150, 105, 0.32), 0 0 0 3px rgba(16, 185, 129, 0.18);
 }
 
+:root.dark,
 html.dark {
   --chat-glass-bg: color-mix(in srgb, var(--surface, #0E1412) 92%, transparent);
   --chat-glass-panel: color-mix(in srgb, var(--well, #151E1B) 90%, transparent);
@@ -22,6 +28,11 @@ html.dark {
   --chat-glow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px rgba(16, 185, 129, 0.18);
   --chat-text: var(--text, #F2F7F4);
   --chat-muted: var(--muted, #96ACA0);
+  --chat-eye: #34D399;
+  --chat-trigger-bg: linear-gradient(145deg, #10241C 0%, #09140F 65%, #050C09 100%);
+  --chat-trigger-border: rgba(52, 211, 153, 0.38);
+  --chat-trigger-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 24px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(110, 231, 183, 0.18);
+  --chat-trigger-hover-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), 0 0 32px rgba(52, 211, 153, 0.44);
 }
 
 /* ─── Nút nổi góc phải ─────────────────────────────────────────────────────── */
@@ -30,29 +41,46 @@ html.dark {
   right: 22px;
   bottom: 58px;
   z-index: 60;
+  width: 56px;
+  height: 56px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px 8px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--chat-glass-border);
-  background: var(--surface);
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--chat-trigger-border);
+  background: var(--chat-trigger-bg);
   color: var(--chat-text);
-  box-shadow: var(--chat-glow);
+  box-shadow: var(--chat-trigger-shadow);
   cursor: pointer;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease, background 0.25s ease;
+}
+
+.chat-orb-trigger .chat-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--chat-eye) 36%, transparent));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
 }
 
 .chat-orb-trigger:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 16px 36px rgba(32, 57, 42, 0.16);
-  border-color: var(--chat-accent-1);
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: var(--chat-trigger-hover-shadow);
+  border-color: var(--chat-accent-2);
 }
 
-.chat-orb-trigger-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--chat-text);
+.chat-orb-trigger:hover .chat-face {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--chat-eye) 58%, transparent));
+}
+
+.chat-orb-trigger:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
 }
 
 /* ─── Quả cầu AI 3D (CSS 3D mượt 60fps) ───────────────────────────────────── */
@@ -95,7 +123,7 @@ html.dark {
 }
 
 .ai-orb-wrap.streaming .ai-orb-sphere {
-  box-shadow: inset -3px -3px 8px rgba(0, 0, 0, 0.35), 0 0 24px rgba(6, 182, 212, 0.85), 0 0 12px rgba(236, 72, 153, 0.65);
+  box-shadow: inset -3px -3px 8px rgba(0, 0, 0, 0.35), 0 0 18px rgba(16, 185, 129, 0.6);
   animation: ai-orb-pulse 0.85s ease-in-out infinite;
 }
 
@@ -144,16 +172,6 @@ html.dark {
   margin: 0 auto;
 }
 
-.chat-aurora-bg {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 12% 14%, rgba(16, 185, 129, 0.11), transparent 44%),
-    radial-gradient(circle at 88% 82%, rgba(52, 211, 153, 0.09), transparent 45%);
-  z-index: 0;
-}
-
 .chat-header {
   position: relative;
   z-index: 1;
@@ -170,17 +188,43 @@ html.dark {
   min-width: 0;
 }
 
-.chat-header-title {
-  font-size: 14px;
-  font-weight: 700;
-  margin: 0;
-  display: flex;
+.chat-avatar {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--chat-trigger-bg);
+  border: 1px solid var(--chat-trigger-border);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--chat-eye) 18%, transparent);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.chat-avatar.is-live {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--tint, rgba(16, 185, 129, 0.16));
+}
+
+.chat-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.chat-header-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+  color: var(--chat-text);
 }
 
 .chat-header-sub {
-  font-size: 11.5px;
+  margin-top: 1px;
+  font-size: 12.5px;
   color: var(--chat-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -194,24 +238,28 @@ html.dark {
 }
 
 .chat-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(148, 163, 184, 0.08);
-  color: var(--chat-text);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--chat-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 13px;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
 .chat-icon-btn:hover,
 .chat-icon-btn.active {
-  border-color: var(--chat-accent-2);
-  background: var(--tint, rgba(16, 185, 129, 0.16));
+  color: var(--chat-text);
+  background: var(--well, rgba(148, 163, 184, 0.12));
+}
+
+.chat-icon-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 .chat-body-split {
@@ -254,7 +302,7 @@ html.dark {
   max-width: 90%;
   padding: 11px 14px;
   border-radius: 16px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
   animation: chat-spring-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   word-break: break-word;
@@ -378,7 +426,7 @@ html.dark {
   border: 1px solid var(--chat-glass-border);
   background: var(--well, rgba(16, 185, 129, 0.08));
   color: var(--chat-text);
-  font-size: 11.5px;
+  font-size: 12.5px;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
@@ -403,43 +451,94 @@ html.dark {
   gap: 8px;
 }
 
+.chat-empty {
+  margin: auto;
+  max-width: 300px;
+  padding: 24px 8px;
+  text-align: center;
+}
+
+.chat-empty-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-text);
+}
+
+.chat-empty-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--chat-muted);
+}
+
 .chat-composer textarea {
   flex: 1;
   resize: none;
-  min-height: 40px;
+  min-height: 38px;
   max-height: 110px;
   padding: 9px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
+  background: var(--surface);
   color: var(--chat-text);
-  font-size: 13px;
+  font-family: inherit;
+  font-size: 14px;
   outline: none;
 }
 
-html.dark .chat-composer textarea {
-  background: rgba(15, 23, 42, 0.55);
-}
-
 .chat-composer textarea:focus {
-  border-color: var(--chat-accent-1);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--tint, rgba(16, 185, 129, 0.14));
 }
 
 .chat-send-btn {
-  padding: 9px 14px;
-  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
   border: none;
   background: var(--action, var(--brand));
   color: var(--on-action, #fff);
-  font-weight: 600;
-  font-size: 12.5px;
-  white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
+  transition: opacity 0.15s ease;
+}
+
+.chat-send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .chat-send-btn.stop {
-  background: #ef4444;
+  background: var(--well, #EDF4F0);
+  color: var(--chat-text);
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
+}
+
+.chat-composer-foot {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.chat-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--chat-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.chat-text-btn:hover {
+  color: var(--brand);
 }
 
 /* ─── Tilt 3D Card cho phần Tổng quan dự án ──────────────────────────────── */

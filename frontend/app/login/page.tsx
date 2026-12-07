@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import dynamic from "next/dynamic";
+import ArchitectureFigure from "../components/ArchitectureFigure";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, setToken } from "../../lib/api";
@@ -9,10 +9,6 @@ import { useI18n } from "../../lib/i18n";
 import { messageOf, ReadView, useRead } from "../components/WorkspaceUI";
 import Icon from "../components/Icon";
 
-const PyramidArchitecture = dynamic(() => import("../components/PyramidArchitecture"), {
-  ssr: false,
-  loading: () => <div className="arc-pyramid-viewport" style={{ height: 340 }} aria-hidden="true" />,
-});
 
 function formatOAuthError(code: string, vi: boolean, origin: string): string {
   const cb = `${origin}/api/auth/oauth/google/callback`;
@@ -143,19 +139,7 @@ export default function LoginPage() {
     <div className="login-layout">
       <aside className="login-art">
         <div className="login-art-inner login-art-showcase">
-          <div className="login-art-badge">
-            <span className="login-pulse-dot" aria-hidden="true" />
-            <span>{vi ? "KIẾN TRÚC 6 TẦNG · MÔ HÌNH 3D" : "6-LAYER ARCHITECTURE · 3D MODEL"}</span>
-          </div>
-          <PyramidArchitecture variant="login" phase="idle" locale={locale} />
-          <div className="login-mini-caption">
-            <strong>{vi ? "Giải mã mã nguồn trực quan" : "Visual Codebase Intelligence"}</strong>
-            <span>
-              {vi
-                ? "Bóc tách 6 tầng hệ thống, định vị phụ thuộc & trích dẫn bằng chứng file:dòng."
-                : "Map 6 architectural layers, trace dependencies, and verify line-exact citations."}
-            </span>
-          </div>
+          <ArchitectureFigure locale={locale} />
         </div>
       </aside>
       <section className="login-panel">

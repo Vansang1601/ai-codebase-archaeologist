@@ -37,7 +37,7 @@
   justify-content: space-between;
   align-items: center;
   font:
-    500 12px/1.5 Geist,
+    500 12px/1.5 var(--font-inter, Inter),
     sans-serif;
 }
 .survey figcaption > span {

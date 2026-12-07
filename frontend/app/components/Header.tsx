@@ -47,15 +47,17 @@ export default function Header() {
     });
     return () => { current = false; };
   }, [path]);
-  async function toggleTheme() {
+  async function toggleTheme(event: React.MouseEvent<HTMLButtonElement>) {
     if (switchingTheme.current) return;
     switchingTheme.current = true;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const origin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     try {
       await peelTheme(() => {
         const nextDark = document.documentElement.classList.toggle("dark");
         setDark(nextDark);
         try { localStorage.setItem("theme", nextDark ? "dark" : "light"); } catch {}
-      });
+      }, origin);
     } finally {
       switchingTheme.current = false;
     }
@@ -75,7 +77,7 @@ export default function Header() {
         ))}
       </nav>
       <div className="account">
-        <button type="button" className="icon-button" onClick={toggleTheme} aria-pressed={dark} title={t.themeToggle} aria-label={t.themeToggle}><Icon name={dark ? "sun" : "moon"} size={17}/></button>
+        <button type="button" className="icon-button theme-toggle-btn" onClick={toggleTheme} aria-pressed={dark} title={t.themeToggle} aria-label={t.themeToggle}><Icon name={dark ? "sun" : "moon"} size={17}/></button>
         <div className="lang-switch" role="group" aria-label={locale === "vi" ? "Ngôn ngữ" : "Language"}>
           <button type="button" className="lang-flag" aria-pressed={locale === "vi"} onClick={() => setLocale("vi")} title="Tiếng Việt" aria-label="Tiếng Việt"><FlagVN/></button>
           <button type="button" className="lang-flag" aria-pressed={locale === "en"} onClick={() => setLocale("en")} title="English" aria-label="English"><FlagEN/></button>

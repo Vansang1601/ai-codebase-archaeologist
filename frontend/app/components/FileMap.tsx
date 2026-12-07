@@ -98,7 +98,7 @@ export default function FileMap({
                 width={Math.max(0, w - 2)}
                 height={Math.max(0, h - 2)}
                 rx="2"
-                fill={`color-mix(in srgb, var(--brand) ${95 - (i % 5) * 11}%, #101e18)`}
+                fill={`color-mix(in srgb, #08724e ${95 - (i % 5) * 11}%, #101e18)`}
               />
               {h > 19 && capacity >= 4 && (
                 <text x={x + 7} y={y + Math.min(h / 2 + 4, 20)}>

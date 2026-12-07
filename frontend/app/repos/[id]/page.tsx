@@ -1,21 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import dynamic from "next/dynamic";
+import ArchitectureFigure from "../../components/ArchitectureFigure";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, type JobInfo, type SourceLocation, type Repo } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
-import { Findings, Overview, Timeline, Ask, Contributors } from "../../components/RepoPanels";
+import { Findings, Overview, Timeline, Ask, Contributors, Graph } from "../../components/RepoPanels";
 import Icon from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf, Status } from "../../components/WorkspaceUI";
 
-const PyramidArchitecture = dynamic(() => import("../../components/PyramidArchitecture"), {
-  ssr: false,
-  loading: () => <div className="arc-pyramid-viewport" style={{ height: 320 }} aria-hidden="true" />,
-});
 
 const ANALYSIS_STAGES = [
   { key: "cloning", en: "Clone & Fetch", vi: "Tải mã nguồn", tier: 0 },
@@ -50,7 +46,16 @@ function Workspace({ id }: { id: string }) {
   const vi = locale === "vi";
   const [repo, setRepo] = useState<Repo | null>(null);
   const [job, setJob] = useState<JobInfo | null>(null);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState("overview");
+  const [showDependencies, setShowDependencies] = useState(true);
+  useEffect(() => {
+    try { setShowDependencies(localStorage.getItem("arch_show_dependencies") !== "false"); } catch {}
+  }, []);
+  function toggleDependencies(visible: boolean) {
+    setShowDependencies(visible);
+    if (!visible && tab === "dependencies") setTab("overview");
+    try { localStorage.setItem("arch_show_dependencies", String(visible)); } catch {}
+  }
   const [fromLibrary, setFromLibrary] = useState(false);
   const chat = useChat();
   const { setOpen: setChatOpen, setWorkspace, pending, setPending } = chat;
@@ -76,7 +81,7 @@ function Workspace({ id }: { id: string }) {
   }, [id]);
   const openSource = useCallback((source: SourceLocation) => {
     setLocation(source);
-    setTab(0);
+    setTab("overview");
     setChatOpen(false);
   }, [setChatOpen]);
 
@@ -92,7 +97,7 @@ function Workspace({ id }: { id: string }) {
     if (!pending || pending.repoId !== id || !repo?.snapshot) return;
     setLocation(pending.source);
     setCited(pending.cited);
-    setTab(0);
+    setTab("overview");
     setPending(null);
   }, [pending, id, repo, setPending]);
   const [revision, setRevision] = useState(0);
@@ -124,11 +129,12 @@ function Workspace({ id }: { id: string }) {
   }, [activeJobId, activeJobStatus, activeJobElapsed]);
 
   const tabDefs = [
-    { label: vi ? "Tổng quan & Mã nguồn" : "Overview & Code", Component: Overview, icon: "overview" },
-    { label: vi ? "Phân tích AI" : "AI Inspector", Component: Ask, icon: "inspect" },
-    { label: t.tabTimeline, Component: Timeline, icon: "clock" },
-    { label: t.tabFindings, Component: Findings, icon: "audit" },
-    { label: vi ? "Người đóng góp" : "Contributors", Component: Contributors, icon: "user" },
+    { label: vi ? "Tổng quan & mã nguồn" : "Overview & source", id: "overview", Component: Overview, icon: "overview" },
+    { label: vi ? "Phân tích AI" : "AI Inspector", id: "ask", Component: Ask, icon: "inspect" },
+    { label: vi ? "Phụ thuộc" : "Dependencies", id: "dependencies", Component: Graph, icon: "graph" },
+    { label: t.tabTimeline, id: "timeline", Component: Timeline, icon: "clock" },
+    { label: t.tabFindings, id: "findings", Component: Findings, icon: "audit" },
+    { label: vi ? "Người đóng góp" : "Contributors", id: "contributors", Component: Contributors, icon: "user" },
   ] as const;
 
   useEffect(() => {
@@ -154,7 +160,7 @@ function Workspace({ id }: { id: string }) {
           timer = setTimeout(refresh, 1800);
         }
       } catch (err) {
-        if (current) setError(messageOf(err));
+        if (current) setError(messageOf(err, locale));
       }
     }
     void refresh();
@@ -162,7 +168,7 @@ function Workspace({ id }: { id: string }) {
       current = false;
       clearTimeout(timer);
     };
-  }, [id, revision]);
+  }, [id, revision, locale]);
 
   async function sync() {
     if (sending) return;
@@ -176,7 +182,7 @@ function Workspace({ id }: { id: string }) {
       setJob(next);
       setRevision((v) => v + 1);
     } catch (err) {
-      setError(messageOf(err));
+      setError(messageOf(err, locale));
     } finally {
       setSending(false);
     }
@@ -212,7 +218,7 @@ function Workspace({ id }: { id: string }) {
       setShowCancelModal(false);
       setRevision((v) => v + 1);
     } catch (err) {
-      setError(messageOf(err));
+      setError(messageOf(err, locale));
     } finally {
       setCancelBusy(false);
     }
@@ -225,7 +231,7 @@ function Workspace({ id }: { id: string }) {
       setJob(next);
       setRevision((v) => v + 1);
     } catch (err) {
-      setError(messageOf(err));
+      setError(messageOf(err, locale));
     } finally {
       setSending(false);
     }
@@ -240,7 +246,7 @@ function Workspace({ id }: { id: string }) {
       await api.deleteRepo(id);
       window.location.assign("/library");
     } catch (err) {
-      setError(messageOf(err));
+      setError(messageOf(err, locale));
       setDeleting(false);
     }
   }
@@ -269,7 +275,7 @@ function Workspace({ id }: { id: string }) {
     );
   }
 
-  const ActivePanel = tabDefs[tab]?.Component || Overview;
+  const ActivePanel = tabDefs.find(def => def.id === tab)?.Component || Overview;
   const busy = sending || ongoing(job?.status) || ongoing(repo.status);
   const phaseLabel = job ? (t.phases as Record<string, string>)[job.phase] || job.phase : "";
 
@@ -323,7 +329,7 @@ function Workspace({ id }: { id: string }) {
                 onClick={() => setReportOpen(true)}
                 title={vi ? "Xuất báo cáo & Xem trước A4" : "Export report & A4 preview"}
               >
-                📄 {vi ? "Xuất báo cáo" : "Export report"}
+                <Icon name="file" size={15} /> {vi ? "Xuất báo cáo" : "Export report"}
               </button>
             )}
             <ReportExportModal repoId={id} open={reportOpen} onClose={() => setReportOpen(false)} />
@@ -342,19 +348,7 @@ function Workspace({ id }: { id: string }) {
 
       {job && (ongoing(job.status) || job.status === "failed" || job.status === "cancelled") && (
         <div className="job-section">
-          <div className="job-model-col">
-            <PyramidArchitecture
-              variant="analysis"
-              phase={job.status === "failed" ? "error" : ongoing(job.status) ? "analyzing" : "complete"}
-              locale={locale}
-              activeLayer={activeStageIdx}
-              progress={job.progress}
-              elapsedText={elapsedLabel}
-              etaText={etaLabel}
-              stageText={phaseLabel}
-              currentFile={job.current_file}
-            />
-          </div>
+          <ArchitectureFigure locale={locale} />
           <div className="job" role="status">
             <div className="job-header-row">
               <div>
@@ -460,20 +454,26 @@ function Workspace({ id }: { id: string }) {
         <>
           <div className="sections-container">
             <nav aria-label={vi ? "Các mục phân tích" : "Analysis sections"} className="sections">
-              {tabDefs.map((def, i) => (
+              {tabDefs.filter(def => def.id !== "dependencies" || showDependencies).map(def => (
                 <button
-                  key={def.label}
+                  key={def.id}
                   className="section-link"
-                  aria-current={i === tab ? "page" : undefined}
-                  onClick={() => setTab(i)}
+                  aria-current={def.id === tab ? "page" : undefined}
+                  onClick={() => setTab(def.id)}
                 >
                   <Icon name={def.icon} size={16} />{def.label}
                 </button>
               ))}
             </nav>
+            <details className="section-options">
+              <summary>{vi ? "Tùy chọn tab" : "Tab options"}</summary>
+              <label><input type="checkbox" checked={showDependencies} onChange={e => toggleDependencies(e.target.checked)} />
+                {vi ? "Hiện tab Phụ thuộc" : "Show Dependencies tab"}
+              </label>
+            </details>
           </div>
-          <div hidden={tab !== 1}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} /></div>
-          {tab !== 1 && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} editedFiles={editedFiles} onApplyEdit={handleApplyEdit} />}
+          <div hidden={tab !== "ask"}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} /></div>
+          {tab !== "ask" && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} editedFiles={editedFiles} onApplyEdit={handleApplyEdit} />}
         </>
       ) : (
         <div className="panel">

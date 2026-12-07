@@ -11,6 +11,7 @@ const inter = Inter({
 import "./excavation.css";
 import "./polish.css";
 import "./motion.css";
+import "./overview.css";
 import "./components/chat/theme.css";
 import Header from "./components/Header";
 import Footer from "./components/Footer";

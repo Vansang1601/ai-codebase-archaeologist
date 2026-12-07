@@ -151,6 +151,7 @@ export interface RepoSummary {
   app_kind?: string;
   app_kind_label?: string;
   what_it_does?: string;
+  purpose_source?: string | null;
   kpi?: {
     total_files: number;
     files_read: number;
@@ -439,7 +440,7 @@ export const api = {
   reportDownloadUrl: (id: string, format: "docx" | "pdf" | "md", template: string, sections: string[]) =>
     `${API}/api/repos/${id}/export/report?${new URLSearchParams({ format, template, ...(sections.length ? { sections: sections.join(",") } : {}) })}`,
 
-  summary: (id: string, lang = "vi") => request<RepoSummary>(`/api/repos/${id}/summary?lang=${encodeURIComponent(lang)}`),
+  summary: (id: string, lang = "vi", sha?: string) => request<RepoSummary>(`/api/repos/${id}/summary?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`),
 
   async downloadEditedZip(id: string, edits: Record<string, string>, repoName = "project") {
     const token = getToken();

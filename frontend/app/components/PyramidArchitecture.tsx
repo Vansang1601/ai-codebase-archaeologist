@@ -1,105 +1,201 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mountPyramidScene, type PyramidPhase, type PyramidTierSpec } from './pyramidScene';
+import Icon, { type IconName } from './Icon';
 
-export type PyramidPhase = 'idle' | 'ready' | 'analyzing' | 'complete' | 'error';
+export type { PyramidPhase };
 
-const layers = [
-  { num: '01', en: 'UI / Frontend', vi: 'Giao diện người dùng', short: 'UI', color: '#ECFDF5', text: '#064E3B' },
-  { num: '02', en: 'API Gateway', vi: 'Cổng API', short: 'API', color: '#A7F3D0', text: '#064E3B' },
-  { num: '03', en: 'Backend Logic', vi: 'Logic Backend', short: 'BACKEND', color: '#10B981', text: '#FFFFFF' },
-  { num: '04', en: 'Database & ORM', vi: 'Cơ sở dữ liệu & ORM', short: 'DATABASE / ORM', color: '#059669', text: '#FFFFFF' },
-  { num: '05', en: 'Configuration', vi: 'Cấu hình & môi trường', short: 'CONFIG', color: '#34D399', text: '#052E1E' },
-  { num: '06', en: 'Testing & CI', vi: 'Kiểm thử & CI', short: 'TESTING / CI', color: '#0F291E', text: '#ECFDF5' },
-] as const;
+const layers: PyramidTierSpec[] = [
+  { num: '01', en: 'UI / Frontend', vi: 'Giao diện người dùng', short: 'UI', color: '#ECFDF5', text: '#064E3B', darkColor: '#134E3A', darkEdge: '#6EE7B7', darkText: '#ECFDF5' },
+  { num: '02', en: 'API Gateway', vi: 'Cổng API', short: 'API', color: '#A7F3D0', text: '#064E3B', darkColor: '#0F4432', darkEdge: '#34D399', darkText: '#D1FAE5' },
+  { num: '03', en: 'Backend Logic', vi: 'Logic Backend', short: 'BACKEND', color: '#10B981', text: '#FFFFFF', darkColor: '#0B3B2B', darkEdge: '#34D399', darkText: '#ECFDF5' },
+  { num: '04', en: 'Database & ORM', vi: 'Cơ sở dữ liệu & ORM', short: 'DATABASE / ORM', color: '#059669', text: '#FFFFFF', darkColor: '#083124', darkEdge: '#10B981', darkText: '#D1FAE5' },
+  { num: '05', en: 'Configuration', vi: 'Cấu hình & môi trường', short: 'CONFIG', color: '#047857', text: '#ECFDF5', darkColor: '#06261C', darkEdge: '#34D399', darkText: '#A7F3D0' },
+  { num: '06', en: 'Testing & CI', vi: 'Kiểm thử & CI', short: 'TESTING / CI', color: '#064E3B', text: '#D1FAE5', darkColor: '#041A13', darkEdge: '#FBBF24', darkText: '#FDE68A' },
+];
 
-// Hình chóp cụt vuông có cạnh vát nhẹ; 6 tầng ghép thành một kim tự tháp thống nhất.
-function tierGeometry(bottomRadius: number, topRadius: number, height: number) {
-  const bevel = Math.min(0.025, height * 0.06);
-  const rings = [
-    [0, Math.max(0.001, bottomRadius - bevel)],
-    [bevel, bottomRadius],
-    [height - bevel, Math.max(0.001, topRadius + bevel)],
-    [height, Math.max(0.001, topRadius)],
-  ];
-  const vertices: THREE.Vector3[][] = rings.map(([y, r]) => [
-    new THREE.Vector3(-r, y, r),
-    new THREE.Vector3(r, y, r),
-    new THREE.Vector3(r, y, -r),
-    new THREE.Vector3(-r, y, -r),
-  ]);
-  const pos: number[] = [];
-  const uvs: number[] = [];
-  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ua: [number, number], ub: [number, number], uc: [number, number]) => {
-    pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
-  };
-  for (let k = 0; k < 3; k++) {
-    for (let j = 0; j < 4; j++) {
-      const n = (j + 1) % 4;
-      const a = vertices[k][j];
-      const b = vertices[k][n];
-      const c = vertices[k + 1][n];
-      const d = vertices[k + 1][j];
-      const v0 = k / 3;
-      const v1 = (k + 1) / 3;
-      tri(a, b, c, [0, v0], [1, v0], [1, v1]);
-      tri(a, c, d, [0, v0], [1, v1], [0, v1]);
-    }
-  }
-  const lo = vertices[0];
-  const hi = vertices[3];
-  tri(lo[0], lo[2], lo[1], [0, 0], [1, 1], [1, 0]);
-  tri(lo[0], lo[3], lo[2], [0, 0], [0, 1], [1, 1]);
-  tri(hi[0], hi[1], hi[2], [0, 0], [1, 0], [1, 1]);
-  tri(hi[0], hi[2], hi[3], [0, 0], [1, 1], [0, 1]);
+type LayerModule = { vi: string; en: string; path: string; roleVi: string; roleEn: string };
+type LayerInfo = { purposeVi: string; purposeEn: string; modules: LayerModule[] };
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.computeVertexNormals();
-  return geometry;
+const layerIcons: IconName[] = ['globe', 'branch', 'cpu', 'repository', 'key', 'audit'];
+
+// Nội dung mô hình chi tiết cho từng tầng. Đây là kiến trúc minh họa, không phải kết quả phân tích một kho cụ thể.
+const layerInfo: LayerInfo[] = [
+  {
+    purposeVi: 'Nơi người dùng nhập kho mã, xem kết quả và đặt câu hỏi.',
+    purposeEn: 'Where people submit repositories, read results and ask questions.',
+    modules: [
+      { vi: 'Trang và bố cục', en: 'Pages and layout', path: 'app/', roleVi: 'Định tuyến trang, khung chung và điều hướng.', roleEn: 'Page routing, shared shell and navigation.' },
+      { vi: 'Thành phần giao diện', en: 'UI components', path: 'components/', roleVi: 'Thẻ, bảng, khung chat và biểu đồ dùng lại.', roleEn: 'Reusable cards, tables, chat panel and charts.' },
+      { vi: 'Lớp gọi API', en: 'API client', path: 'lib/api.ts', roleVi: 'Gói mọi lệnh HTTP và gắn token phiên đăng nhập.', roleEn: 'Wraps every HTTP call and attaches the session token.' },
+      { vi: 'Ngôn ngữ và giao diện', en: 'Locale and theme', path: 'lib/i18n.tsx', roleVi: 'Chuỗi song ngữ VI/EN và chế độ sáng/tối.', roleEn: 'VI/EN strings and light/dark mode.' },
+    ],
+  },
+  {
+    purposeVi: 'Tiếp nhận yêu cầu, kiểm tra quyền và chuyển đến nghiệp vụ.',
+    purposeEn: 'Receives requests, checks access and hands them to business logic.',
+    modules: [
+      { vi: 'Định tuyến endpoint', en: 'Endpoint routing', path: 'routes/ · main.py', roleVi: 'Khai báo đường dẫn REST và phương thức.', roleEn: 'Declares REST paths and methods.' },
+      { vi: 'Xác thực', en: 'Authentication', path: 'auth.py', roleVi: 'Kiểm tra phiên đăng nhập và token.', roleEn: 'Validates sessions and tokens.' },
+      { vi: 'Kiểm tra đầu vào', en: 'Input validation', path: 'schemas.py', roleVi: 'Chuẩn hóa URL, tham số và nội dung gửi lên.', roleEn: 'Normalizes URLs, parameters and payloads.' },
+      { vi: 'Giới hạn và an toàn', en: 'Limits and safety', path: 'security.py', roleVi: 'Chặn đường dẫn nguy hiểm và giới hạn tần suất.', roleEn: 'Blocks unsafe URLs and applies rate limits.' },
+    ],
+  },
+  {
+    purposeVi: 'Thực thi nghiệp vụ: đồng bộ kho, phân tích và truy xuất bằng chứng.',
+    purposeEn: 'Runs the core work: syncing repositories, analysis and evidence retrieval.',
+    modules: [
+      { vi: 'Đồng bộ kho mã', en: 'Repository sync', path: 'services/sync.py', roleVi: 'Tải kho, chọn nhánh và ghi nhận commit.', roleEn: 'Fetches the repo, picks a branch and records commits.' },
+      { vi: 'Điều phối phân tích', en: 'Analysis pipeline', path: 'pipeline.py', roleVi: 'Quét tệp, phân tích cú pháp và tạo phát hiện.', roleEn: 'Scans files, parses code and produces findings.' },
+      { vi: 'Truy xuất bằng chứng', en: 'Evidence retrieval', path: 'retrieval.py', roleVi: 'Chấm điểm đoạn mã theo từng câu hỏi.', roleEn: 'Scores code chunks against each question.' },
+      { vi: 'Tích hợp mô hình ngôn ngữ', en: 'Language model integration', path: 'llm.py', roleVi: 'Tổng hợp câu trả lời kèm trích dẫn tệp và dòng.', roleEn: 'Writes answers that cite files and line ranges.' },
+    ],
+  },
+  {
+    purposeVi: 'Lưu kho, tệp, ký hiệu, phụ thuộc và lịch sử phân tích.',
+    purposeEn: 'Stores repositories, files, symbols, dependencies and analysis history.',
+    modules: [
+      { vi: 'Mô hình dữ liệu', en: 'Data models', path: 'models.py', roleVi: 'Khai báo bảng kho, snapshot, tệp và ký hiệu.', roleEn: 'Declares repository, snapshot, file and symbol tables.' },
+      { vi: 'Đồ thị phụ thuộc', en: 'Dependency graph', path: 'dependencies', roleVi: 'Lưu cạnh import giữa các tệp.', roleEn: 'Stores import edges between files.' },
+      { vi: 'Migration', en: 'Schema migrations', path: 'migrations/', roleVi: 'Thay đổi cấu trúc bảng có kiểm soát theo phiên bản.', roleEn: 'Versioned, reviewable schema changes.' },
+      { vi: 'Chỉ mục đoạn mã', en: 'Chunk index', path: 'chunks', roleVi: 'Đoạn mã và vectơ phục vụ tìm kiếm.', roleEn: 'Code chunks and vectors used for search.' },
+    ],
+  },
+  {
+    purposeVi: 'Biến môi trường, khóa dịch vụ và cấu hình triển khai.',
+    purposeEn: 'Environment variables, service keys and deployment settings.',
+    modules: [
+      { vi: 'Biến môi trường', en: 'Environment variables', path: '.env.example', roleVi: 'Liệt kê khóa, URL và giới hạn cần đặt.', roleEn: 'Lists the keys, URLs and limits to set.' },
+      { vi: 'Cấu hình ứng dụng', en: 'Application settings', path: 'config.py', roleVi: 'Đọc và kiểm tra cấu hình khi khởi động.', roleEn: 'Reads and validates settings at startup.' },
+      { vi: 'Hạ tầng cục bộ', en: 'Local infrastructure', path: 'docker-compose.yml', roleVi: 'Dựng cơ sở dữ liệu, API và worker.', roleEn: 'Starts the database, API and worker.' },
+      { vi: 'Tệp bí mật', en: 'Secret files', path: '.gitignore', roleVi: 'Loại khóa và tệp nhạy cảm khỏi kho mã.', roleEn: 'Keeps keys and sensitive files out of version control.' },
+    ],
+  },
+  {
+    purposeVi: 'Kiểm thử tự động và kiểm tra trước khi gộp mã.',
+    purposeEn: 'Automated tests and checks before code is merged.',
+    modules: [
+      { vi: 'Kiểm thử đơn vị', en: 'Unit tests', path: 'tests/', roleVi: 'Kiểm tra logic, bảo mật và hàm tiện ích.', roleEn: 'Checks logic, security and helper functions.' },
+      { vi: 'Kiểm thử tích hợp', en: 'Integration tests', path: 'tests/integration', roleVi: 'Chạy API với cơ sở dữ liệu thật.', roleEn: 'Runs the API against a real database.' },
+      { vi: 'Quy trình CI', en: 'CI pipeline', path: '.github/workflows', roleVi: 'Biên dịch, kiểm thử và build mỗi lần thay đổi.', roleEn: 'Builds and tests on every change.' },
+      { vi: 'Đo chất lượng', en: 'Quality benchmarks', path: 'benchmarks/', roleVi: 'Bộ câu hỏi và chỉ số đánh giá truy xuất.', roleEn: 'Question sets and retrieval metrics.' },
+    ],
+  },
+];
+
+// Sơ đồ sáu lớp xếp chồng; lớp đang xem được kéo ra một bên.
+function StackDiagram({ active }: { active: number }) {
+  const H = 26;
+  const GAP = 6;
+  const TOP = 6;
+  const CX = 104;
+  const W_TOP = 26;
+  const W_BASE = 168;
+  const half = (step: number) => (W_TOP + ((W_BASE - W_TOP) * step) / 6) / 2;
+  return (
+    <svg className="arc-stack" viewBox="0 0 230 214" role="img" aria-hidden="true" focusable="false">
+      {layers.map((layer, i) => {
+        const y = TOP + i * (H + GAP);
+        const on = i === active;
+        const dx = on ? 14 : 0;
+        const tw = half(i);
+        const bw = half(i + 1);
+        const pts = [
+          [CX - tw + dx, y],
+          [CX + tw + dx, y],
+          [CX + bw + dx, y + H],
+          [CX - bw + dx, y + H],
+        ].map(([x, yy]) => `${x},${yy}`).join(' ');
+        return (
+          <g key={layer.en}>
+            <polygon className={`arc-stack-slab${on ? ' is-active' : ''}`} points={pts} />
+            <text className={`arc-stack-label${on ? ' is-active' : ''}`} x={CX + dx} y={y + H / 2}>{layer.num}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
 }
 
-function makeEtchedLabelTexture(num: string, text: string, fgHex: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const isLightText = fgHex.toUpperCase().startsWith('#F') || fgHex.toUpperCase() === '#FFFFFF';
+function LayerDetail({ index, vi, onBack, onStep }: {
+  index: number;
+  vi: boolean;
+  onBack: () => void;
+  onStep: (i: number) => void;
+}) {
+  const layer = layers[index];
+  const info = layerInfo[index];
+  const name = layer[vi ? 'vi' : 'en'];
+  const prev = index > 0 ? index - 1 : null;
+  const next = index < layers.length - 1 ? index + 1 : null;
+  return (
+    <div className="arc-layer-detail" role="region" aria-label={vi ? `Chi tiết tầng ${name}` : `${name} layer details`}>
+      <div className="arc-detail-top">
+        <button type="button" className="arc-back" onClick={onBack}>
+          <Icon name="back" size={14} />
+          <span>{vi ? 'Tổng quan' : 'Overview'}</span>
+        </button>
+        <div className="arc-detail-meta">
+          <span className="arc-detail-count">{layer.num} / 06</span>
+          <span className="arc-progress" aria-hidden="true">
+            {layers.map((_, i) => (
+              <span
+                key={i}
+                className={`arc-progress-tick${i <= index ? ' is-on' : ''}${i === index ? ' is-current' : ''}`}
+              />
+            ))}
+          </span>
+        </div>
+      </div>
 
-    // Đường kẻ kỹ thuật mảnh tinh tế hai bên chữ
-    ctx.strokeStyle = isLightText ? 'rgba(244, 250, 245, 0.28)' : 'rgba(22, 41, 30, 0.22)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(72, 128);
-    ctx.lineTo(132, 128);
-    ctx.moveTo(canvas.width - 132, 128);
-    ctx.lineTo(canvas.width - 72, 128);
-    ctx.stroke();
+      <header className="arc-detail-head">
+        <span className="arc-detail-icon">
+          <Icon name={layerIcons[index]} size={18} />
+        </span>
+        <div>
+          <span className="arc-detail-eyebrow">{`${layer.num} · ${layer.en}`}</span>
+          <h3>{name}</h3>
+          <p>{vi ? info.purposeVi : info.purposeEn}</p>
+        </div>
+      </header>
 
-    // Chữ kỹ thuật sắc nét (không bị bóp méo theo UV hình thang)
-    const label = text.length <= 4 ? `${num} · ${text}` : text;
-    const fontSize = text.length > 11 ? 68 : text.length > 7 ? 78 : 88;
-    ctx.fillStyle = fgHex;
-    ctx.font = `600 ${fontSize}px Inter, "Segoe UI", system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowColor = isLightText ? 'rgba(10, 24, 16, 0.45)' : 'rgba(255, 255, 255, 0.35)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 2;
-    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  tex.needsUpdate = true;
-  return tex;
+      <div className="arc-detail-body">
+        <div className="arc-stack-panel">
+          <StackDiagram active={index} />
+        </div>
+        <ol className="arc-module-list">
+          {info.modules.map((m, i) => (
+            <li key={m.path + i} className="arc-module" style={{ animationDelay: `${i * 60}ms` }}>
+              <span className="arc-module-idx">{`${layer.num}.${i + 1}`}</span>
+              <div className="arc-module-main">
+                <span className="arc-module-name">{vi ? m.vi : m.en}</span>
+                <code className="arc-module-path">{m.path}</code>
+              </div>
+              <span className="arc-module-role">{vi ? m.roleVi : m.roleEn}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <nav className="arc-detail-nav" aria-label={vi ? 'Chuyển tầng' : 'Switch layer'}>
+        {prev !== null ? (
+          <button type="button" className="arc-detail-step" onClick={() => onStep(prev)}>
+            <Icon name="back" size={14} />
+            <span>{layers[prev][vi ? 'vi' : 'en']}</span>
+          </button>
+        ) : <span />}
+        {next !== null ? (
+          <button type="button" className="arc-detail-step" onClick={() => onStep(next)}>
+            <span>{layers[next][vi ? 'vi' : 'en']}</span>
+            <Icon name="arrow" size={14} />
+          </button>
+        ) : <span />}
+      </nav>
+    </div>
+  );
 }
+
 
 export default function PyramidArchitecture({
   phase = 'idle',
@@ -125,13 +221,35 @@ export default function PyramidArchitecture({
   const host = useRef<HTMLDivElement>(null);
   const [manual, setManual] = useState<boolean | null>(null);
   const [selected, setSelected] = useState(0);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
-  const live = useRef({ phase, manual, selected, paused, activeLayer, variant });
+  const [detail, setDetail] = useState<number | null>(null);
+  const live = useRef({
+    phase,
+    locale,
+    manual,
+    selected,
+    hovered,
+    paused,
+    activeLayer,
+    variant,
+    detailOpen: false,
+  });
 
   useEffect(() => {
-    live.current = { phase, manual, selected, paused, activeLayer, variant };
-  }, [phase, manual, selected, paused, activeLayer, variant]);
+    live.current = {
+      phase,
+      locale,
+      manual,
+      selected,
+      hovered,
+      paused,
+      activeLayer,
+      variant,
+      detailOpen: detail !== null,
+    };
+  }, [phase, locale, manual, selected, hovered, paused, activeLayer, variant, detail]);
 
   useEffect(() => {
     setManual(null);
@@ -141,565 +259,168 @@ export default function PyramidArchitecture({
     const el = host.current;
     if (!el) return;
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    } catch {
-      setFailed(true);
-      return;
-    }
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-    renderer.setClearColor(0x000000, 0);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = false;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
-    const env = pmrem.fromScene(room, 0.04);
-    scene.environment = env.texture;
-    room.dispose();
-    pmrem.dispose();
-
-    scene.add(new THREE.HemisphereLight(0xf4fff9, 0x0f291e, 1.35));
-    const key = new THREE.DirectionalLight(0xffffff, 2.9);
-    key.position.set(-5, 8, 5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.camera.left = -5;
-    key.shadow.camera.right = 5;
-    key.shadow.camera.top = 7;
-    key.shadow.camera.bottom = -5;
-    key.shadow.normalBias = 0.02;
-    scene.add(key);
-
-    const fill = new THREE.DirectionalLight(0x34d399, 2.0);
-    fill.position.set(5, 4, -4);
-    scene.add(fill);
-
-    // Đế đa tầng kiến trúc Obsidian / Ceramic Ngọc lục bảo thích ứng Light / Dark mode
-    const isDark = () => document.documentElement.classList.contains('dark');
-    const standMat = new THREE.MeshPhysicalMaterial({
-      color: isDark() ? '#0A100D' : '#E3EFE9',
-      roughness: 0.35,
-      metalness: 0.25,
-      clearcoat: 0.5,
-    });
-    const plinthLowerGeom = new THREE.BoxGeometry(4.75, 0.14, 4.75);
-    const plinthLower = new THREE.Mesh(plinthLowerGeom, standMat);
-    plinthLower.position.y = -0.22;
-    plinthLower.receiveShadow = true;
-    const standEdgeMat = new THREE.LineBasicMaterial({
-      color: isDark() ? '#10B981' : '#059669',
-      transparent: true,
-      opacity: 0.72,
-    });
-    plinthLower.add(new THREE.LineSegments(new THREE.EdgesGeometry(plinthLowerGeom), standEdgeMat));
-    scene.add(plinthLower);
-
-    const plinthUpperGeom = new THREE.BoxGeometry(4.15, 0.12, 4.15);
-    const plinthUpperMat = new THREE.MeshPhysicalMaterial({
-      color: isDark() ? '#121D18' : '#F2F9F5',
-      roughness: 0.28,
-      metalness: 0.3,
-      clearcoat: 0.6,
-    });
-    const plinthUpper = new THREE.Mesh(plinthUpperGeom, plinthUpperMat);
-    plinthUpper.position.y = -0.09;
-    plinthUpper.receiveShadow = true;
-    plinthUpper.add(new THREE.LineSegments(new THREE.EdgesGeometry(plinthUpperGeom), standEdgeMat));
-    scene.add(plinthUpper);
-
-    // Vòng khắc tọa độ kép trên mặt bệ
-    const dialOuterGeom = new THREE.RingGeometry(2.12, 2.15, 72);
-    const dialMat = new THREE.MeshBasicMaterial({
-      color: isDark() ? '#34D399' : '#059669',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.45,
-    });
-    const dialOuter = new THREE.Mesh(dialOuterGeom, dialMat);
-    dialOuter.rotation.x = -Math.PI / 2;
-    dialOuter.position.y = -0.025;
-    scene.add(dialOuter);
-
-    const dialInner = new THREE.Mesh(new THREE.RingGeometry(1.76, 1.775, 64), dialMat);
-    dialInner.rotation.x = -Math.PI / 2;
-    dialInner.position.y = -0.024;
-    scene.add(dialInner);
-
-    const themeObs = new MutationObserver(() => {
-      const dark = isDark();
-      standMat.color.set(dark ? '#0A100D' : '#E3EFE9');
-      plinthUpperMat.color.set(dark ? '#121D18' : '#F2F9F5');
-      standEdgeMat.color.set(dark ? '#10B981' : '#059669');
-      dialMat.color.set(dark ? '#34D399' : '#059669');
-    });
-    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-
-    // Bóng đổ tiếp xúc mềm (vẽ sẵn trên canvas để đạt 60fps mà không cần render shadowMap mỗi frame)
-    const shadowCanvas = document.createElement('canvas');
-    shadowCanvas.width = 128;
-    shadowCanvas.height = 128;
-    const sctx = shadowCanvas.getContext('2d');
-    if (sctx) {
-      const grad = sctx.createRadialGradient(64, 64, 14, 64, 64, 62);
-      grad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
-      grad.addColorStop(0.6, 'rgba(0, 0, 0, 0.1)');
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      sctx.fillStyle = grad;
-      sctx.fillRect(0, 0, 128, 128);
-    }
-    const shadowTex = new THREE.CanvasTexture(shadowCanvas);
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.5, 7.5),
-      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.3;
-    scene.add(ground);
-
-    const model = new THREE.Group();
-    scene.add(model);
-
-    // Trục lõi pha lê Ngọc lục bảo trung tâm (tối ưu không dùng multi-pass transmission)
-    const spineGeom = new THREE.CylinderGeometry(0.11, 0.34, 3.6, 4);
-    spineGeom.rotateY(Math.PI / 4);
-    const spineMat = new THREE.MeshPhysicalMaterial({
-      color: '#6EE7B7',
-      emissive: '#059669',
-      emissiveIntensity: 0.32,
-      metalness: 0.22,
-      roughness: 0.14,
-      transparent: true,
-      opacity: 0.84,
-    });
-    const spine = new THREE.Mesh(spineGeom, spineMat);
-    spine.position.y = 1.85;
-    spine.add(
-      new THREE.LineSegments(
-        new THREE.EdgesGeometry(spineGeom, 20),
-        new THREE.LineBasicMaterial({ color: '#ECFDF5', transparent: true, opacity: 0.55 }),
-      ),
-    );
-    model.add(spine);
-
-    // Cặp vòng con quay Emerald & 4 hạt tinh thể quỹ đạo phát sáng quanh tầng đang phân tích
-    const scanRingMat = new THREE.MeshBasicMaterial({
-      color: '#A7F3D0',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0,
-    });
-    const scanRingOuterMat = new THREE.MeshBasicMaterial({
-      color: '#34D399',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0,
-    });
-    const scanRing = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.18, 64), scanRingMat);
-    scanRing.rotation.x = -Math.PI / 2;
-    model.add(scanRing);
-
-    const scanHalo = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.28, 48), scanRingOuterMat);
-    scanHalo.rotation.x = -Math.PI / 2 + 0.14;
-    model.add(scanHalo);
-
-    const orbitGroup = new THREE.Group();
-    const nodeGeom = new THREE.OctahedronGeometry(0.068, 0);
-    const nodeMat = new THREE.MeshBasicMaterial({ color: '#ECFDF5', transparent: true, opacity: 0 });
-    for (let n = 0; n < 4; n++) {
-      const node = new THREE.Mesh(nodeGeom, nodeMat);
-      const ang = (n * Math.PI) / 2;
-      node.position.set(Math.cos(ang) * 1.28, 0, Math.sin(ang) * 1.28);
-      orbitGroup.add(node);
-    }
-    model.add(orbitGroup);
-
-    const step = 0.63;
-    const radius = 2.03;
-
-    const textures: THREE.Texture[] = [shadowTex];
-    const tierEdgeMats: THREE.LineBasicMaterial[] = [];
-    const meshes = layers.map((l, index) => {
-      const k = 5 - index;
-      const r0 = radius * (1 - k / 6);
-      const r1 = radius * (1 - (k + 1) / 6);
-      const tierH = step - 0.012;
-      const geometry = tierGeometry(r0, r1, tierH);
-      const material = new THREE.MeshPhysicalMaterial({
-        color: l.color,
-        metalness: 0.1,
-        roughness: 0.14,
-        transparent: true,
-        opacity: 0.88,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.35,
-      });
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.y = k * step;
-      mesh.userData.layer = index;
-
-      // Viền cạnh kim loại/kính sáng rõ theo từng trạng thái
-      const edgeMat = new THREE.LineBasicMaterial({ color: '#A7F3D0', transparent: true, opacity: 0.48 });
-      tierEdgeMats.push(edgeMat);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), edgeMat);
-      edges.userData.layer = index;
-      mesh.add(edges);
-
-      const collar = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(r0 * 1.98, 0.018, r0 * 1.98)),
-        edgeMat,
-      );
-      collar.position.y = 0.01;
-      collar.userData.layer = index;
-      mesh.add(collar);
-
-      // Nhãn khắc kính phẳng theo góc nghiêng thực tế của tầng (không biến dạng UV)
-      const tex = makeEtchedLabelTexture(l.num, l.short, l.text);
-      textures.push(tex);
-      const slope = Math.atan2(r0 - r1, tierH);
-      const midR = (r0 + r1) / 2;
-      const plateW = Math.min(midR * 1.62, 2.55);
-      const plateH = plateW * 0.25;
-      const labelMat = new THREE.MeshBasicMaterial({
-        map: tex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      });
-      const labelGeom = new THREE.PlaneGeometry(plateW, plateH);
-      const frontLabel = new THREE.Mesh(labelGeom, labelMat);
-      frontLabel.position.set(0, tierH * 0.5, midR + 0.016);
-      frontLabel.rotation.x = -slope;
-      frontLabel.userData.layer = index;
-      mesh.add(frontLabel);
-
-      const backLabel = new THREE.Mesh(labelGeom, labelMat);
-      backLabel.position.set(0, tierH * 0.5, -(midR + 0.016));
-      backLabel.rotation.y = Math.PI;
-      backLabel.rotation.x = slope;
-      backLabel.userData.layer = index;
-      mesh.add(backLabel);
-
-      model.add(mesh);
-      return mesh;
-    });
-
-    const canvas = renderer.domElement;
-    canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Interactive 3D architecture pyramid');
-    el.appendChild(canvas);
-
-    let yaw = 0.32;
-    let pitch = 0;
-    let separation = 0;
-    let hovered: number | null = null;
-    let dragging = false;
-    let lastX = 0;
-    let startX = 0;
-    let startY = 0;
-    let lastY = 0;
-    let frame = 0;
-    let last = 0;
-    let aspect = 1;
-
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const ray = new THREE.Raycaster();
-    canvas.style.cursor = 'grab';
-
-    const pickLayer = (clientX: number, clientY: number): number | null => {
-      const r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-      ray.setFromCamera(
-        new THREE.Vector2(
-          ((clientX - r.left) / r.width) * 2 - 1,
-          -((clientY - r.top) / r.height) * 2 + 1,
-        ),
-        camera,
-      );
-      const hits = ray.intersectObjects(meshes, false);
-      const idx = hits[0]?.object?.userData?.layer;
-      return typeof idx === 'number' && idx >= 0 && idx < layers.length ? idx : null;
-    };
-
-    const resize = () => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      if (!w || !h) return;
-      aspect = w / h;
-      camera.aspect = aspect;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-    };
-    const ro = new ResizeObserver(resize);
-    ro.observe(el);
-    resize();
-
-    const down = (e: PointerEvent) => {
-      dragging = true;
-      startX = lastX = e.clientX;
-      startY = lastY = e.clientY;
-      canvas.style.cursor = 'grabbing';
-      canvas.setPointerCapture(e.pointerId);
-    };
-    let lastHoverAt = 0;
-    const move = (e: PointerEvent) => {
-      if (dragging) {
-        yaw += (e.clientX - lastX) * 0.011;
-        pitch = THREE.MathUtils.clamp(pitch + (e.clientY - lastY) * 0.005, -0.22, 0.35);
-        lastX = e.clientX;
-        lastY = e.clientY;
-        return;
-      }
-      const ts = performance.now();
-      if (ts - lastHoverAt < 90) return;
-      lastHoverAt = ts;
-      hovered = pickLayer(e.clientX, e.clientY);
-      canvas.style.cursor = hovered !== null ? 'pointer' : 'grab';
-    };
-    const up = (e: PointerEvent) => {
-      if (dragging && Math.hypot(e.clientX - startX, e.clientY - startY) < 6) {
-        const hit = pickLayer(e.clientX, e.clientY);
-        if (hit !== null) setSelected(hit);
-      }
-      dragging = false;
-      canvas.style.cursor = hovered !== null ? 'pointer' : 'grab';
-    };
-    const cancel = () => {
-      dragging = false;
-      hovered = null;
-      canvas.style.cursor = 'grab';
-    };
-    const keydown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        yaw += e.key === 'ArrowLeft' ? -0.15 : 0.15;
-      }
-    };
-
-    canvas.addEventListener('pointerdown', down);
-    canvas.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointercancel', cancel);
-    canvas.addEventListener('lostpointercapture', cancel);
-    canvas.addEventListener('keydown', keydown);
-
-    let visible = true;
-    const observer = new IntersectionObserver((entries) => {
-      visible = entries[0]?.isIntersecting ?? true;
-    });
-    observer.observe(el);
-
-    const animate = (now: number) => {
-      frame = requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
-      last = now;
-      if (!visible || document.hidden) return;
-
-      const s = live.current;
-      // idle: ghép nguyên khối (0); ready (URL hợp lệ): tách nhẹ (0.22); analyzing/complete: tách rõ theo trục Y (1)
-      const target =
-        s.phase === 'analyzing'
-          ? 1
-          : s.manual !== null
-            ? s.manual
-              ? 1
-              : 0
-            : s.phase === 'ready'
-              ? 0.22
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    return mountPyramidScene(
+      el,
+      layers,
+      () => {
+        const s = live.current;
+        const active =
+          s.activeLayer !== undefined && s.activeLayer >= 0 && s.activeLayer < 6
+            ? s.activeLayer
+            : s.variant === 'analysis'
+              ? s.selected
+              : s.detailOpen
+                ? s.selected
+                : null;
+        const exploded = s.phase === 'analyzing' || (s.manual !== null ? s.manual : s.phase === 'complete');
+        const separationFactor =
+          s.phase === 'analyzing'
+            ? 1
+            : s.manual !== null
+              ? s.manual
+                ? 1
+                : 0
               : s.phase === 'complete'
                 ? 1
-                : 0;
-
-      separation = motion.matches ? target : THREE.MathUtils.damp(separation, target, 5, dt);
-      if (!motion.matches && !s.paused && !dragging) {
-        yaw += dt * (s.phase === 'analyzing' ? 0.45 : 0.22);
+                : s.phase === 'ready'
+                  ? 0.34
+                  : 0;
+        return {
+          phase: s.phase,
+          locale: s.locale,
+          activeIndex: active,
+          hoveredIndex: s.hovered,
+          exploded,
+          separationFactor,
+          paused: s.paused,
+          detailOpen: s.detailOpen,
+          reducedMotion: motionQuery.matches,
+          variant: s.variant,
+        };
+      },
+      {
+        onHover: (idx) => setHovered(idx),
+        onSelect: (hit) => {
+          setSelected(hit);
+          if (live.current.variant === 'hero') setDetail(hit);
+        },
+        onWebGLError: () => setFailed(true),
       }
-      model.rotation.y = yaw;
-
-      spine.scale.y = 1 + separation * 0.52;
-      spine.position.y = 1.78 * spine.scale.y;
-
-      const active = Math.min(layers.length - 1, Math.max(0, s.activeLayer ?? s.selected));
-      const isAnalyzing = s.phase === 'analyzing';
-      const isComplete = s.phase === 'complete';
-
-      // Vòng con quay kép Sapphire & 4 hạt tinh thể quỹ đạo bám theo tầng đang sáng
-      const activeK = 5 - active;
-      const activeY = activeK * (step + 0.42 * separation) + step * 0.48;
-      const tierRadius = radius * (1 - (activeK + 0.5) / 6) * 1.44 + 0.32;
-      scanRing.position.y = THREE.MathUtils.damp(scanRing.position.y, activeY, 8, dt);
-      scanHalo.position.y = scanRing.position.y;
-      orbitGroup.position.y = scanRing.position.y;
-      orbitGroup.rotation.y = now * 0.0014;
-      scanHalo.rotation.z = -now * 0.001;
-
-      const targetScale = isAnalyzing ? tierRadius : isComplete ? 1.15 : 0.85;
-      const sVal = THREE.MathUtils.damp(scanRing.scale.x, targetScale, 8, dt);
-      scanRing.scale.setScalar(sVal);
-      scanHalo.scale.setScalar(sVal);
-      orbitGroup.scale.setScalar(sVal);
-
-      scanRingMat.opacity = isAnalyzing ? 0.65 + 0.25 * Math.sin(now * 0.006) : isComplete ? 0.32 : 0;
-      scanRingOuterMat.opacity = isAnalyzing ? 0.48 + 0.2 * Math.cos(now * 0.005) : 0;
-      nodeMat.opacity = isAnalyzing ? 0.92 : 0;
-
-      meshes.forEach((m, i) => {
-        const k = 5 - i;
-        m.position.y = k * (step + 0.42 * separation);
-        const edgeMat = tierEdgeMats[i];
-        if (isAnalyzing) {
-          if (i === active) {
-            m.material.emissive.set('#34D399');
-            m.material.emissiveIntensity = 0.68 + 0.28 * Math.sin(now * 0.0065);
-            if (edgeMat) {
-              edgeMat.color.set('#ECFDF5');
-              edgeMat.opacity = 0.98;
-            }
-          } else if (i < active) {
-            m.material.emissive.set('#10B981');
-            m.material.emissiveIntensity = 0.32;
-            if (edgeMat) {
-              edgeMat.color.set('#A7F3D0');
-              edgeMat.opacity = 0.78;
-            }
-          } else {
-            m.material.emissive.set(layers[i].color);
-            m.material.emissiveIntensity = 0.02;
-            if (edgeMat) {
-              edgeMat.color.set('#6B7280');
-              edgeMat.opacity = 0.28;
-            }
-          }
-        } else if (isComplete) {
-          m.material.emissive.set('#34D399');
-          m.material.emissiveIntensity = 0.36;
-          if (edgeMat) {
-            edgeMat.color.set('#A7F3D0');
-            edgeMat.opacity = 0.88;
-          }
-        } else {
-          m.material.emissive.set(layers[i].color);
-          m.material.emissiveIntensity = i === active ? 0.28 : i === hovered ? 0.16 : 0.04;
-          if (edgeMat) {
-            edgeMat.color.set(i === active ? '#ECFDF5' : '#A7F3D0');
-            edgeMat.opacity = i === active ? 0.92 : 0.45;
-          }
-        }
-      });
-
-      const center = 1.75 + separation * 1.03;
-      const distance = (10.8 + separation * 2.5) * Math.max(1, 0.95 / aspect);
-      camera.position.set(0, center + distance * (0.19 + pitch * 0.45), distance);
-      camera.lookAt(0, center, 0);
-      renderer.render(scene, camera);
-    };
-    frame = requestAnimationFrame(animate);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      ro.disconnect();
-      observer.disconnect();
-      themeObs.disconnect();
-      canvas.removeEventListener('pointerdown', down);
-      canvas.removeEventListener('pointermove', move);
-      canvas.removeEventListener('pointerup', up);
-      canvas.removeEventListener('pointercancel', cancel);
-      canvas.removeEventListener('lostpointercapture', cancel);
-      canvas.removeEventListener('keydown', keydown);
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
-          o.geometry.dispose();
-          const materials = Array.isArray(o.material) ? o.material : [o.material];
-          materials.forEach((m) => m.dispose());
-        }
-      });
-      textures.forEach((t) => t.dispose());
-      env.dispose();
-      renderer.dispose();
-      canvas.remove();
-    };
+    );
   }, []);
 
   const vi = locale === 'vi';
+  const isHero = variant === 'hero';
   const shown = activeLayer !== undefined && activeLayer >= 0 && activeLayer < 6 ? activeLayer : selected;
   const expanded = phase === 'analyzing' || (manual !== null ? manual : phase === 'complete');
+  const detailOpen = isHero && detail !== null;
+  const detailIndex = detail ?? 0;
 
   return (
     <section
       className={`arc-pyramid${variant === 'login' ? ' arc-pyramid--login' : variant === 'analysis' ? ' arc-pyramid--analysis' : ''}`}
       aria-label={vi ? 'Mô hình kiến trúc minh họa' : 'Illustrative architecture model'}
     >
-      <div ref={host} className="arc-pyramid-viewport">
-        {failed && (
-          <div className="arc-pyramid-fallback">
-            {vi ? 'Thiết bị không hỗ trợ WebGL. Xem sáu tầng bên dưới.' : 'WebGL unavailable. Explore the six layers below.'}
-          </div>
-        )}
-        {variant === 'analysis' && (
-          <div className="arc-analysis-hud">
-            <div className="arc-hud-pill">
-              <span className="arc-hud-dot" aria-hidden="true" />
-              <span>
-                {vi ? `Tầng ${String(shown + 1).padStart(2, '0')}/06` : `Layer ${String(shown + 1).padStart(2, '0')}/06`}
-                {stageText ? ` · ${stageText}` : ''}
-              </span>
+      <div className={`arc-pyramid-stage${detailOpen ? ' is-detail' : ''}`}>
+        <div ref={host} className="arc-pyramid-viewport" aria-hidden={detailOpen || undefined}>
+          {failed && (
+            <div className="arc-pyramid-fallback">
+              {vi ? 'Thiết bị không hỗ trợ WebGL. Xem sáu tầng bên dưới.' : 'WebGL unavailable. Explore the six layers below.'}
             </div>
-            {(elapsedText || etaText || typeof progress === 'number') && (
-              <div className="arc-hud-timers">
-                {elapsedText && (
-                  <span>{vi ? 'Đã chạy' : 'Elapsed'}: <strong>{elapsedText}</strong></span>
-                )}
-                {etaText && (
-                  <span>{vi ? 'Ước tính' : 'Est.'}: <strong>{etaText}</strong></span>
-                )}
-                {typeof progress === 'number' && (
-                  <span><strong>{progress}%</strong></span>
-                )}
+          )}
+          {variant === 'analysis' && (
+            <div className="arc-analysis-hud">
+              <div className="arc-hud-pill">
+                <span className="arc-hud-dot" aria-hidden="true" />
+                <span>
+                  {vi ? `Tầng ${String(shown + 1).padStart(2, '0')}/06` : `Layer ${String(shown + 1).padStart(2, '0')}/06`}
+                  {stageText ? ` · ${stageText}` : ''}
+                </span>
               </div>
-            )}
-            {currentFile && (
-              <div className="arc-hud-file" title={currentFile}>
-                {currentFile}
-              </div>
-            )}
-          </div>
+              {(elapsedText || etaText || typeof progress === 'number') && (
+                <div className="arc-hud-timers">
+                  {elapsedText && (
+                    <span>{vi ? 'Đã chạy' : 'Elapsed'}: <strong>{elapsedText}</strong></span>
+                  )}
+                  {etaText && (
+                    <span>{vi ? 'Ước tính' : 'Est.'}: <strong>{etaText}</strong></span>
+                  )}
+                  {typeof progress === 'number' && (
+                    <span><strong>{progress}%</strong></span>
+                  )}
+                </div>
+              )}
+              {currentFile && (
+                <div className="arc-hud-file" title={currentFile}>
+                  {currentFile}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {detailOpen && (
+          <LayerDetail
+            index={detailIndex}
+            vi={vi}
+            onBack={() => setDetail(null)}
+            onStep={(i) => { setSelected(i); setDetail(i); }}
+          />
         )}
       </div>
-      <div className="arc-pyramid-controls">
-        <strong>
-          {String(shown + 1).padStart(2, '0')} / {layers[shown][vi ? 'vi' : 'en']}
-        </strong>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => setPaused((p) => !p)} aria-pressed={paused} disabled={failed}>
-            {paused ? (vi ? 'Xoay tiếp' : 'Resume') : vi ? 'Tạm dừng' : 'Pause'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setManual(!expanded)}
-            disabled={phase === 'analyzing' || failed}
-            aria-pressed={expanded}
-          >
-            {expanded ? (vi ? 'Ghép tầng' : 'Assemble') : vi ? 'Tách tầng' : 'Explode'}
-          </button>
-        </div>
-      </div>
-      {variant === 'hero' && (
-        <div className="arc-pyramid-layers">
+
+      {isHero && (
+        <nav className="arc-layer-nav" aria-label={vi ? 'Chọn tầng để xem chi tiết' : 'Choose a layer to inspect'}>
           {layers.map((l, i) => (
-            <button type="button" key={l.en} onClick={() => setSelected(i)} aria-pressed={shown === i}>
-              {l[vi ? 'vi' : 'en']}
+            <button
+              key={l.en}
+              type="button"
+              className="arc-layer-item"
+              aria-pressed={detailOpen && detailIndex === i}
+              onClick={() => { setSelected(i); setDetail(i); }}
+            >
+              <span className="arc-layer-num">{l.num}</span>
+              <span className="arc-layer-name">{l[vi ? 'vi' : 'en']}</span>
             </button>
           ))}
+        </nav>
+      )}
+
+      {!detailOpen && (
+        <div className="arc-pyramid-controls">
+          {!isHero && (
+            <div className="arc-pyramid-current">
+              <span className="arc-current-num">{layers[shown].num}</span>
+              <span>{layers[shown][vi ? 'vi' : 'en']}</span>
+            </div>
+          )}
+          <div className="arc-tools">
+            <button
+              type="button"
+              className="arc-tool"
+              onClick={() => setPaused((p) => !p)}
+              aria-pressed={paused}
+              disabled={failed}
+            >
+              <Icon name={paused ? 'play' : 'pause'} size={14} />
+              <span>{paused ? (vi ? 'Tiếp tục xoay' : 'Resume rotation') : (vi ? 'Tạm dừng xoay' : 'Pause rotation')}</span>
+            </button>
+            <button
+              type="button"
+              className="arc-tool"
+              onClick={() => setManual(!expanded)}
+              disabled={phase === 'analyzing' || failed}
+              aria-pressed={expanded}
+            >
+              <Icon name="layers" size={14} />
+              <span>{expanded ? (vi ? 'Ghép tầng' : 'Assemble') : (vi ? 'Tách tầng' : 'Explode')}</span>
+            </button>
+          </div>
         </div>
       )}
-      <small className="muted">
+
+      <small className="muted" style={{ display: 'block', marginTop: 10 }}>
         {variant === 'login'
           ? (vi
             ? 'Kéo để xoay hoặc nhấn trực tiếp vào từng tầng kính để xem kiến trúc.'

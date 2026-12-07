@@ -161,6 +161,14 @@ const paths = {
       <line x1="21" y1="12" x2="9" y2="12" />
     </>
   ),
+  close: <path d="M18 6 6 18M6 6l12 12" />,
+  expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
+  collapse: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
+  trash: <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />,
+  send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  pause: <path d="M9 5v14M15 5v14" />,
+  play: <path d="m7 4 13 8-13 8z" />,
   github: (
     <path
       fill="currentColor"

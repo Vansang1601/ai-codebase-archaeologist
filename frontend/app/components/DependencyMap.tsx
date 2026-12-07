@@ -2,6 +2,7 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import { api, type GraphData, type Repo, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import Icon from "./Icon";
 import { ReadView, useRead } from "./WorkspaceUI";
 
 const colors = ["#b8dd87", "#89d3bd", "#e6bd86", "#c3acde", "#92bde0", "#dfa69b"];
@@ -180,7 +181,7 @@ function MapView({
             <option value={3}>3 {vi ? "cấp" : "hops"}</option>
           </select>
         </label>
-        <select className="lib-select" value={relationFilter} onChange={(e) => setRelationFilter(e.target.value)}>
+        <select className="lib-select" aria-label={vi ? "Loại quan hệ" : "Relation type"} value={relationFilter} onChange={(e) => setRelationFilter(e.target.value)}>
           <option value="all">{vi ? "Mọi quan hệ" : "All relations"}</option>
           <option value="import">import</option>
           <option value="call">{vi ? "gọi hàm" : "call"}</option>
@@ -198,9 +199,9 @@ function MapView({
         >
           {showAll ? (vi ? "Thu gọn 1 cấp" : "Focus 1 hop") : (vi ? "Hiện toàn bộ" : "Show all")}
         </button>
-        <button className="quiet small" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button>
+        <button className="quiet small" aria-label={vi ? "Thu nhỏ" : "Zoom out"} disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button>
         <span>{Math.round(zoom*100)}%</span>
-        <button className="quiet small" aria-label="Zoom in" disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button>
+        <button className="quiet small" aria-label={vi ? "Phóng to" : "Zoom in"} disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button>
         <button className="quiet small" onClick={()=>setZoom(1)}>{vi?"Đặt lại":"Reset"}</button>
         {activeTarget && onOpen && data.all_paths.includes(activeTarget) && (
           <button className="quiet small" onClick={()=>onOpen({path:activeTarget,commit_sha:data.snapshot_sha})}>{vi?"Mở mã nguồn":"Open source"}</button>
@@ -353,7 +354,7 @@ function MapView({
                   {result.affected.length} {t.impactAffectedHeading}
                 </strong>
                 <p>
-                  <code>{selected}</code> · {vi ? "tối đa 2 bước phụ thuộc" : "up to two dependency steps"}
+                  <code>{selected}</code> · {vi ? `tối đa ${depthLimit} bước phụ thuộc` : `up to ${depthLimit} dependency hops`}
                 </p>
                 {result.affected.length > 0 && (
                   <details>
@@ -397,16 +398,18 @@ function MapView({
 export default function Graph({ repo, location, onOpen }: { repo: Repo; location?: SourceLocation | null; onOpen?: (source: SourceLocation) => void }) {
   const { t } = useI18n();
   const [focus, setFocus] = useState("");
-  const effectiveFocus = location?.path || focus;
+  const effectiveFocus = focus || (location?.commit_sha === repo.snapshot!.commit_sha ? location.path : "");
   const sha = repo.snapshot!.commit_sha;
   const read = useRead(useCallback(() => api.graph(repo.id, sha, effectiveFocus), [repo.id, sha, effectiveFocus]));
   return (
-    <section className="panel">
-      <h2>{t.graphHeading}</h2>
-      <p className="muted">{t.graphSubhead}</p>
-      <ReadView read={read}>
-        {(data) => <MapView key={effectiveFocus} repo={repo} data={data} focus={effectiveFocus} locate={setFocus} onOpen={onOpen} />}
-      </ReadView>
+    <section className="panel dependency-panel">
+      <details open className="folder-disclosure">
+        <summary><Icon name="graph" size={19} />{t.graphHeading}</summary>
+        <p className="muted">{t.graphSubhead}</p>
+        <ReadView read={read}>
+          {(data) => <MapView key={effectiveFocus} repo={repo} data={data} focus={effectiveFocus} locate={setFocus} onOpen={onOpen} />}
+        </ReadView>
+      </details>
     </section>
   );
 }

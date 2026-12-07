@@ -1,0 +1,6 @@
+.architecture-figure { position: relative; background: var(--night); }
+.architecture-figure .topo-cap {
+  position: absolute; left: 0; right: 0; bottom: 3.2%; padding: 0; display: flex; justify-content: center; align-items: center; gap: 8px;
+  font: 600 11px var(--mono); letter-spacing: .14em; color: var(--on-night); pointer-events: none;
+}
+.topo-cap svg { color: var(--dim-night); }

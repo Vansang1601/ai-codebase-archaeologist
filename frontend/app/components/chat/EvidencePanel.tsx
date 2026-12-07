@@ -1,13 +1,11 @@
 "use client";
 
-import type { EvidenceItem, Repo, SourceLocation } from "../../../lib/api";
+import type { EvidenceItem, SourceLocation } from "../../../lib/api";
 
 export default function EvidencePanel({
-  repo,
   evidence,
   onOpenSource,
 }: {
-  repo: Repo | null;
   evidence: EvidenceItem[];
   onOpenSource?: (source: SourceLocation) => void;
 }) {
@@ -18,19 +16,9 @@ export default function EvidencePanel({
         <span style={{ color: "var(--chat-accent-2)" }}>{evidence.length}</span>
       </div>
 
-      {repo ? (
-        <div style={{ fontSize: 12, color: "var(--chat-muted)" }}>
-          Kho mã: <strong style={{ color: "var(--chat-text)" }}>{repo.owner}/{repo.name}</strong>
-        </div>
-      ) : (
-        <div style={{ fontSize: 12, color: "var(--chat-muted)" }}>
-          Chưa chọn dự án. Chế độ hỏi đáp tổng quát đang bật.
-        </div>
-      )}
-
       {evidence.length === 0 ? (
         <div style={{ fontSize: 12.5, color: "var(--chat-muted)", padding: "12px", borderRadius: 12, border: "1px dashed var(--chat-glass-border)" }}>
-          Khi bạn hỏi về chức năng, API hay tệp mã nguồn của dự án, các đoạn bằng chứng trích dẫn sẽ hiện tại đây để bạn bấm xem trực tiếp.
+          Các đoạn trích dẫn mã nguồn liên quan sẽ hiển thị tại đây để bạn bấm xem trực tiếp.
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -50,8 +38,8 @@ export default function EvidencePanel({
                 textAlign: "left",
                 padding: "9px 11px",
                 borderRadius: 11,
-                border: "1px solid rgba(6,182,212,0.28)",
-                background: "rgba(6,182,212,0.08)",
+                border: "1px solid var(--chat-glass-border)",
+                background: "color-mix(in srgb, var(--chat-accent-2) 10%, transparent)",
                 color: "var(--chat-text)",
                 cursor: "pointer",
               }}

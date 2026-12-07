@@ -1,6 +1,8 @@
 "use client";
 
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
+import { useI18n } from "../../../lib/i18n";
+import Icon from "../Icon";
 
 export default function Composer({
   value,
@@ -23,6 +25,9 @@ export default function Composer({
   placeholder: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
+  const { locale } = useI18n();
+  const vi = locale === "vi";
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -46,27 +51,35 @@ export default function Composer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          aria-label="Nhập câu hỏi cho AI Chatbox"
+          aria-label={vi ? "Nhập câu hỏi" : "Type your question"}
         />
         {busy ? (
-          <button type="button" className="chat-send-btn stop" onClick={onStop}>
-            Dừng
+          <button
+            type="button"
+            className="chat-send-btn stop"
+            onClick={onStop}
+            aria-label={vi ? "Dừng" : "Stop"}
+            title={vi ? "Dừng" : "Stop"}
+          >
+            <Icon name="stop" size={14} />
           </button>
         ) : (
-          <button type="submit" className="chat-send-btn" disabled={value.trim().length < 1}>
-            Gửi
+          <button
+            type="submit"
+            className="chat-send-btn"
+            disabled={value.trim().length < 1}
+            aria-label={vi ? "Gửi" : "Send"}
+            title={vi ? "Gửi (Enter)" : "Send (Enter)"}
+          >
+            <Icon name="send" size={16} />
           </button>
         )}
       </div>
       {canRegenerate && !busy && (
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "var(--chat-muted)" }}>
-          <span>Enter để gửi · Shift+Enter xuống dòng</span>
-          <button
-            type="button"
-            onClick={onRegenerate}
-            style={{ border: "none", background: "transparent", color: "var(--chat-accent-2)", cursor: "pointer", fontSize: 11.5 }}
-          >
-            ↻ Tạo lại câu trả lời
+        <div className="chat-composer-foot">
+          <button type="button" className="chat-text-btn" onClick={onRegenerate}>
+            <Icon name="refresh" size={13} />
+            <span>{vi ? "Tạo lại câu trả lời" : "Regenerate"}</span>
           </button>
         </div>
       )}

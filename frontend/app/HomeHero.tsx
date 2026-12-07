@@ -7,15 +7,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import Icon from "./components/Icon";
-import dynamic from "next/dynamic";
-import type { PyramidPhase } from "./components/PyramidArchitecture";
+import ArchitectureFigure from "./components/ArchitectureFigure";
 
-const PyramidArchitecture = dynamic(() => import("./components/PyramidArchitecture"), {
-  ssr: false,
-  loading: () => (
-    <div className="arc-pyramid-stage" aria-hidden="true" />
-  ),
-});
 import { messageOf } from "./components/WorkspaceUI";
 
 export default function HomeHero() {
@@ -37,14 +30,6 @@ export default function HomeHero() {
     !trimmedUrl ||
     /^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/.test(trimmedUrl) ||
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmedUrl);
-
-  const pyramidPhase: PyramidPhase = error
-    ? "error"
-    : busy
-      ? "analyzing"
-      : importMode === "url"
-        ? (trimmedUrl && urlValid ? "ready" : "idle")
-        : (zipFile ? "ready" : "idle");
 
   async function analyze(event: FormEvent) {
     event.preventDefault();
@@ -284,7 +269,7 @@ export default function HomeHero() {
               </div>
             )}
           </div>
-          <PyramidArchitecture phase={pyramidPhase} locale={locale} />
+          <ArchitectureFigure locale={locale} />
         </div>
       </section>
 
