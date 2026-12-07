@@ -21,6 +21,7 @@ class Repository(Base):
     canonical_url: Mapped[str] = mapped_column(String(500), unique=True, index=True)
     owner: Mapped[str] = mapped_column(String(200), index=True)
     name: Mapped[str] = mapped_column(String(200), index=True)
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     default_branch: Mapped[str | None] = mapped_column(String(200), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="registered")
     primary_language: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -184,4 +185,21 @@ class ChatMessage(Base):
     intent: Mapped[str] = mapped_column(String(32), default="project")
     content: Mapped[str] = mapped_column(Text)
     evidence_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EvidenceNote(Base):
+    """User-authored evidence note bound to a repository snapshot and validated line range."""
+    __tablename__ = "evidence_notes"
+    __table_args__ = (Index("ix_evidence_notes_user_repo", "user_id", "repository_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    commit_sha: Mapped[str] = mapped_column(String(64))
+    path: Mapped[str] = mapped_column(String(1000))
+    line_start: Mapped[int] = mapped_column(Integer)
+    line_end: Mapped[int] = mapped_column(Integer)
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(1200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

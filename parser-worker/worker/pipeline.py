@@ -16,14 +16,30 @@ from .parser import parse_file
 from .dependencies import build_dependencies
 from .chunking import make_chunks
 from .vectorizer import hash_vector
+from .semantic import embed_batch, model_name, pack
 from .findings import build_findings
 from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, Chunk, CommitChangeStat, CommitRecord, Finding
 
 
-def update_job(db: Session, job: AnalysisJob, phase: str, progress: int):
+def update_job(db: Session, job: AnalysisJob, phase: str, progress: int, log_msg: str | None = None, current_file: str | None = None):
+    db.refresh(job)
+    if job.status == "cancelled":
+        raise RuntimeError(f"Job cancelled ({job.cancelled_mode or 'abort'})")
     job.phase = phase
     job.progress = progress
     job.status = "running"
+    if current_file is not None:
+        job.current_file = current_file[:500]
+    if log_msg:
+        try:
+            logs = json.loads(job.logs_json or "[]")
+            if not isinstance(logs, list):
+                logs = []
+        except Exception:
+            logs = []
+        ts = datetime.utcnow().strftime("%H:%M:%S")
+        logs.append(f"[{ts}] {log_msg}")
+        job.logs_json = json.dumps(logs[-40:], ensure_ascii=False)
     db.commit()
 
 
@@ -56,7 +72,7 @@ def run_job(db: Session, job: AnalysisJob):
         raise RuntimeError("Repository no longer exists")
     workdir = Path(settings.repo_workdir) / job.id
     try:
-        update_job(db, job, "cloning", 8)
+        update_job(db, job, "cloning", 8, f"Cloning {repo.canonical_url} (ref={job.requested_ref or 'default'})")
         sha, branch = clone_repository(repo.canonical_url, workdir, job.requested_ref)
 
         snapshot = db.scalar(select(Snapshot).where(Snapshot.repository_id == repo.id, Snapshot.commit_sha == sha))
@@ -90,7 +106,7 @@ def run_job(db: Session, job: AnalysisJob):
         job.snapshot_id = snapshot.id
         db.commit()
 
-        update_job(db, job, "scanning", 20)
+        update_job(db, job, "scanning", 20, f"Scanning repository tree at {sha[:10]}")
         scanned, skipped = scan_repository(workdir)
         if not scanned and not job.requested_ref:
             try:
@@ -151,11 +167,12 @@ def run_job(db: Session, job: AnalysisJob):
             file_rows[f.path] = row
             if idx % 20 == 0 or idx == len(scanned):
                 job.files_processed = idx
+                job.current_file = f.path[:500]
                 job.progress = 20 + int((idx / max(len(scanned), 1)) * 20)
                 db.commit()
         db.flush()
 
-        update_job(db, job, "parsing", 42)
+        update_job(db, job, "parsing", 42, f"Parsing AST & imports for {len(scanned)} files")
         all_symbol_rows = []
         available = set(file_rows)
         dependency_edges: list[tuple[str, str]] = []
@@ -179,28 +196,40 @@ def run_job(db: Session, job: AnalysisJob):
                 dependency_edges.append((f.path, target))
         db.flush()
 
-        update_job(db, job, "indexing", 63)
+        update_job(db, job, "indexing", 63, f"Indexing chunks & vectors ({len(all_symbol_rows)} symbols, {len(dependency_edges)} edges)")
         chunk_count = 0
+        embedding_model = model_name()
+        pending = []
+        def flush_chunks():
+            nonlocal chunk_count
+            if not pending:return
+            vectors=embed_batch([ch.content for f,ch in pending],embedding_model) if embedding_model else [None]*len(pending)
+            for (f,ch),vec in zip(pending,vectors):
+                raw=ch.content.encode('utf-8',errors='replace')
+                db.add(Chunk(snapshot_id=snapshot.id,file_id=file_rows[f.path].id,path=f.path,symbol_name=ch.symbol_name,line_start=ch.line_start,line_end=ch.line_end,content_hash=hashlib.sha256(raw).hexdigest(),content=ch.content,vector_json=json.dumps(pack(hash_vector(ch.content),vec,embedding_model),separators=(',',':'))))
+                chunk_count+=1
+            pending.clear()
         for f in scanned:
-            parsed = parsed_by_path[f.path]
-            for ch in make_chunks(f.content, parsed.symbols):
-                if not ch.content.strip():
-                    continue
-                raw = ch.content.encode("utf-8", errors="replace")
-                db.add(Chunk(
-                    snapshot_id=snapshot.id, file_id=file_rows[f.path].id, path=f.path,
-                    symbol_name=ch.symbol_name, line_start=ch.line_start, line_end=ch.line_end,
-                    content_hash=hashlib.sha256(raw).hexdigest(), content=ch.content,
-                    vector_json=json.dumps(hash_vector(ch.content), separators=(",", ":")),
-                ))
-                chunk_count += 1
+            for ch in make_chunks(f.content,parsed_by_path[f.path].symbols):
+                if ch.content.strip():pending.append((f,ch))
+                if len(pending)>=16:flush_chunks()
+        flush_chunks()
         db.flush()
 
-        update_job(db, job, "history_mapping", 78)
+        update_job(db, job, "history_mapping", 78, f"Mapping Git commit history & PR metadata ({chunk_count} chunks)")
         store_history(db, repo.id, workdir, settings.max_history_commits)
         db.commit()
+        try:
+            from .pr_metadata import collect_prs
+            with db.begin_nested():
+                snapshot.pr_count=collect_prs(db,repo)
+                job.pr_count=snapshot.pr_count
+                job.pr_status='completed'
+        except Exception:
+            job.pr_status='unavailable'
+        db.commit()
 
-        update_job(db, job, "findings", 90)
+        update_job(db, job, "findings", 90, "Running static quality & technical debt checks")
         # findings use in-memory data so they are reproducible without an LLM
         finding_drafts = build_findings(scanned, all_symbol_rows, dependency_edges)
         for d in finding_drafts:

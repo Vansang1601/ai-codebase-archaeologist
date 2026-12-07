@@ -1,205 +1,307 @@
 "use client";
 
 import Link from "next/link";
-import ArchitectureFigure from "../components/ArchitectureFigure";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, setToken } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { messageOf, ReadView, useRead } from "../components/WorkspaceUI";
+import { BrandMark, messageOf } from "../components/WorkspaceUI";
 import Icon from "../components/Icon";
 
-
-function formatOAuthError(code: string, vi: boolean, origin: string): string {
-  const cb = `${origin}/api/auth/oauth/google/callback`;
-  if (code === "google_invalid_client") {
-    return vi
-      ? `Lỗi Google OAuth (${code}): Client ID hoặc Client Secret trong file cấu hình .env chưa chính xác. Bạn có thể đăng nhập bằng GitHub hoặc nhập email trong mục Tài khoản phát triển bên dưới để truy cập ngay lập tức!`
-      : `Google OAuth error (${code}): Client ID or Client Secret in server .env is not configured or invalid. You can sign in with GitHub or use the Developer Account section below to access immediately!`;
-  }
-  if (code === "access_denied") {
-    return vi
-      ? "Google từ chối truy cập (App đang ở chế độ Testing — hãy thêm email vào Test users hoặc Publish App trong Google Cloud Console)."
-      : "Google denied access (App is in Testing mode — add your email to Test users or Publish App in Google Cloud Console).";
-  }
-  if (code.includes("redirect_uri_mismatch") || code === "google_token_failed" || code === "google_invalid_grant") {
-    return vi
-      ? `Lỗi Google OAuth (${code}). Hãy kiểm tra Authorized redirect URIs trong Google Cloud Console phải có: ${cb}`
-      : `Google OAuth error (${code}). Ensure Authorized redirect URIs in Google Cloud Console includes: ${cb}`;
-  }
-  if (code === "invalid_magic_link") {
-    return vi
-      ? "Link đăng nhập không hợp lệ hoặc đã hết hạn (15 phút). Vui lòng tạo link mới."
-      : "Login link is invalid or expired (15 minutes). Please generate a new one.";
-  }
-  return vi
-    ? `Đăng nhập chưa hoàn tất (${code}). Vui lòng thử lại.`
-    : `Sign-in did not finish (${code}). Please try again.`;
-}
-
 export default function LoginPage() {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const vi = locale === "vi";
   const router = useRouter();
-  const auth = useRead(api.authStatus);
-  const [email, setEmail] = useState("developer@example.com");
-  const [name, setName] = useState("Developer");
-  const [busy, setBusy] = useState("");
+
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [magicUrl, setMagicUrl] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [currentUser, setCurrentUser] = useState<{ email: string; name?: string | null } | null>(null);
-  const [switchNotice, setSwitchNotice] = useState(false);
+  const [authStatus, setAuthStatus] = useState<{
+    github_oauth_configured?: boolean;
+    google_oauth_configured?: boolean;
+  }>({});
 
   useEffect(() => {
-    let current = true;
-    const urlParams = new URLSearchParams(location.search);
-    const isSwitch = urlParams.get("switch") === "1" || urlParams.get("switch") === "true";
-    if (isSwitch) {
-      setToken(null);
-      setSwitchNotice(true);
-      window.history.replaceState(window.history.state, "", location.pathname);
-    }
-
-    function resumeSession() {
-      const token = new URLSearchParams(location.hash.slice(1)).get("session_token");
-      if (token) {
-        setToken(token);
-        window.history.replaceState(window.history.state, "", location.pathname + location.search);
-        router.replace("/library");
+    const hash = window.location.hash;
+    if (hash && hash.includes("session_token=")) {
+      const m = hash.match(/session_token=([^&]+)/);
+      if (m?.[1]) {
+        setToken(m[1]);
+        window.history.replaceState(null, "", "/login");
+        window.location.assign("/library");
         return;
       }
-      const errParam = new URLSearchParams(location.search).get("error");
-      if (errParam) setError(formatOAuthError(errParam, vi, window.location.origin));
-      if (!isSwitch) {
-        api.me().then(user => {
-          if (current && user?.email) {
-            setCurrentUser({ email: user.email, name: user.name });
-          }
-        }, () => {});
+    }
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get("error");
+    if (errParam) {
+      if (errParam === "google_invalid_client") {
+        setError(
+          vi
+            ? "Google OAuth báo invalid_client: GOOGLE_CLIENT_ID hoặc GOOGLE_CLIENT_SECRET trong .env không khớp hoặc đã bị thu hồi trên Google Cloud Console."
+            : "Google OAuth returned invalid_client: verify GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env."
+        );
+      } else {
+        setError(errParam);
       }
     }
-    resumeSession();
-    window.addEventListener("hashchange", resumeSession);
-    return () => {
-      current = false;
-      window.removeEventListener("hashchange", resumeSession);
-    };
-  }, [router, vi]);
+    api.authStatus().then(setAuthStatus).catch(() => {});
+  }, [vi]);
 
-  async function handleSwitchAccount() {
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !email.trim()) return;
+    setBusy(true);
+    setError("");
     try {
-      await api.logout();
-    } finally {
-      setToken(null);
-      setCurrentUser(null);
-      setSwitchNotice(true);
+      const res =
+        mode === "register"
+          ? await api.register(email.trim(), name.trim() || undefined, password || undefined)
+          : await api.login(email.trim(), password || undefined);
+      setToken(res.access_token);
+      window.location.assign("/library");
+    } catch (err) {
+      setError(messageOf(err, locale));
+      setBusy(false);
     }
   }
 
   async function oauth(provider: "github" | "google") {
-    if (busy) return;
-    setError(""); setBusy(provider);
+    setBusy(true);
+    setError("");
     try {
-      const { url } = await api.oauthUrl(provider);
-      window.location.assign(url);
-    } catch (err) { setError(messageOf(err, locale)); setBusy(""); }
+      const res = await api.oauthUrl(provider);
+      window.location.assign(res.url);
+    } catch (err) {
+      setError(messageOf(err, locale));
+      setBusy(false);
+    }
   }
 
-  async function devAuth(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || !email.trim()) return;
-    const action = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value || "login";
-    setBusy(action); setError(""); setMagicUrl(""); setCopied(false);
-    try {
-      if (action === "magic") {
-        const res = await api.createMagicLink(email.trim(), name.trim());
-        setMagicUrl(res.login_url);
-        setBusy("");
-        return;
-      }
-      const session = action === "register" ? await api.register(email.trim(), name.trim()) : await api.login(email.trim());
-      if (!session.access_token) throw new Error(vi ? "Chưa nhận được phiên đăng nhập." : "No session was returned.");
-      setToken(session.access_token);
-      router.replace("/library");
-    } catch (err) { setError(messageOf(err, locale)); setBusy(""); }
-  }
+  const cards = [
+    {
+      icon: "code",
+      title: vi ? "Phân tích mã nguồn" : "Source Intelligence",
+      desc: vi ? "Hiểu cấu trúc, chức năng và luồng xử lý" : "Understand architecture, features & flows",
+    },
+    {
+      icon: "graph",
+      title: vi ? "Truy vết phụ thuộc" : "Dependency Graph",
+      desc: vi ? "Mối liên hệ & phạm vi tác động" : "Module links & impact radius",
+    },
+    {
+      icon: "audit",
+      title: vi ? "Đánh giá chất lượng" : "Quality & Debt",
+      desc: vi ? "Phát hiện nợ kỹ thuật và rủi ro" : "Detect complexity, cycles & risks",
+    },
+    {
+      icon: "inspect",
+      title: vi ? "Trợ lý AI chuyên sâu" : "Grounded AI",
+      desc: vi ? "Hỏi đáp và giải thích có dẫn chứng" : "Evidence-backed code explanations",
+    },
+  ] as const;
 
-  async function copyMagicUrl() {
-    if (!magicUrl) return;
-    try {
-      await navigator.clipboard.writeText(magicUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {}
-  }
+  return (
+    <section className="wrap login-page-wrap">
+      <div className="login-back-row">
+        <Link className="crumb" href="/">
+          <Icon name="back" size={15} />
+          {vi ? "Trang chủ" : "Home"}
+        </Link>
+      </div>
 
-  return <div className="wrap login-page">
-    <Link className="crumb" href="/"><Icon name="back" size={15}/>{vi ? "Trang chủ" : "Home"}</Link>
-    <div className="login-layout">
-      <aside className="login-art">
-        <div className="login-art-inner login-art-showcase">
-          <ArchitectureFigure locale={locale} />
-        </div>
-      </aside>
-      <section className="login-panel">
-        <h1>{t.loginTitle}</h1><p className="muted">{t.loginSubtitle}</p>
-        {currentUser && (
-          <div className="notice" style={{ marginBottom: "16px" }}>
-            <p style={{ margin: "0 0 6px 0" }}>
-              {vi ? "Bạn đang đăng nhập với:" : "Currently signed in as:"} <strong>{currentUser.email}</strong> {currentUser.name ? `(${currentUser.name})` : ""}
+      <div className="login-split-shell">
+        {/* Left: Full-bleed Light/Dark Codebase Illustration + 4 Capabilities */}
+        <div className="login-tech-panel">
+          <div className="login-tech-spacer" aria-hidden="true" />
+
+          <div className="login-tech-copy">
+            <h1>
+              AI Codebase
+              <span>Archaeologist</span>
+            </h1>
+            <p className="login-tech-lead">
+              {vi
+                ? "Nền tảng phân tích, khám phá và hiểu toàn diện bất kỳ dự án mã nguồn nào từ GitHub."
+                : "Evidence-first platform to explore, trace, and understand any unfamiliar GitHub codebase."}
             </p>
-            <div className="form-actions" style={{ marginTop: "10px" }}>
-              <Link className="primary" href="/library" style={{ textDecoration: "none", display: "inline-block" }}>
-                {vi ? "Tiếp tục vào không gian làm việc" : "Continue to workspace"}
-              </Link>
-              <button type="button" className="quiet" onClick={handleSwitchAccount}>
-                {vi ? "Đổi tài khoản khác" : "Switch account"}
-              </button>
+            <div className="login-tech-cards">
+              {cards.map((c) => (
+                <div key={c.title} className="login-tech-card">
+                  <span className="login-tech-card-icon">
+                    <Icon name={c.icon} size={16} />
+                  </span>
+                  <strong>{c.title}</strong>
+                  <small>{c.desc}</small>
+                </div>
+              ))}
             </div>
           </div>
-        )}
-        {switchNotice && !currentUser && (
-          <p className="notice" role="status" style={{ marginBottom: "16px" }}>
-            {vi ? "Đã đăng xuất. Bạn có thể chọn tài khoản Google khác hoặc phương thức bên dưới để tiếp tục." : "Signed out. You can now choose another Google account or login method below."}
+        </div>
+
+        {/* Right: Clean Sign In / Register Panel */}
+        <div className="login-form-panel">
+          <div className="login-form-brand">
+            <BrandMark />
+            <div>
+              <strong>AI Codebase</strong>
+              <span>Archaeologist</span>
+            </div>
+          </div>
+
+          <h2>
+            {mode === "login"
+              ? vi
+                ? "Đăng nhập vào tài khoản"
+                : "Sign in to your account"
+              : vi
+                ? "Tạo tài khoản mới"
+                : "Create your account"}
+          </h2>
+          <p className="muted" style={{ marginBottom: 20 }}>
+            {mode === "login"
+              ? vi
+                ? "Tiếp tục để khám phá, phân tích và quản lý các dự án mã nguồn của bạn."
+                : "Continue to explore, analyze, and manage your codebase studies."
+              : vi
+                ? "Đăng ký không gian làm việc riêng để lưu phân tích và nghiên cứu AI."
+                : "Register a private workspace to save repository analyses and AI research."}
           </p>
-        )}
-        {error && <p className="notice error" role="alert">{error}</p>}
-        <ReadView read={auth}>{status => <>
-          <div className="provider-list">
-            {(["github", "google"] as const).map(provider => {
-              const configured = provider === "github" ? status.github_oauth_configured : status.google_oauth_configured;
-              return <button key={provider} type="button" className="provider" disabled={!!busy || configured === false} onClick={() => oauth(provider)}>
-                {provider === "github" ? <Icon name="github" size={19}/> : <span className="google-mark" aria-hidden="true">G</span>}
-                {provider === "github" ? t.continueGitHub : t.continueGoogle}
-                {busy === provider && <span className="spinner"/>}
-                {configured === false && <small>{vi ? "Chưa cấu hình" : "Unavailable"}</small>}
-              </button>;
-            })}
-          </div>
-          {status.allow_dev_login && <form className="dev-form" onSubmit={devAuth}>
-            <h2>{t.devLoginTitle}</h2><p className="muted">{t.devLoginDesc}</p>
-            <label htmlFor="dev-email">{t.emailLabel}</label>
-            <input id="dev-email" type="email" value={email} autoComplete="email" onChange={e => setEmail(e.target.value)} required/>
-            <label htmlFor="dev-name">{t.nameLabel}</label>
-            <input id="dev-name" value={name} autoComplete="name" onChange={e => setName(e.target.value)}/>
-            <div className="form-actions">
-              <button className="primary" value="login" disabled={!!busy}>{t.btnSignIn}{busy === "login" && <span className="spinner"/>}</button>
-              <button className="quiet" value="register" disabled={!!busy}>{t.btnCreateWorkspace}{busy === "register" && <span className="spinner"/>}</button>
-              <button className="quiet" value="magic" disabled={!!busy}>{vi ? "Tạo link đăng nhập" : "Create login link"}{busy === "magic" && <span className="spinner"/>}</button>
-            </div>
-            {magicUrl && <div className="notice" style={{ marginTop: "12px", wordBreak: "break-all" }}>
-              <p style={{ margin: "0 0 8px 0" }}><strong>{vi ? "Link đăng nhập (hiệu lực 15 phút):" : "Login link (valid 15 min):"}</strong></p>
-              <code style={{ display: "block", fontSize: "12px", marginBottom: "10px" }}>{magicUrl}</code>
-              <div className="form-actions">
-                <a className="primary" href={magicUrl} style={{ textDecoration: "none" }}>{vi ? "Đăng nhập bằng link này" : "Sign in with this link"}</a>
-                <button type="button" className="quiet" onClick={copyMagicUrl}>{copied ? (vi ? "Đã copy!" : "Copied!") : (vi ? "Copy link" : "Copy link")}</button>
+
+          <form onSubmit={handleSubmit} className="login-form-fields">
+            {mode === "register" && (
+              <label>
+                <span>{vi ? "Họ và tên" : "Full name"}</span>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={vi ? "Nhập tên của bạn" : "Enter your name"}
+                  disabled={busy}
+                />
+              </label>
+            )}
+
+            <label>
+              <span>Email</span>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={vi ? "Nhập email của bạn" : "Enter your email"}
+                disabled={busy}
+              />
+            </label>
+
+            <label>
+              <span>{vi ? "Mật khẩu" : "Password"}</span>
+              <div className="login-pw-wrap">
+                <input
+                  type={showPw ? "text" : "password"}
+                  minLength={6}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={vi ? "Nhập mật khẩu (tối thiểu 6 ký tự)" : "Enter password (min 6 chars)"}
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  className="login-pw-toggle"
+                  onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? "Hide password" : "Show password"}
+                >
+                  {showPw ? (vi ? "Ẩn" : "Hide") : vi ? "Hiện" : "Show"}
+                </button>
               </div>
-            </div>}
-          </form>}
-          {!status.allow_dev_login && !status.github_oauth_configured && !status.google_oauth_configured && <p className="notice caution">{vi ? "Liên hệ quản trị viên để bật phương thức đăng nhập cho không gian này." : "Contact the workspace administrator to enable a sign-in method."}</p>}
-        </>}</ReadView>
-      </section>
-    </div>
-  </div>;
+            </label>
+
+            {error && (
+              <p role="alert" className="notice error" style={{ margin: 0 }}>
+                {error}
+              </p>
+            )}
+
+            <button className="primary login-submit-btn" type="submit" disabled={busy}>
+              {busy
+                ? vi
+                  ? "Đang xử lý…"
+                  : "Processing…"
+                : mode === "login"
+                  ? vi
+                    ? "Đăng nhập"
+                    : "Sign in"
+                  : vi
+                    ? "Đăng ký tài khoản"
+                    : "Create account"}
+            </button>
+          </form>
+
+          <div className="login-divider">
+            <span>{vi ? "Hoặc đăng nhập bằng" : "Or continue with"}</span>
+          </div>
+
+          <div className="login-oauth-row">
+            <button
+              type="button"
+              className="quiet login-oauth-btn"
+              disabled={busy}
+              onClick={() => void oauth("github")}
+              title={authStatus.github_oauth_configured ? "GitHub OAuth" : "GitHub OAuth (configure in .env)"}
+            >
+              <Icon name="github" size={16} />
+              <span>{vi ? "Tiếp tục với GitHub" : "Continue with GitHub"}</span>
+            </button>
+            <button
+              type="button"
+              className="quiet login-oauth-btn"
+              disabled={busy}
+              onClick={() => void oauth("google")}
+              title={authStatus.google_oauth_configured ? "Google OAuth" : "Google OAuth (configure in .env)"}
+            >
+              <Icon name="globe" size={16} />
+              <span>{vi ? "Tiếp tục với Google" : "Continue with Google"}</span>
+            </button>
+          </div>
+
+          <p className="login-switch-row">
+            {mode === "login" ? (
+              <>
+                {vi ? "Chưa có tài khoản?" : "Don't have an account?"}{" "}
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => {
+                    setMode("register");
+                    setError("");
+                  }}
+                >
+                  {vi ? "Đăng ký ngay →" : "Sign up now →"}
+                </button>
+              </>
+            ) : (
+              <>
+                {vi ? "Đã có tài khoản?" : "Already have an account?"}{" "}
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => {
+                    setMode("login");
+                    setError("");
+                  }}
+                >
+                  {vi ? "Đăng nhập →" : "Sign in →"}
+                </button>
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
 }

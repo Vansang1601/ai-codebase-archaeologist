@@ -1,9 +1,33 @@
 from __future__ import annotations
 import json
+import os
+import re
+import threading
+import time
 from typing import Iterator
 import httpx
 from .base import LLMClient
 from ..retrieval import hash_vector
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_LLM_SEM_LOCK = threading.Lock()
+_LLM_SEMAPHORE: threading.BoundedSemaphore | None = None
+_LLM_SEM_SIZE = 0
+
+
+def _get_semaphore() -> threading.BoundedSemaphore:
+    global _LLM_SEMAPHORE, _LLM_SEM_SIZE
+    desired = max(1, int(os.getenv("LLM_MAX_CONCURRENT", "4") or "4"))
+    with _LLM_SEM_LOCK:
+        if _LLM_SEMAPHORE is None or _LLM_SEM_SIZE != desired:
+            _LLM_SEMAPHORE = threading.BoundedSemaphore(desired)
+            _LLM_SEM_SIZE = desired
+        return _LLM_SEMAPHORE
+
+
+def strip_thinking(text: str) -> str:
+    cleaned = _THINK_RE.sub("", text or "").strip()
+    return cleaned or (text or "").strip()
 
 
 class OpenAICompatibleClient(LLMClient):
@@ -32,6 +56,22 @@ class OpenAICompatibleClient(LLMClient):
         base = self.base_url[:-len("/chat/completions")] if self.base_url.endswith("/chat/completions") else self.base_url
         return f"{base}/embeddings"
 
+    def _models_url(self) -> str:
+        base = self.base_url[:-len("/chat/completions")] if self.base_url.endswith("/chat/completions") else self.base_url
+        return f"{base}/models"
+
+    def health_check(self, timeout: float = 3.0) -> dict:
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        try:
+            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+                resp = client.get(self._models_url(), headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+                models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+                return {"reachable": True, "models": models[:30], "model_available": self.model in models if models else True}
+        except Exception as exc:
+            return {"reachable": False, "models": [], "model_available": False, "error": type(exc).__name__}
+
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -47,36 +87,69 @@ class OpenAICompatibleClient(LLMClient):
             "stream": stream,
         }
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        sem = _get_semaphore()
 
         if not stream:
-            with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
-                resp = client.post(self._chat_url(), headers=headers, json=payload)
-                resp.raise_for_status()
-                content = resp.json()["choices"][0]["message"]["content"]
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("Nhà cung cấp LLM trả về phản hồi rỗng.")
-            return content.strip()
+            last_exc: Exception | None = None
+            with sem:
+                for attempt in range(3):
+                    try:
+                        with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+                            resp = client.post(self._chat_url(), headers=headers, json=payload)
+                            if getattr(resp, "status_code", None) in (429, 502, 503, 504) and attempt < 2:
+                                time.sleep(0.4 * (attempt + 1))
+                                continue
+                            resp.raise_for_status()
+                            content = resp.json()["choices"][0]["message"]["content"]
+                        if not isinstance(content, str) or not content.strip():
+                            raise ValueError("Nhà cung cấp LLM trả về phản hồi rỗng.")
+                        return strip_thinking(content)
+                    except httpx.TimeoutException as exc:
+                        last_exc = exc
+                        if attempt < 2:
+                            time.sleep(0.4 * (attempt + 1))
+                            continue
+                        raise
+            if last_exc:
+                raise last_exc
+            raise RuntimeError("LLM request failed")
 
         def _stream_sse() -> Iterator[str]:
-            with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
-                with client.stream("POST", self._chat_url(), headers=headers, json=payload) as resp:
-                    resp.raise_for_status()
-                    for raw_line in resp.iter_lines():
-                        if not raw_line:
-                            continue
-                        line = raw_line.strip()
-                        if not line.startswith("data:"):
-                            continue
-                        data_str = line[5:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content")
-                            if delta:
-                                yield str(delta)
-                        except Exception:
-                            continue
+            in_think = False
+            buf = ""
+            with sem:
+                with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+                    with client.stream("POST", self._chat_url(), headers=headers, json=payload) as resp:
+                        resp.raise_for_status()
+                        for raw_line in resp.iter_lines():
+                            if not raw_line:
+                                continue
+                            line = raw_line.strip()
+                            if not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                                delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content")
+                                if delta:
+                                    buf += str(delta)
+                                    if "<think>" in buf and "</think>" not in buf:
+                                        in_think = True
+                                        continue
+                                    if in_think and "</think>" in buf:
+                                        buf = _THINK_RE.sub("", buf)
+                                        in_think = False
+                                    if not in_think and buf:
+                                        yield buf
+                                        buf = ""
+                            except Exception:
+                                continue
+            if buf and not in_think:
+                cleaned = _THINK_RE.sub("", buf)
+                if cleaned:
+                    yield cleaned
 
         return _stream_sse()
 

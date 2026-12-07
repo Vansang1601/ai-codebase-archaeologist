@@ -66,6 +66,7 @@ export default function Header() {
   const links = [
     ["/", t.navHome],
     ["/guide", t.navGuide],
+    ["/research", locale === "vi" ? "Nghiên cứu AI" : "AI Research"],
     ...(profile ? [["/library", t.navLibrary]] : []),
   ];
   return (

@@ -22,6 +22,7 @@ class Repository(Base):
     canonical_url: Mapped[str] = mapped_column(String(500), unique=True, index=True)
     owner: Mapped[str] = mapped_column(String(200), index=True)
     name: Mapped[str] = mapped_column(String(200), index=True)
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     default_branch: Mapped[str | None] = mapped_column(String(200), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="registered")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

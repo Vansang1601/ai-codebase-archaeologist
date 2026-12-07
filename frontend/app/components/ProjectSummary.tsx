@@ -26,25 +26,54 @@ export default function ProjectSummary({ repo, onOpen }: {
 
   return <ReadView read={read}>{data => {
     const features = data.feature_cards ?? [];
+    const caps = data.domain_capabilities ?? [];
     const layers = (data.architecture_layers ?? []).filter(layer => layer.count > 0);
     return (
       <div className="project-summary">
         <section className="project-purpose">
-          <h2>{vi ? "Dự án làm về gì?" : "What does this project do?"}</h2>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}>{vi ? "Dự án làm về gì?" : "What does this project do?"}</h2>
+            {data.app_kind_label && (
+              <span className="summary-kind-badge">{data.app_kind_label}</span>
+            )}
+          </div>
           <p>{data.what_it_does || (vi ? "Chưa đủ dữ liệu để xác định mục đích của dự án." : "The indexed files do not establish this project’s purpose.")}</p>
           {data.purpose_source && <div className="purpose-source">
             <span>{data.ai_generated ? (vi ? "Nguồn tham khảo" : "Source") : (vi ? "Trích nguyên văn từ" : "Excerpt from")}</span>
             {source(data.purpose_source)}
           </div>}
         </section>
+
         <section>
           <h2>{vi ? "Công nghệ dùng" : "Technologies used"}</h2>
           {data.technologies.length ? <ul className="technology-list">
             {data.technologies.map(tech => <li key={tech}>{tech}</li>)}
           </ul> : <p className="muted">{vi ? "Chưa nhận diện được công nghệ từ các tệp đã đọc." : "No technologies were identified in the indexed files."}</p>}
         </section>
+
+        {caps.length > 0 && (
+          <section>
+            <h2>{vi ? "Chức năng chính của hệ thống" : "Core System Capabilities"}</h2>
+            <ul className="project-features">
+              {caps.map(cap => (
+                <li key={cap.id}>
+                  <div>
+                    <strong>{cap.title}</strong>
+                    <small>{cap.count} {vi ? "module liên quan" : "related modules"}</small>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {cap.files.slice(0, 2).map(fp => (
+                      <span key={fp}>{source(fp)}</span>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section>
-          <h2>{vi ? "Chức năng" : "Features"}</h2>
+          <h2>{vi ? "Điểm vào & Thành phần nổi bật" : "Entrypoints & Extracted Features"}</h2>
           {features.length ? <ul className="project-features">
             {features.map(f => <li key={f.path + ":" + f.line + ":" + f.title}>
               <div><strong>{f.title}</strong>{f.desc && f.desc !== f.title && <small>{f.desc}</small>}</div>
@@ -52,8 +81,9 @@ export default function ProjectSummary({ repo, onOpen }: {
             </li>)}
           </ul> : <p className="muted">{vi ? "Chưa tìm thấy chức năng có bằng chứng trong phiên bản này." : "No features with source evidence were found in this revision."}</p>}
         </section>
+
         <div className="project-folders">
-          <details className="folder-disclosure">
+          <details className="folder-disclosure" open>
             <summary><Icon name="folder" size={18} />{vi ? "Ngôn ngữ lập trình" : "Programming languages"}</summary>
             {data.languages.length ? <ul className="language-list">
               {data.languages.map(l => <li key={l.name}>
@@ -63,7 +93,7 @@ export default function ProjectSummary({ repo, onOpen }: {
               </li>)}
             </ul> : <p>{vi ? "Chưa có dữ liệu ngôn ngữ." : "No language data available."}</p>}
           </details>
-          <details className="folder-disclosure">
+          <details className="folder-disclosure" open>
             <summary><Icon name="folder" size={18} />{vi ? "Sơ đồ kiến trúc hệ thống" : "System architecture"}</summary>
             {layers.length ? <div className="layer-tree">{layers.map(layer => (
               <details key={layer.id} className="folder-disclosure layer-folder">
@@ -77,4 +107,3 @@ export default function ProjectSummary({ repo, onOpen }: {
     );
   }}</ReadView>;
 }
-

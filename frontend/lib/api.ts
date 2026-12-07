@@ -1,3 +1,4 @@
+import type { ResearchResult, Candidate, SplitPreviewResult } from "./research";
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
 export function getToken(): string | null {
@@ -33,6 +34,7 @@ export interface Repo {
   id: string;
   owner: string;
   name: string;
+  display_name?: string | null;
   canonical_url: string;
   status: string;
   primary_language?: string | null;
@@ -172,6 +174,7 @@ export interface RepoSummary {
   four_pillars?: SummaryPillar[];
   git_timeline?: Array<{ date: string; commits: number }>;
   main_features?: string[];
+  domain_capabilities?: Array<{ id: string; title: string; files: string[]; count: number }>;
   ui_pages?: Array<{ route: string; file_path: string }>;
   api_endpoints?: string[];
   previous_work?: Array<{ name: string; commits: number; latest_msg: string }>;
@@ -547,16 +550,16 @@ export const api = {
 
   authLoginUrl: `${API}/api/auth/oauth/github/url`,
 
-  login: (email: string) =>
+  login: (email: string, password?: string) =>
     request<{ access_token: string; user: any }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email })
+      body: JSON.stringify(password ? { email, password } : { email })
     }),
 
-  register: (email: string, name?: string) =>
+  register: (email: string, name?: string, password?: string) =>
     request<{ access_token: string; user: any }>("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, name })
+      body: JSON.stringify(password ? { email, name, password } : { email, name })
     }),
 
   createMagicLink: (email: string, name?: string) =>
@@ -588,4 +591,21 @@ export const api = {
 
   auditLog: () =>
     request<{ events: AuditEvent[] }>("/api/auth/audit-log"),
+
+  researchCandidates: (id: string, sha: string, name: string) =>
+    request<ResearchResult>(`/api/research/${encodeURIComponent(id)}/candidates?${new URLSearchParams({ commit_sha: sha, project_name: name })}`),
+  researchSplitPreview: (rows: Candidate[]) =>
+    request<SplitPreviewResult>("/api/research/split-preview", { method: "POST", body: JSON.stringify({ rows }) }),
+  featureEvidence: (id: string, sha: string) =>
+    request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
+  llmHealth: () =>
+    request<{ available: boolean; reachable: boolean; provider?: string; model?: string; models?: string[]; model_available?: boolean; error?: string }>("/api/llm/health"),
+  listNotes: (id: string) =>
+    request<Array<{ id: string; commit_sha: string; path: string; line_start: number; line_end: number; snippet: string; url: string; note: string; created_at?: string | null }>>(`/api/repos/${encodeURIComponent(id)}/notes`),
+  createNote: (id: string, data: { commit_sha: string; path: string; line_start: number; line_end: number; note: string }) =>
+    request<{ id: string; commit_sha: string; path: string; line_start: number; line_end: number; snippet: string; url: string; note: string; created_at?: string | null }>(`/api/repos/${encodeURIComponent(id)}/notes`, { method: "POST", body: JSON.stringify(data) }),
+  deleteNote: (id: string, noteId: string) =>
+    request<{ status: string; id: string }>(`/api/repos/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, { method: "DELETE" }),
 };
+
+export type FeatureEvidence = Awaited<ReturnType<typeof api.featureEvidence>>;

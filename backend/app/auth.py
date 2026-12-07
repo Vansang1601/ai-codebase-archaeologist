@@ -226,6 +226,18 @@ def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -
     token = _extract_token(request)
     if not token:
         return None
+    return _user_from_token(token, db)
+
+
+def get_sse_user_optional(request: Request, db: Session = Depends(get_db)) -> Optional[User]:
+    """Read-only SSE auth: accepts Bearer header or session_token cookie (EventSource cannot set headers)."""
+    token = _extract_token(request) or request.cookies.get("session_token")
+    if not token:
+        return None
+    return _user_from_token(token, db)
+
+
+def _user_from_token(token: str, db: Session) -> Optional[User]:
     try:
         payload = _decode_token(token)
     except HTTPException:

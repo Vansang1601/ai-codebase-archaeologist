@@ -1,2 +1,13 @@
 repo_url,commit_sha,target_path,gold_affected_paths,notes
-https://github.com/pallets/flask,,src/flask/app.py,,Fill after manual labeling
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,src/flask/sansio/app.py,src/flask/app.py,Flask 3.1.0 sansio -> app
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,src/flask/sansio/blueprints.py,src/flask/blueprints.py|src/flask/sansio/app.py,Flask 3.1.0 sansio blueprints
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,src/flask/globals.py,src/flask/app.py|src/flask/ctx.py|src/flask/helpers.py|src/flask/templating.py,Flask 3.1.0 globals
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,src/flask/ctx.py,src/flask/app.py|src/flask/testing.py,Flask 3.1.0 ctx
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,src/flask/sessions.py,src/flask/app.py|src/flask/testing.py,Flask 3.1.0 sessions
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,src/click/exceptions.py,src/click/core.py|src/click/parser.py|src/click/types.py,Click 8.1.8 exceptions
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,src/click/formatting.py,src/click/core.py,Click 8.1.8 formatting
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,src/click/parser.py,src/click/core.py,Click 8.1.8 parser
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,src/click/types.py,src/click/core.py|src/click/decorators.py,Click 8.1.8 types
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,src/click/globals.py,src/click/core.py|src/click/termui.py,Click 8.1.8 globals
+https://github.com/fastapi/fastapi,,fastapi/exceptions.py,fastapi/routing.py|fastapi/applications.py|fastapi/exception_handlers.py,FastAPI generalization
+https://github.com/fastapi/fastapi,,fastapi/params.py,fastapi/param_functions.py|fastapi/dependencies/utils.py,FastAPI generalization

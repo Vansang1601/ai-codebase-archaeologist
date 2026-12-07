@@ -73,11 +73,30 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 class RegisterRequest(BaseModel):
     email: str
     name: str | None = None
+    password: str | None = None
     preferred_locale: str = "en"
 
 
 class LoginRequest(BaseModel):
     email: str
+    password: str | None = None
+
+
+def _hash_password(password: str) -> str:
+    import hashlib
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    import hashlib, hmac
+    parts = (stored or "").split("$")
+    if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
+        return False
+    _, salt, expected = parts
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+    return hmac.compare_digest(dk, expected)
 
 
 class OAuthCallbackRequest(BaseModel):
@@ -520,16 +539,24 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     check_rate_limit("register", request, max_hits=10, window_seconds=60)
 
     settings = get_settings()
-    if settings.environment.lower() == "production" or not settings.allow_dev_login:
+    if settings.environment.lower() == "production" or (not settings.allow_dev_login and not payload.password):
         raise HTTPException(status_code=403, detail="Development registration is disabled in production")
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="AUTH_SECRET not configured")
 
-    existing = db.scalar(select(User).where(User.email == payload.email))
+    email = payload.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Invalid email address")
+
+    existing = db.scalar(select(User).where(User.email == email))
     if existing:
         raise HTTPException(status_code=409, detail="User already exists")
 
-    user = User(email=payload.email, name=payload.name, preferred_locale=payload.preferred_locale)
+    pw_hash = _hash_password(payload.password) if payload.password and len(payload.password) >= 6 else None
+    if payload.password is not None and len(payload.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    user = User(email=email, name=payload.name, password_hash=pw_hash, preferred_locale=payload.preferred_locale)
     db.add(user)
     db.flush()
 
@@ -556,17 +583,24 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     check_rate_limit("dev_login", request, max_hits=10, window_seconds=60)
 
     settings = get_settings()
-    if settings.environment.lower() == "production" or not settings.allow_dev_login:
+    if settings.environment.lower() == "production" or (not settings.allow_dev_login and not payload.password):
         raise HTTPException(status_code=403, detail="Development login is disabled in production")
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="AUTH_SECRET not configured")
 
-    user = db.scalar(select(User).where(User.email == payload.email))
+    email = payload.email.strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
     if not user:
-        log_auth_event(db, "login_failed", provider="dev_login", request=request, success=False,
+        log_auth_event(db, "login_failed", provider="password_login", request=request, success=False,
                        detail="user_not_found")
         db.commit()
         raise HTTPException(status_code=404, detail="User not found")
+
+    if user.password_hash:
+        if not payload.password or not _verify_password(payload.password, user.password_hash):
+            log_auth_event(db, "login_failed", user_id=user.id, provider="password_login", request=request, success=False, detail="invalid_password")
+            db.commit()
+            raise HTTPException(status_code=401, detail="Invalid email or password")
 
     membership = db.scalar(select(TenantMember).where(TenantMember.user_id == user.id).limit(1))
     if not membership:

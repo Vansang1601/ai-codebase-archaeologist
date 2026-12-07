@@ -7,7 +7,6 @@ import { useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import Icon from "./components/Icon";
-import ArchitectureFigure from "./components/ArchitectureFigure";
 
 import { messageOf } from "./components/WorkspaceUI";
 
@@ -105,8 +104,8 @@ export default function HomeHero() {
 
   return (
     <>
-      <section id="analyze" className="hero-band">
-        <div className="wrap hero-layout">
+      <section id="analyze" className="hero-band hero-band-illustrated">
+        <div className="wrap hero-layout hero-layout-illustrated">
           <div className="hero-copy">
             <div className="hero-badge">
               <Icon name="sparkles" size={14} />
@@ -269,7 +268,7 @@ export default function HomeHero() {
               </div>
             )}
           </div>
-          <ArchitectureFigure locale={locale} />
+          <div className="hero-art-spacer" aria-hidden="true" />
         </div>
       </section>
 

@@ -434,10 +434,11 @@ def test_pull_requests_tenant_isolation():
     # User A can delete their own repo (200)
     del_a = client.delete(f"/api/repos/{repo_id}", headers=_auth_header(user_a["access_token"]))
     assert del_a.status_code == 200
-    assert del_a.json()["status"] == "deleted"
+    assert del_a.json()["status"] == "trashed"
 
-    # Repo no longer exists
-    get_del = client.get(f"/api/repos/{repo_id}", headers=_auth_header(user_a["access_token"]))
-    assert get_del.status_code == 404
+    # Soft delete retains the record for the configured trash retention period.
+    with SessionLocal() as verify_db:
+        assert verify_db.get(Repository, repo_id).deleted_at is not None
+    assert client.get(f"/api/repos/{repo_id}/pulls",headers=_auth_header(user_b["access_token"])).status_code==403
 
 

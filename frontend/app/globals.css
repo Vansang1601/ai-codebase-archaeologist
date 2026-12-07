@@ -88,26 +88,22 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Nền Aurora Lụa Ngọc Lục Bảo mượt 60fps (dùng gradient mềm sẵn, không filter blur / SVG noise nặng GPU) */
+/* Nền mượt tối giản (Light: Ivory, Dark: Deep Obsidian Emerald — không kẻ sọc) */
 body::before {
   content: "";
   position: fixed;
-  inset: -12%;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
-  will-change: transform;
   background:
-    radial-gradient(ellipse 52% 44% at 18% 18%, rgba(16, 185, 129, 0.16) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 72%),
-    radial-gradient(ellipse 48% 44% at 84% 24%, rgba(52, 211, 153, 0.15) 0%, rgba(52, 211, 153, 0.04) 45%, transparent 72%),
-    radial-gradient(ellipse 56% 46% at 50% 86%, rgba(110, 231, 183, 0.14) 0%, transparent 70%);
-  animation: arc-aurora-float-1 26s ease-in-out infinite alternate;
+    radial-gradient(ellipse 75% 48% at 15% 0%, rgba(16, 185, 129, 0.08) 0%, transparent 65%),
+    radial-gradient(ellipse 65% 45% at 88% 12%, rgba(5, 150, 105, 0.06) 0%, transparent 65%);
 }
 
 :root.dark body::before {
   background:
-    radial-gradient(ellipse 54% 44% at 78% 16%, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0.08) 46%, transparent 72%),
-    radial-gradient(ellipse 48% 42% at 18% 36%, rgba(5, 150, 105, 0.2) 0%, rgba(5, 150, 105, 0.06) 46%, transparent 72%),
-    radial-gradient(ellipse 56% 46% at 54% 88%, rgba(52, 211, 153, 0.15) 0%, transparent 72%);
+    radial-gradient(ellipse 72% 48% at 80% 0%, rgba(16, 185, 129, 0.13) 0%, transparent 68%),
+    radial-gradient(ellipse 60% 44% at 12% 18%, rgba(5, 150, 105, 0.09) 0%, transparent 68%);
 }
 
 @keyframes arc-aurora-float-1 {
@@ -1865,13 +1861,13 @@ small {
   background: #ffffff16;
 }
 
-.chat-icon-btn {
+.chat-box-header .chat-icon-btn {
   width: 31px;
   height: 31px;
   color: var(--on-night);
 }
 
-.chat-icon-btn:hover {
+.chat-box-header .chat-icon-btn:hover {
   background: #ffffff25;
 }
 

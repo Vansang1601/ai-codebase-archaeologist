@@ -5,17 +5,19 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from urllib.parse import quote
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import Chunk, Snapshot, Repository
+from .models import Chunk, Snapshot, Repository, Dependency, CodeFile
+from .intelligence import Candidate, rank_candidates, valid_source_slice
+from .semantic import unpack, embed_batch, model_name
 
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
 VECTOR_DIM = 256
 
-
+# Preserve existing worker hash algorithm for backward compatibility.
 def tokenize(text: str) -> list[str]:
     return [t.lower() for t in TOKEN_RE.findall(text or "")]
-
 
 def hash_vector(text: str, dim: int = VECTOR_DIM) -> list[float]:
     vec = [0.0] * dim
@@ -27,23 +29,18 @@ def hash_vector(text: str, dim: int = VECTOR_DIM) -> list[float]:
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
     return [v / norm for v in vec]
 
-
 def cosine(a: list[float], b: list[float]) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    return sum(x * y for x, y in zip(a, b))
-
+    if not a or not b or len(a) != len(b): return 0.0
+    try:
+        result=sum(x*y for x,y in zip(a,b))
+        return result if math.isfinite(result) else 0.0
+    except (ValueError, TypeError): return 0.0
 
 def lexical_score(query: str, content: str) -> float:
     q = Counter(tokenize(query))
-    if not q:
-        return 0.0
+    if not q: return 0.0
     c = Counter(tokenize(content))
-    overlap = sum(min(c[t], n) for t, n in q.items())
-    coverage = overlap / max(1, sum(q.values()))
-    exact_bonus = 0.15 if query.lower().strip() in content.lower() else 0.0
-    return min(1.0, coverage + exact_bonus)
-
+    return min(1.0, sum(min(c[t],n) for t,n in q.items())/sum(q.values()) + (0.15 if query.lower().strip() in content.lower() else 0.0))
 
 @dataclass
 class ScoredChunk:
@@ -54,38 +51,41 @@ class ScoredChunk:
 
 
 def latest_snapshot(db: Session, repo_id: str) -> Snapshot | None:
-    return db.scalar(
-        select(Snapshot)
-        .where(Snapshot.repository_id == repo_id, Snapshot.status == "ready")
-        .order_by(Snapshot.created_at.desc())
-        .limit(1)
-    )
+    return db.scalar(select(Snapshot).where(Snapshot.repository_id==repo_id,Snapshot.status=='ready').order_by(Snapshot.created_at.desc(),Snapshot.id.desc()).limit(1))
 
 
-def retrieve(db: Session, repo_id: str, question: str, top_k: int = 5) -> tuple[Snapshot | None, list[ScoredChunk]]:
-    snapshot = latest_snapshot(db, repo_id)
-    if not snapshot:
-        return None, []
-    chunks = db.scalars(select(Chunk).where(Chunk.snapshot_id == snapshot.id)).all()
-    qvec = hash_vector(question)
-    scored: list[ScoredChunk] = []
-    for ch in chunks:
-        try:
-            cvec = json.loads(ch.vector_json)
-        except Exception:
-            cvec = []
-        lscore = lexical_score(question, ch.content)
-        vscore = max(0.0, cosine(qvec, cvec))
-        # Lexical is weighted more heavily because deterministic vectors are intentionally lightweight.
-        score = 0.62 * lscore + 0.38 * vscore
-        if score > 0:
-            scored.append(ScoredChunk(ch, score, lscore, vscore))
-    scored.sort(key=lambda x: x.score, reverse=True)
-    return snapshot, scored[:top_k]
+def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot: Snapshot|None=None) -> tuple[Snapshot|None,list[ScoredChunk]]:
+    snapshot = snapshot if snapshot is not None else latest_snapshot(db,repo_id)
+    if snapshot is None or snapshot.repository_id != repo_id or snapshot.status!='ready': return None,[]
+    rows=db.scalars(select(Chunk).where(Chunk.snapshot_id==snapshot.id).order_by(Chunk.id)).all()
+    qvec=hash_vector(question); docs=[]; by_id={}; model=model_name(); parsed=[]
+    for ch in rows:
+        try: h,sem=unpack(ch.vector_json,model)
+        except (ValueError,TypeError):h,sem=[],None
+        parsed.append((ch,h,sem))
+    qsem=None
+    if model and parsed and all(sem is not None for _,_,sem in parsed):
+        try:qsem=embed_batch([question],model)[0]
+        except Exception:qsem=None  # degrade to the preserved hash baseline, never mix spaces
+    for ch,h,sem in parsed:
+        v=cosine(qsem,sem) if qsem is not None else cosine(qvec,h)
+        docs.append(Candidate(ch.id,ch.path,ch.symbol_name or '',ch.content,v));by_id[ch.id]=ch
+    edges=db.execute(select(Dependency.source_path,Dependency.target_path).where(Dependency.snapshot_id==snapshot.id)).all()
+    # Oversample to allow malformed or stale source ranges to be discarded.
+    ranked=rank_candidates(question,docs,edges,top_k=min(50,max(1,top_k)*4),semantic=qsem is not None)
+    ids={by_id[x.id].file_id for x in ranked}
+    files={f.id:f for f in db.scalars(select(CodeFile).where(CodeFile.snapshot_id==snapshot.id,CodeFile.id.in_(ids))).all()} if ids else {}
+    kept=[]; seen=set()
+    for item in ranked:
+        ch=by_id[item.id]; f=files.get(ch.file_id); key=(ch.path,ch.line_start,ch.line_end)
+        if f is None or f.path!=ch.path or key in seen or not valid_source_slice(f.content,ch.line_start,ch.line_end,ch.content): continue
+        seen.add(key); kept.append(ScoredChunk(ch,item.score,item.lexical,item.vector))
+        if len(kept)>=top_k: break
+    return snapshot,kept
 
 
 def evidence_url(repo: Repository, sha: str, path: str, line_start: int, line_end: int) -> str:
-    base = f"https://github.com/{repo.owner}/{repo.name}/blob/{sha}/{path}"
-    if line_end > line_start:
-        return f"{base}#L{line_start}-L{line_end}"
-    return f"{base}#L{line_start}"
+    # ZIP snapshots have no GitHub revision. The local reader still opens them.
+    if not repo.canonical_url.lower().startswith('https://github.com/') or not re.fullmatch(r'[0-9a-fA-F]{40,64}',sha): return ''
+    base=f'https://github.com/{quote(repo.owner,safe="")}/{quote(repo.name,safe="")}/blob/{sha}/{quote(path,safe="/")}'
+    return base+(f'#L{line_start}-L{line_end}' if line_end>line_start else f'#L{line_start}')

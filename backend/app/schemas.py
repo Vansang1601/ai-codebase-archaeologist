@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 class RepositoryCreate(BaseModel):
     url: str
     branch: str | None = None
+    display_name: str | None = Field(default=None, max_length=200)
 
 
 class SyncRequest(BaseModel):
@@ -55,3 +56,11 @@ class CodeEditRequest(BaseModel):
     line_end: int = Field(ge=1)
     instruction: str = Field(default="", max_length=2000)
     replacement: str | None = Field(default=None, max_length=40000)
+
+
+class EvidenceNoteCreate(BaseModel):
+    commit_sha: str = Field(min_length=7, max_length=64)
+    path: str = Field(min_length=1, max_length=1000)
+    line_start: int = Field(ge=1)
+    line_end: int = Field(ge=1)
+    note: str = Field(default="", max_length=4000)

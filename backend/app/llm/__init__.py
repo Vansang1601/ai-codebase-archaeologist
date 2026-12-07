@@ -1,6 +1,8 @@
 from __future__ import annotations
 import json
 import httpx
+from ..config import get_settings
+from ..intelligence import citation_ids_valid
 from .base import LLMClient
 from .mock import MockLLMClient
 from .registry import (
@@ -37,10 +39,10 @@ def provider_error(exc: Exception) -> str:
         except Exception:
             detail = (exc.response.text or "")[:120]
         msg = f"LLM HTTP {status}: {hints.get(status, 'Yêu cầu tới nhà cung cấp LLM thất bại')}"
-        return f"{msg} ({detail})" if detail else msg
+        return msg
     if isinstance(exc, httpx.TimeoutException):
         return "LLM quá thời gian chờ (timeout); vui lòng thử lại sau"
-    return f"Không kết nối được LLM ({type(exc).__name__}): {exc}"
+    return f"Không kết nối được LLM ({type(exc).__name__})"
 
 
 def complete(messages: list[dict[str, str]]) -> str:
@@ -76,7 +78,12 @@ def propose_edit(path: str, source: str, start: int, end: int, instruction: str)
         },
         {"role": "user", "content": json.dumps({"instruction": instruction, "context": context}, ensure_ascii=False)},
     ])
-    obj = json.loads(answer)
+    raw = answer.strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    obj = json.loads(raw)
     if not isinstance(obj, dict) or not isinstance(obj.get("replacement"), str):
         raise ValueError("Phản hồi đề xuất sửa mã không hợp lệ")
     return obj["replacement"]
@@ -110,6 +117,8 @@ def synthesize(
 
     ans = client.chat(messages, stream=False)
     assert isinstance(ans, str)
+    if not citation_ids_valid(ans, len(evidence_blocks)):
+        return "Chưa đủ bằng chứng được trích dẫn hợp lệ để xác nhận câu trả lời.", ["Missing or invalid citation references."]
     return ans, []
 
 

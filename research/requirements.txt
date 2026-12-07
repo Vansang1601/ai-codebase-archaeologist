@@ -1,0 +1,6 @@
+# Install torch for your specific CUDA version first. Validate/lock on the GPU machine.
+transformers>=4.51,<5
+peft>=0.15,<1
+accelerate>=1.5,<2
+bitsandbytes>=0.45,<1
+datasets>=3,<5

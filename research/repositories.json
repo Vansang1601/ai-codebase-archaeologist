@@ -1,0 +1,4 @@
+[
+  {"name":"Flask","url":"https://github.com/pallets/flask.git","ref":"3.1.0","license":"BSD-3-Clause"},
+  {"name":"Click","url":"https://github.com/pallets/click.git","ref":"8.1.8","license":"BSD-3-Clause"}
+]

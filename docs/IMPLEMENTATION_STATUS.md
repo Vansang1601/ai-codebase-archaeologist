@@ -1,24 +1,15 @@
-# Implementation status against the assignment
+# Nghiệm thu theo đề tài M1–M7 và yêu cầu mới
 
-| Requirement | MVP status | Evidence in this package | Next hardening step |
-|---|---|---|---|
-| Connect GitHub repository | Implemented for public GitHub HTTPS | backend URL validator + worker safe clone | GitHub App/OAuth for private repos |
-| Snapshot by commit SHA | Implemented | `Snapshot` model and worker `git rev-parse HEAD` | branch/webhook incremental sync |
-| File/symbol parsing | Implemented MVP | Python AST; conservative JS/TS extraction | replace JS/TS adapter with Tree-sitter |
-| Dependency graph | Implemented for resolved local imports | `Dependency` model + graph endpoint | symbol/call graph and language packs |
-| Chunk/index | Implemented | symbol-aware chunks + deterministic vectors | pgvector/real embedding model |
-| Hybrid retrieval | Implemented MVP | lexical + vector weighted retrieval | benchmark/tune/rerank |
-| Grounded Q&A | Implemented | evidence threshold + optional LLM | claim-level citation validator |
-| Git history | Implemented commit timeline | worker `git log` mapping | PR/issue mapping through GitHub API |
-| Impact analysis | Implemented bounded reverse traversal | `/impact` endpoint | change-aware symbol graph |
-| Technical debt | Implemented rule baseline | size/coupling/cycle findings | churn + complexity + duplicate signals |
-| 40 Q&A benchmark | Template started | `benchmarks/questions.csv` | team must manually label >=40 rows |
-| 10 impact cases | Template started | `benchmarks/impact_cases.csv` | team must manually label >=10 cases |
-| 3 controlled experiments | Harness foundation | benchmark runner | add keyword-only/vector-only/hybrid switches |
-| Security basics | Implemented/Documented | safe URL/clone/scan, no code execution | auth, rate limits, private repo isolation |
-| Docker/README | Implemented | root Compose + README | run on all three team machines |
+| Nội dung | Có trong source này | Giới hạn / cần nghiệm thu |
+|---|---|---|
+| M1, M2 | Giữ kiến trúc gốc, OAuth, public GitHub clone, ZIP, job queue, Docker | OAuth thật và private GitHub App clone chưa được nghiệm thu, không tuyên bố private repo support hoàn chỉnh |
+| M3 | AST, symbols, import graph, chunking, SHA, BM25 + hash, optional BGE-M3 | Python và parser JS/TS bảo thủ; chưa pgvector/ANN, chưa mapping PR–hunk đầy đủ |
+| M4 | Qwen-compatible provider, grounded reference IDs, repository Q&A, Archie website registry và điều hướng | Kiểm chứng cấu trúc chứ chưa entailment từng claim; không tự tạo URL; chưa kiểm thử LLM thật |
+| M5 | Graph, reverse BFS shortest path, technical-debt, API evidence, notebook/plan | Phân tích tĩnh file-level; decorator Python mới, chưa đầy đủ UI→DB; ghi chú chỉ trong phiên |
+| M6 | Test phân quyền, ZIP, chat history, research pairs, model tag isolation, CI | Không có real Postgres/Docker load test; benchmark còn cần labels thật, đo P50/P95, 3 lần đo, >=40 Q&A / >=10 impact |
+| M7 | Source đã tích hợp, README, hướng dẫn chạy và research | Chưa deploy public hoặc production build |
+| Yêu cầu mới: quản lý tên + URL + SHA | AI Research chọn 2 repo, tên nghiên cứu, description; CLI clone hai repo | Quyền/giấy phép phải kiểm tra thủ công; clone live chưa chạy |
+| Hai đầu vào | Code + description thật từ snapshot; dataset preview/review/export JSONL | Không tự nhận ground truth |
+| Một LLM | QLoRA script, split hai repo theo file, merge và evaluate | Chưa có GPU/trọng số fine-tuned, cần nghiệm thu export/LLM |
 
-## Important interpretation
-
-The generated package is a **working MVP foundation**, not a false claim that every research milestone is already experimentally proven.
-The remaining benchmark labels and results must be produced by the team on fixed repository SHAs, because those measurements are part of the assessed work and should be reproducible.
+Không khẳng định đạt ngưỡng khoa học của tài liệu nhiệm vụ. Xem TEST_RESULTS.md cho kết quả thực tế. Đừng chạy bản này trên kho dữ liệu production chưa sao lưu.

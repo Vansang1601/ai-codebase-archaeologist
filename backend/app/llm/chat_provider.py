@@ -1,42 +1,19 @@
-﻿import os
-
-from .openai_compatible import OpenAICompatibleClient
-
-GEMINI_BASE_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/openai"
-)
+"""Use one configured model for Archie and repository Q&A.
+An unconfigured model must not masquerade as an AI answer.
+"""
+from .registry import get_llm_client, get_llm_status
+from .mock import MockLLMClient
 
 
 def get_chat_status():
-    key = os.getenv("CHAT_LLM_API_KEY", "").strip()
-    model = os.getenv("CHAT_LLM_MODEL", "").strip()
-
-    return {
-        "provider": "openai_compatible",
-        "configured": bool(key and model),
-        "base_url": GEMINI_BASE_URL,
-        "model": model,
-        "masked_key": "",
-    }
+    status = get_llm_status()
+    if status.get("provider") == "mock":
+        return {**status, "configured": False}
+    return status
 
 
 def get_chat_client():
-    key = os.getenv("CHAT_LLM_API_KEY", "").strip()
-    model = os.getenv("CHAT_LLM_MODEL", "").strip()
-
-    if not key:
-        raise ValueError("Missing CHAT_LLM_API_KEY")
-
-    if not model:
-        raise ValueError("Missing CHAT_LLM_MODEL")
-
-    return OpenAICompatibleClient(
-        base_url=GEMINI_BASE_URL,
-        api_key=key,
-        model=model,
-        temperature=0.2,
-        max_tokens=1024,
-        timeout=int(
-            os.getenv("CHAT_LLM_TIMEOUT_SECONDS") or "90"
-        ),
-    )
+    client = get_llm_client()
+    if isinstance(client, MockLLMClient):
+        raise ValueError("LLM is not configured. Configure the server model in .env.")
+    return client

@@ -9,7 +9,67 @@
   overflow: hidden;
   box-shadow: 0 14px 36px color-mix(in srgb, var(--night) 12%, transparent);
 }
-.architecture-figure img { display: block; width: 100%; height: auto; }
+.architecture-figure-cropped .architecture-crop-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: #0D1617;
+}
+:root:not(.dark) .architecture-figure-cropped .architecture-crop-box {
+  background: #EFF4EF;
+}
+.architecture-figure-cropped .architecture-crop-box img {
+  position: absolute;
+  width: 190%;
+  height: auto;
+  max-width: none;
+  right: -2%;
+  top: 53%;
+  transform: translateY(-53%);
+  object-fit: contain;
+}
+
+/* Full-bleed Home Hero Illustration matching Light/Dark */
+.hero-band-illustrated {
+  background-color: #EFF4EF !important;
+  background-image:
+    linear-gradient(90deg, #EFF4EF 0%, rgba(239, 244, 239, 0.92) 42%, rgba(239, 244, 239, 0.25) 68%, transparent 100%),
+    url("/archaeologist-ui/hero-light.jpg") !important;
+  background-size: cover !important;
+  background-position: right center !important;
+  background-repeat: no-repeat !important;
+}
+:root.dark .hero-band-illustrated {
+  background-color: #0D1617 !important;
+  background-image:
+    linear-gradient(90deg, #0D1617 0%, rgba(13, 22, 23, 0.92) 42%, rgba(13, 22, 23, 0.28) 68%, transparent 100%),
+    url("/archaeologist-ui/hero-dark.jpg") !important;
+}
+.hero-band-illustrated::before { display: none !important; }
+.hero-layout-illustrated {
+  grid-template-columns: minmax(0, 620px) minmax(0, 1fr);
+  min-height: clamp(500px, 66vh, 660px);
+}
+.hero-art-spacer { min-height: 220px; }
+@media (max-width: 900px) {
+  .hero-layout-illustrated { grid-template-columns: 1fr; min-height: auto; }
+  .hero-art-spacer { min-height: 210px; }
+  .hero-band-illustrated {
+    background-image:
+      linear-gradient(180deg, rgba(239, 244, 239, 0.94) 0%, rgba(239, 244, 239, 0.85) 60%, rgba(239, 244, 239, 0.35) 100%),
+      url("/archaeologist-ui/hero-light.jpg") !important;
+    background-position: center bottom !important;
+  }
+  :root.dark .hero-band-illustrated {
+    background-image:
+      linear-gradient(180deg, rgba(13, 22, 23, 0.95) 0%, rgba(13, 22, 23, 0.86) 60%, rgba(13, 22, 23, 0.38) 100%),
+      url("/archaeologist-ui/hero-dark.jpg") !important;
+  }
+}
+.arc-art-dark { display: none !important; }
+.dark .arc-art-light { display: none !important; }
+.dark .arc-art-dark { display: block !important; }
 .architecture-figure figcaption { padding: 0 20px; }
 .module-tree, .layer-tree ul, .language-list, .project-features, .technology-list {
   list-style: none;
@@ -116,4 +176,269 @@
   .sections-container { display: block; }
   .sections-container .sections { margin-bottom: 0; }
   .section-options { width: fit-content; }
+}
+
+/* Luxury Tech Split-Login (no nature scenery) */
+.login-page-wrap { padding-block: 24px 56px; }
+.login-back-row { margin-bottom: 16px; }
+.login-split-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 20px 50px rgba(8, 22, 17, 0.12);
+}
+.login-tech-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 20px;
+  min-height: 580px;
+  padding: clamp(24px, 4vw, 42px);
+  background-color: #EEF4EF;
+  background-image:
+    linear-gradient(180deg, rgba(238, 244, 239, 0.12) 0%, rgba(238, 244, 239, 0.65) 45%, rgba(238, 244, 239, 0.96) 72%),
+    url("/archaeologist-ui/hero-light.jpg");
+  background-size: cover;
+  background-position: 92% 14%;
+  color: #0E221A;
+  overflow: hidden;
+}
+:root.dark .login-tech-panel {
+  background-color: #0B1516;
+  background-image:
+    linear-gradient(180deg, rgba(11, 21, 22, 0.14) 0%, rgba(11, 21, 22, 0.72) 45%, rgba(11, 21, 22, 0.96) 72%),
+    url("/archaeologist-ui/hero-dark.jpg");
+  color: #F2F7F4;
+}
+.login-tech-spacer { min-height: 180px; }
+.login-tech-copy { position: relative; z-index: 1; }
+.login-tech-copy h1 {
+  font-size: clamp(28px, 3vw, 40px);
+  line-height: 1.08;
+  font-weight: 750;
+  color: inherit;
+  margin-bottom: 10px;
+}
+.login-tech-copy h1 span { display: block; color: var(--brand); }
+.login-tech-lead {
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.6;
+  padding-left: 14px;
+  border-left: 3px solid var(--brand);
+  margin-bottom: 18px;
+}
+.login-tech-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.login-tech-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+}
+.login-tech-card-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--brand);
+  margin-bottom: 2px;
+}
+.login-tech-card strong { font-size: 13px; color: var(--text); }
+.login-tech-card small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+
+.login-form-panel {
+  padding: clamp(28px, 4.5vw, 52px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--text);
+}
+.login-form-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.login-form-brand strong, .login-form-brand span { display: block; line-height: 1.15; font-size: 14px; }
+.login-form-brand span { color: var(--accent); font-weight: 700; }
+.login-form-panel h2 { font-size: clamp(24px, 2.4vw, 32px); margin-bottom: 6px; }
+.login-form-fields { display: grid; gap: 14px; }
+.login-form-fields label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.login-form-fields input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--text);
+  font-size: 14.5px;
+}
+.login-pw-wrap { position: relative; display: flex; align-items: center; }
+.login-pw-wrap input { padding-right: 60px; }
+.login-pw-toggle {
+  position: absolute;
+  right: 10px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.login-submit-btn {
+  width: 100%;
+  min-height: 46px;
+  font-size: 15px;
+  margin-top: 4px;
+  border-radius: 8px;
+}
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.login-divider::before, .login-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.login-oauth-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.login-oauth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.login-switch-row {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* Left-Sidebar Workspace Layout */
+.arc-workspace-layout {
+  display: grid;
+  grid-template-columns: 238px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 20px;
+}
+.arc-workspace-layout.is-collapsed {
+  grid-template-columns: 62px minmax(0, 1fr);
+}
+.arc-sidebar {
+  position: sticky;
+  top: 88px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 2px 10px rgba(8, 22, 17, 0.05);
+}
+.arc-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.arc-sidebar-kicker {
+  font: 700 11px/1.2 var(--mono, monospace);
+  letter-spacing: 0.1em;
+  color: var(--accent);
+}
+.arc-sidebar-toggle {
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--text);
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.arc-sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.arc-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.arc-sidebar-link:hover {
+  background: var(--well);
+  color: var(--text);
+}
+.arc-sidebar-link[aria-current="page"] {
+  background: var(--tint);
+  color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.arc-workspace-main { min-width: 0; }
+.arc-workspace-main > [hidden] { display: none !important; }
+.summary-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+
+@media (max-width: 900px) {
+  .login-split-shell { grid-template-columns: 1fr; }
+  .arc-workspace-layout, .arc-workspace-layout.is-collapsed { grid-template-columns: 1fr; }
+  .arc-sidebar { position: static; }
+  .arc-sidebar-nav { flex-direction: row; overflow-x: auto; }
+  .arc-sidebar-link { white-space: nowrap; width: auto; }
+}
+@media (max-width: 560px) {
+  .login-tech-cards, .login-oauth-row { grid-template-columns: 1fr; }
 }

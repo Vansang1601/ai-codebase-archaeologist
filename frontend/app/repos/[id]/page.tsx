@@ -9,6 +9,8 @@ import { useI18n } from "../../../lib/i18n";
 import { Findings, Overview, Timeline, Ask, Contributors, Graph } from "../../components/RepoPanels";
 import Icon from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
+import FeatureEvidencePanel from "../../components/FeatureEvidencePanel";
+import DiscoveryStudio from "../../components/DiscoveryStudio";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf, Status } from "../../components/WorkspaceUI";
 
@@ -47,15 +49,7 @@ function Workspace({ id }: { id: string }) {
   const [repo, setRepo] = useState<Repo | null>(null);
   const [job, setJob] = useState<JobInfo | null>(null);
   const [tab, setTab] = useState("overview");
-  const [showDependencies, setShowDependencies] = useState(true);
-  useEffect(() => {
-    try { setShowDependencies(localStorage.getItem("arch_show_dependencies") !== "false"); } catch {}
-  }, []);
-  function toggleDependencies(visible: boolean) {
-    setShowDependencies(visible);
-    if (!visible && tab === "dependencies") setTab("overview");
-    try { localStorage.setItem("arch_show_dependencies", String(visible)); } catch {}
-  }
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fromLibrary, setFromLibrary] = useState(false);
   const chat = useChat();
   const { setOpen: setChatOpen, setWorkspace, pending, setPending } = chat;
@@ -128,13 +122,20 @@ function Workspace({ id }: { id: string }) {
     return () => clearInterval(timer);
   }, [activeJobId, activeJobStatus, activeJobElapsed]);
 
+  const HistoryAndAuthors = ({ repo: r }: { repo: Repo }) => (
+    <div style={{ display: "grid", gap: 20 }}>
+      <Timeline repo={r} />
+      <Contributors repo={r} />
+    </div>
+  );
+
   const tabDefs = [
-    { label: vi ? "Tổng quan & mã nguồn" : "Overview & source", id: "overview", Component: Overview, icon: "overview" },
+    { label: vi ? "Tổng quan & Mã nguồn" : "Overview & Source", id: "overview", Component: Overview, icon: "overview" },
+    { label: vi ? "Bản đồ Chức năng" : "Feature Journey", id: "features", Component: FeatureEvidencePanel, icon: "inspect" },
+    { label: vi ? "Phụ thuộc & Đồ thị" : "Dependencies", id: "dependencies", Component: Graph, icon: "graph" },
+    { label: vi ? "Lịch sử & Tác giả" : "History & Authors", id: "timeline", Component: HistoryAndAuthors, icon: "clock" },
+    { label: vi ? "Nghiên cứu & Cải tiến" : "Change Lab & Quality", id: "discovery", Component: DiscoveryStudio, icon: "audit" },
     { label: vi ? "Phân tích AI" : "AI Inspector", id: "ask", Component: Ask, icon: "inspect" },
-    { label: vi ? "Phụ thuộc" : "Dependencies", id: "dependencies", Component: Graph, icon: "graph" },
-    { label: t.tabTimeline, id: "timeline", Component: Timeline, icon: "clock" },
-    { label: t.tabFindings, id: "findings", Component: Findings, icon: "audit" },
-    { label: vi ? "Người đóng góp" : "Contributors", id: "contributors", Component: Contributors, icon: "user" },
   ] as const;
 
   useEffect(() => {
@@ -451,30 +452,40 @@ function Workspace({ id }: { id: string }) {
 
       {job?.phase === "snapshot_reused" && <p className="notice" role="status">{vi ? "Commit này đã được phân tích. Đang hiển thị kết quả đã lưu." : "This commit has already been indexed. Showing its saved results."}</p>}
       {repo.snapshot ? (
-        <>
-          <div className="sections-container">
-            <nav aria-label={vi ? "Các mục phân tích" : "Analysis sections"} className="sections">
-              {tabDefs.filter(def => def.id !== "dependencies" || showDependencies).map(def => (
+        <div className={`arc-workspace-layout${sidebarCollapsed ? " is-collapsed" : ""}`}>
+          <aside className="arc-sidebar" aria-label={vi ? "Điều hướng dự án" : "Project navigation"}>
+            <div className="arc-sidebar-head">
+              {!sidebarCollapsed && <span className="arc-sidebar-kicker">{vi ? "KHÁM PHÁ DỰ ÁN" : "WORKSPACE"}</span>}
+              <button
+                type="button"
+                className="arc-sidebar-toggle"
+                onClick={() => setSidebarCollapsed(v => !v)}
+                title={vi ? "Thu gọn / mở rộng thanh bên" : "Collapse / expand sidebar"}
+                aria-expanded={!sidebarCollapsed}
+              >
+                {sidebarCollapsed ? "»" : "«"}
+              </button>
+            </div>
+            <nav aria-label={vi ? "Các mục phân tích" : "Analysis sections"} className="arc-sidebar-nav">
+              {tabDefs.map(def => (
                 <button
                   key={def.id}
-                  className="section-link"
+                  className="arc-sidebar-link"
                   aria-current={def.id === tab ? "page" : undefined}
                   onClick={() => setTab(def.id)}
+                  title={def.label}
                 >
-                  <Icon name={def.icon} size={16} />{def.label}
+                  <Icon name={def.icon} size={17} />
+                  {!sidebarCollapsed && <span>{def.label}</span>}
                 </button>
               ))}
             </nav>
-            <details className="section-options">
-              <summary>{vi ? "Tùy chọn tab" : "Tab options"}</summary>
-              <label><input type="checkbox" checked={showDependencies} onChange={e => toggleDependencies(e.target.checked)} />
-                {vi ? "Hiện tab Phụ thuộc" : "Show Dependencies tab"}
-              </label>
-            </details>
+          </aside>
+          <div className="arc-workspace-main">
+            <div hidden={tab !== "ask"}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} /></div>
+            {tab !== "ask" && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} editedFiles={editedFiles} onApplyEdit={handleApplyEdit} />}
           </div>
-          <div hidden={tab !== "ask"}><Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} /></div>
-          {tab !== "ask" && <ActivePanel key={repo.snapshot.id} repo={repo} location={location} onOpen={openSource} cited={cited} editedFiles={editedFiles} onApplyEdit={handleApplyEdit} />}
-        </>
+        </div>
       ) : (
         <div className="panel">
           <h2>{t.noSnapshotTitle}</h2>

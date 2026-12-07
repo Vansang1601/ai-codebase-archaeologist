@@ -55,3 +55,12 @@ __pycache__/
 .venv/
 venv/
 
+
+# research data, potentially confidential
+research/work/
+research/data/
+research/splits/
+research/outputs/
+research/*.jsonl
+research/checkpoints/
+*.tsbuildinfo

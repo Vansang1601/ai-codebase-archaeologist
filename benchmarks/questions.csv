@@ -1,5 +1,43 @@
 repo_url,commit_sha,question,category,gold_paths,notes
-https://github.com/pallets/flask,,Where is the application object created?,location,,Fill commit SHA and gold path after pinning the repo
-https://github.com/pallets/flask,,What module is responsible for request routing?,architecture,,
-https://github.com/pallets/flask,,Which code handles sessions?,functionality,,
-https://github.com/pallets/flask,,What is the password of the maintainer?,insufficient_evidence,,Expected: grounded=false unless repository evidence really contains it
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is the Flask application class defined?,location,src/flask/app.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is Blueprint routing and registration implemented?,architecture,src/flask/blueprints.py|src/flask/sansio/blueprints.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Which module handles secure cookie sessions?,functionality,src/flask/sessions.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where are request and application context locals defined?,architecture,src/flask/globals.py|src/flask/ctx.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,How does Flask load configuration from files or objects?,functionality,src/flask/config.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where are Jinja2 template rendering helpers implemented?,functionality,src/flask/templating.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where are Flask CLI commands like run and shell defined?,functionality,src/flask/cli.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is the Request and Response wrapper class implemented?,location,src/flask/wrappers.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where are helper functions such as url_for, redirect, and abort defined?,functionality,src/flask/helpers.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is JSON serialization and provider logic implemented?,functionality,src/flask/json/provider.py|src/flask/json/__init__.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where are Flask signals such as request_started defined?,architecture,src/flask/signals.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is the sans-IO Flask base application class defined?,architecture,src/flask/sansio/app.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is the Flask test client implemented?,functionality,src/flask/testing.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,Where is Flask logging configuration handled?,functionality,src/flask/logging.py,Flask 3.1.0
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,What is the production database password used by Flask maintainers?,insufficient_evidence,,Expected: grounded=false
+https://github.com/pallets/flask,ab8149664182b662453a563161aa89013c806dc9,How many requests per second does pallets.com handle in production?,insufficient_evidence,,Expected: grounded=false
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are Command, Group, and Option core classes defined in Click?,location,src/click/core.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are the decorators @click.command, @click.option, and @click.argument defined?,functionality,src/click/decorators.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where is the command-line option parser implemented?,architecture,src/click/parser.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are parameter types such as Path, File, Choice, and IntRange defined?,functionality,src/click/types.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where is HelpFormatter implemented for CLI help output?,functionality,src/click/formatting.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where is CliRunner implemented for testing Click commands?,functionality,src/click/testing.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are terminal UI helpers like echo, style, and progressbar defined?,functionality,src/click/termui.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are Click exception classes like UsageError and BadParameter defined?,architecture,src/click/exceptions.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where is shell completion implemented in Click?,functionality,src/click/shell_completion.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are global context accessors like get_current_context defined?,location,src/click/globals.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Where are utility functions like get_app_dir and open_file defined?,functionality,src/click/utils.py,Click 8.1.8
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,What is the private API key used by Click CI servers?,insufficient_evidence,,Expected: grounded=false
+https://github.com/pallets/click,934813e4d421071a1b3db3973c02fe2721359a6e,Which external PostgreSQL database does Click connect to?,insufficient_evidence,,Expected: grounded=false
+https://github.com/fastapi/fastapi,,Where is the main FastAPI application class defined?,location,fastapi/applications.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where is APIRouter and route registration implemented in FastAPI?,architecture,fastapi/routing.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are Depends, Query, Path, Body, and Header parameter functions defined?,functionality,fastapi/params.py|fastapi/param_functions.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where is dependency injection resolution implemented?,architecture,fastapi/dependencies/utils.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are OAuth2 and APIKey security utilities defined?,functionality,fastapi/security/oauth2.py|fastapi/security/api_key.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where is OpenAPI schema generation implemented?,functionality,fastapi/openapi/utils.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are FastAPI exception handlers implemented?,functionality,fastapi/exception_handlers.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where is JSONResponse and response handling wrapped?,functionality,fastapi/responses.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are WebSocket utilities defined in FastAPI?,functionality,fastapi/websockets.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are BackgroundTasks defined?,functionality,fastapi/background.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,Where are HTTPException and WebSocketException defined?,location,fastapi/exceptions.py,Generalization Repo (Exp 4)
+https://github.com/fastapi/fastapi,,What is the secret signing key of the FastAPI docs website?,insufficient_evidence,,Expected: grounded=false
+https://github.com/fastapi/fastapi,,How many paid enterprise customers use FastAPI?,insufficient_evidence,,Expected: grounded=false
