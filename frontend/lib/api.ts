@@ -18,6 +18,37 @@ export function setToken(token: string | null) {
   }
 }
 
+export function saveRepoShareToken(repoId: string, token: string | null) {
+  if (typeof window === "undefined" || !repoId) return;
+  try {
+    if (token) {
+      sessionStorage.setItem(`arch_share_${repoId}`, token);
+    } else {
+      sessionStorage.removeItem(`arch_share_${repoId}`);
+    }
+  } catch {}
+}
+
+export function getShareTokenForPath(path: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get("share")?.trim();
+    const m = path.match(/^\/api\/(?:repos|research\/deep-audit)\/([^/?]+)/);
+    const repoId = m?.[1] ? decodeURIComponent(m[1]) : "";
+    if (fromQuery) {
+      if (repoId) {
+        sessionStorage.setItem(`arch_share_${repoId}`, fromQuery);
+      }
+      return fromQuery;
+    }
+    if (repoId) {
+      return sessionStorage.getItem(`arch_share_${repoId}`);
+    }
+  } catch {}
+  return null;
+}
+
 export interface Snapshot {
   id: string;
   commit_sha: string;
@@ -40,6 +71,10 @@ export interface Repo {
   status: string;
   primary_language?: string | null;
   tags?: string[];
+  is_owner?: boolean;
+  is_shared_view?: boolean;
+  share_enabled?: boolean;
+  share_token?: string | null;
   deleted_at?: string | null;
   purge_at?: string | null;
   days_remaining?: number | null;
@@ -364,6 +399,120 @@ export interface FindingItem {
   meta: Record<string, any>;
 }
 
+export interface OnboardingStep {
+  step: number;
+  role: string;
+  path: string;
+  line_start: number;
+  why_read: string;
+  key_symbols: string[];
+  fan_in: number;
+}
+
+export interface OnboardingEnvVar {
+  name: string;
+  is_secret: boolean;
+  required: boolean;
+  default_hint: string;
+  references: Array<{ path: string; line: number }>;
+}
+
+export interface OnboardingCommand {
+  category: string;
+  label: string;
+  command: string;
+  source_path: string;
+  line: number;
+}
+
+export interface OnboardingPack {
+  commit_sha: string;
+  reading_steps: OnboardingStep[];
+  env_vars: OnboardingEnvVar[];
+  commands: OnboardingCommand[];
+}
+
+export interface SecurityFindingItem {
+  id: string;
+  kind: string;
+  severity: "critical" | "high" | "medium" | "low";
+  cwe: string;
+  title: string;
+  description: string;
+  fix_guide: string;
+  path: string;
+  line_start: number;
+  line_end: number;
+  snippet: string;
+  is_test: boolean;
+}
+
+export interface SecurityAuditPack {
+  commit_sha: string;
+  security_score: number;
+  grade: "A" | "B" | "C" | "D";
+  counts: {
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    total: number;
+  };
+  findings: SecurityFindingItem[];
+}
+
+export interface E2EFlowItem {
+  id: string;
+  methods: string[];
+  route: string;
+  norm_route: string;
+  verified: "full_stack" | "frontend_api" | "backend_db" | "api_only";
+  frontend: {
+    path: string;
+    line_start: number;
+    line_end: number;
+    snippet: string;
+  } | null;
+  backend: {
+    path: string;
+    handler: string;
+    line_start: number;
+    line_end: number;
+  };
+  data_models: Array<{
+    name: string;
+    path: string;
+    line_start: number;
+  }>;
+}
+
+export interface E2EFlowPack {
+  commit_sha: string;
+  summary: {
+    total_routes: number;
+    matched_frontend_calls: number;
+    db_linked_routes: number;
+    cross_layer_edges_count: number;
+  };
+  cross_layer_edges: Array<{ source: string; target: string; kind: string }>;
+  flows: E2EFlowItem[];
+}
+
+export interface AITaskResult {
+  task: "onboarding_guide" | "security_explain" | "flow_explain" | "impact_explain";
+  answer: string;
+  grounded: boolean;
+  mode: "trained_llm" | "evidence_fallback";
+  model: string;
+  evidence: Array<{
+    path: string;
+    line_start: number;
+    line_end: number;
+    commit_sha: string;
+    github_url: string;
+  }>;
+}
+
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -372,11 +521,13 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
+  const shareTok = getShareTokenForPath(path);
   const res = await fetch(`${API}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(shareTok ? { "X-Share-Token": shareTok } : {}),
       ...(init?.headers || {})
     },
     cache: "no-store"
@@ -671,10 +822,55 @@ export const api = {
   auditLog: () =>
     request<{ events: AuditEvent[] }>("/api/auth/audit-log"),
 
-  researchCandidates: (id: string, sha: string, name: string) =>
-    request<ResearchResult>(`/api/research/${encodeURIComponent(id)}/candidates?${new URLSearchParams({ commit_sha: sha, project_name: name })}`),
+  researchCandidates: (id: string, sha: string, name: string, taskFocus?: "code_and_description" | "multi_task") =>
+    request<ResearchResult>(
+      `/api/research/${encodeURIComponent(id)}/candidates?${new URLSearchParams({
+        commit_sha: sha,
+        project_name: name,
+        ...(taskFocus ? { task_focus: taskFocus } : {}),
+      })}`
+    ),
   researchSplitPreview: (rows: Candidate[]) =>
     request<SplitPreviewResult>("/api/research/split-preview", { method: "POST", body: JSON.stringify({ rows }) }),
+  enableShare: (id: string, rotate = false) =>
+    request<{ repo_id: string; share_enabled: boolean; share_token: string }>(
+      `/api/repos/${encodeURIComponent(id)}/share${rotate ? "?rotate=true" : ""}`,
+      { method: "POST" }
+    ),
+  revokeShare: (id: string) =>
+    request<{ repo_id: string; share_enabled: boolean }>(`/api/repos/${encodeURIComponent(id)}/share`, {
+      method: "DELETE",
+    }),
+  onboarding: (id: string, lang = "vi", sha?: string) =>
+    request<OnboardingPack>(
+      `/api/repos/${encodeURIComponent(id)}/onboarding?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
+  securityAudit: (id: string, lang = "vi", sha?: string) =>
+    request<SecurityAuditPack>(
+      `/api/repos/${encodeURIComponent(id)}/security-audit?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
+  e2eFlows: (id: string, sha?: string) =>
+    request<E2EFlowPack>(
+      `/api/repos/${encodeURIComponent(id)}/e2e-flows${sha ? "?commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
+  aiTask: (
+    id: string,
+    data: {
+      task: "onboarding_guide" | "security_explain" | "flow_explain" | "impact_explain";
+      target_path?: string;
+      line_start?: number;
+      line_end?: number;
+      finding_title?: string;
+      finding_kind?: string;
+      route?: string;
+      lang?: string;
+      commit_sha?: string;
+    }
+  ) =>
+    request<AITaskResult>(`/api/repos/${encodeURIComponent(id)}/ai-task`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   featureEvidence: (id: string, sha: string) =>
     request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
   llmHealth: () =>

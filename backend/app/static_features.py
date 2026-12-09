@@ -23,6 +23,19 @@ def _extract_python_routes(path: str, content: str) -> list[dict]:
         tree = ast.parse(content)
     except (SyntaxError, ValueError, RecursionError):
         return []
+
+    # Detect router = APIRouter(prefix="/api/auth") or bp = Blueprint(..., url_prefix="/api")
+    prefixes: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            val = node.value
+            if isinstance(val, ast.Call):
+                fn_name = val.func.id if isinstance(val.func, ast.Name) else (val.func.attr if isinstance(val.func, ast.Attribute) else "")
+                if fn_name in ("APIRouter", "Blueprint"):
+                    for kw in val.keywords:
+                        if kw.arg in ("prefix", "url_prefix") and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            prefixes[node.targets[0].id] = kw.value.value
+
     routes = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -32,13 +45,18 @@ def _extract_python_routes(path: str, content: str) -> list[dict]:
                 continue
             action = dec.func.attr.lower()
             owner = dec.func.value
-            if not isinstance(owner, ast.Name) or owner.id.lower() not in {"app", "router", "bp", "blueprint", "api", "application"}:
+            if not isinstance(owner, ast.Name):
+                continue
+            if owner.id.lower() not in {"app", "router", "bp", "blueprint", "api", "application"} and owner.id not in prefixes:
                 continue
             if action not in HTTP | {"route", "api_route"} or not dec.args:
                 continue
             arg = dec.args[0]
             if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str) or not arg.value.startswith("/"):
                 continue
+            prefix = prefixes.get(owner.id, "").rstrip("/")
+            sub_route = arg.value
+            full_route = f"{prefix}{sub_route}" if prefix else sub_route
             methods = [action.upper()] if action in HTTP else []
             for kw in dec.keywords:
                 if kw.arg == "methods" and isinstance(kw.value, (ast.List, ast.Tuple)):
@@ -50,7 +68,8 @@ def _extract_python_routes(path: str, content: str) -> list[dict]:
             routes.append(
                 {
                     "path": path,
-                    "route": arg.value,
+                    "route": full_route,
+                    "raw_route": sub_route,
                     "methods": methods,
                     "handler": node.name,
                     "line_start": dec.lineno,

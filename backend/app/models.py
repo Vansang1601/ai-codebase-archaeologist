@@ -26,6 +26,7 @@ class Repository(Base):
     status: Mapped[str] = mapped_column(String(32), default="registered")
     primary_language: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tags_json: Mapped[str | None] = mapped_column(Text, default="[]")
+    share_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     purge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

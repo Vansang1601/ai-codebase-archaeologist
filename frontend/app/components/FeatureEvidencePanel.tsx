@@ -1,16 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { api, type FeatureEvidence, type FileDetail, type Repo, type RepoSummary, type SourceLocation } from "../../lib/api";
+import {
+  api,
+  type AITaskResult,
+  type E2EFlowPack,
+  type FeatureEvidence,
+  type FileDetail,
+  type Repo,
+  type RepoSummary,
+  type SourceLocation,
+} from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon from "./Icon";
+import { GroundedCitationText } from "./EssentialToolkitPanel";
 import { messageOf } from "./WorkspaceUI";
 
-type CategoryFilter = "all" | "capability" | "route" | "module";
+type CategoryFilter = "all" | "e2e" | "capability" | "route" | "module";
 
 interface UnifiedFeatureItem {
   id: string;
-  category: "capability" | "route" | "module";
+  category: "e2e" | "capability" | "route" | "module";
   badge: string;
   title: string;
   subtitle: string;
@@ -20,6 +30,7 @@ interface UnifiedFeatureItem {
   lineStart: number;
   lineEnd: number;
   relatedFiles: Array<{ label: string; path: string; line: number }>;
+  e2eRoute?: string;
 }
 
 export default function FeatureEvidencePanel({
@@ -32,6 +43,7 @@ export default function FeatureEvidencePanel({
   const { locale } = useI18n();
   const vi = locale === "vi";
   const [routeData, setRouteData] = useState<FeatureEvidence | null>(null);
+  const [e2eData, setE2eData] = useState<E2EFlowPack | null>(null);
   const [summaryData, setSummaryData] = useState<RepoSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -41,9 +53,12 @@ export default function FeatureEvidencePanel({
 
   const [selectedLoc, setSelectedLoc] = useState<SourceLocation | null>(null);
   const [selectedTitle, setSelectedTitle] = useState("");
+  const [selectedRoute, setSelectedRoute] = useState("");
   const [previewFile, setPreviewFile] = useState<FileDetail | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
+  const [flowAi, setFlowAi] = useState<AITaskResult | null>(null);
+  const [flowAiBusy, setFlowAiBusy] = useState(false);
 
   const sha = repo.snapshot?.commit_sha;
 
@@ -53,6 +68,7 @@ export default function FeatureEvidencePanel({
     setError("");
     setSelectedLoc(null);
     setPreviewFile(null);
+    setFlowAi(null);
     if (!sha) {
       setLoading(false);
       return;
@@ -61,13 +77,16 @@ export default function FeatureEvidencePanel({
     Promise.allSettled([
       api.featureEvidence(repo.id, sha),
       api.summary(repo.id, locale, sha),
-    ]).then(([evRes, sumRes]) => {
+      api.e2eFlows(repo.id, sha),
+    ]).then(([evRes, sumRes, e2eRes]) => {
       if (!alive) return;
       const ev = evRes.status === "fulfilled" ? evRes.value : null;
       const sum = sumRes.status === "fulfilled" ? sumRes.value : null;
+      const e2e = e2eRes.status === "fulfilled" ? e2eRes.value : null;
       setRouteData(ev);
       setSummaryData(sum);
-      if (!ev && !sum) {
+      setE2eData(e2e);
+      if (!ev && !sum && !e2e) {
         const err = evRes.status === "rejected" ? evRes.reason : sumRes.status === "rejected" ? sumRes.reason : "Failed";
         setError(messageOf(err, locale));
       }
@@ -79,10 +98,59 @@ export default function FeatureEvidencePanel({
     };
   }, [repo.id, sha, locale, retry]);
 
-  // Build unified evidence items across Domain Capabilities + API Routes + UI Pages + Core Modules
+  // Build unified evidence items across Cross-Layer E2E Flows + Capabilities + Routes + Core Modules
   const items = useMemo<UnifiedFeatureItem[]>(() => {
     const out: UnifiedFeatureItem[] = [];
     const seen = new Set<string>();
+
+    // 0. Cross-Layer E2E Flows (Frontend Caller -> Backend Handler -> Data Model)
+    for (const fl of e2eData?.flows ?? []) {
+      if (fl.verified === "api_only" && !fl.frontend && !fl.data_models.length) continue;
+      const hops: Array<{ label: string; path: string; line: number }> = [];
+      if (fl.frontend) {
+        hops.push({
+          label: `UI: ${fl.frontend.path.split("/").pop()}`,
+          path: fl.frontend.path,
+          line: fl.frontend.line_start,
+        });
+      }
+      hops.push({
+        label: `API: ${fl.backend.handler}`,
+        path: fl.backend.path,
+        line: fl.backend.line_start,
+      });
+      for (const dm of fl.data_models.slice(0, 2)) {
+        hops.push({
+          label: `DB: ${dm.name}`,
+          path: dm.path,
+          line: dm.line_start,
+        });
+      }
+      const id = `e2e-${fl.id}`;
+      seen.add(id);
+      out.push({
+        id,
+        category: "e2e",
+        badge: fl.verified === "full_stack" ? "UI → API → DB" : fl.frontend ? "UI → API" : "API → DB",
+        title: `${fl.methods.join("/")} ${fl.route}`,
+        subtitle: fl.frontend
+          ? `${fl.frontend.path}:${fl.frontend.line_start} → ${fl.backend.path}:${fl.backend.handler}`
+          : `${fl.backend.path}:${fl.backend.handler} → ${fl.data_models.map((m) => m.name).join(", ")}`,
+        verifiedLabel:
+          fl.verified === "full_stack"
+            ? vi
+              ? "Thông suốt 3 tầng"
+              : "Full-stack"
+            : vi
+              ? "Xuyên tầng"
+              : "Cross-layer",
+        primaryPath: fl.frontend?.path || fl.backend.path,
+        lineStart: fl.frontend?.line_start || fl.backend.line_start,
+        lineEnd: fl.frontend?.line_end || fl.backend.line_end,
+        relatedFiles: hops,
+        e2eRoute: fl.route,
+      });
+    }
 
     // 1. Domain capabilities from real scanned code
     for (const cap of summaryData?.domain_capabilities ?? []) {
@@ -167,7 +235,28 @@ export default function FeatureEvidencePanel({
     }
 
     return out;
-  }, [summaryData, routeData, vi]);
+  }, [summaryData, routeData, e2eData, vi]);
+
+  async function runFlowAi() {
+    if (!sha || flowAiBusy || !selectedLoc?.path) return;
+    setFlowAiBusy(true);
+    try {
+      const res = await api.aiTask(repo.id, {
+        task: "flow_explain",
+        target_path: selectedLoc.path,
+        line_start: selectedLoc.line_start || 1,
+        line_end: selectedLoc.line_end || selectedLoc.line_start || 1,
+        route: selectedRoute || selectedTitle,
+        lang: locale,
+        commit_sha: sha,
+      });
+      setFlowAi(res);
+    } catch (e) {
+      setPreviewError(messageOf(e, locale));
+    } finally {
+      setFlowAiBusy(false);
+    }
+  }
 
   // Auto-select first item once loaded
   useEffect(() => {
@@ -266,6 +355,7 @@ export default function FeatureEvidencePanel({
             {(
               [
                 ["all", vi ? "Tất cả" : "All"],
+                ["e2e", vi ? "Luồng UI → API → DB" : "E2E Flows"],
                 ["capability", vi ? "Chức năng nghiệp vụ" : "Capabilities"],
                 ["route", vi ? "API / Route" : "API Routes"],
                 ["module", vi ? "Màn hình & Module lõi" : "UI & Core Modules"],
@@ -331,6 +421,8 @@ export default function FeatureEvidencePanel({
                     }}
                     onClick={() => {
                       setSelectedTitle(item.title);
+                      setSelectedRoute(item.e2eRoute || "");
+                      setFlowAi(null);
                       setSelectedLoc({
                         path: item.primaryPath,
                         commit_sha: sha,
@@ -420,18 +512,55 @@ export default function FeatureEvidencePanel({
                   </code>
                 )}
               </div>
-              {selectedLoc && onOpen && (
-                <button
-                  type="button"
-                  className="jewel-ghost-btn"
-                  style={{ padding: "6px 12px", fontSize: 13, flexShrink: 0 }}
-                  onClick={() => onOpen(selectedLoc)}
-                >
-                  <span>{vi ? "Mở IDE" : "Open IDE"}</span>
-                  <Icon name="upRight" size={13} />
-                </button>
+              {selectedLoc && (
+                <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="jewel-cta-btn jewel-scan-cta"
+                    style={{ padding: "6px 11px", fontSize: 12.5 }}
+                    disabled={flowAiBusy}
+                    onClick={() => void runFlowAi()}
+                  >
+                    {flowAiBusy ? <span className="spinner" /> : <Icon name="sparkles" size={13} />}
+                    {flowAiBusy
+                      ? vi
+                        ? "AI đang phân tích..."
+                        : "Analyzing..."
+                      : vi
+                        ? "AI Giải thích luồng [E#]"
+                        : "AI Explain Flow [E#]"}
+                  </button>
+                  {onOpen && (
+                    <button
+                      type="button"
+                      className="jewel-ghost-btn"
+                      style={{ padding: "6px 12px", fontSize: 13 }}
+                      onClick={() => onOpen(selectedLoc)}
+                    >
+                      <span>{vi ? "Mở IDE" : "Open IDE"}</span>
+                      <Icon name="upRight" size={13} />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
+
+            {flowAi && (
+              <div
+                style={{
+                  margin: "12px 14px 0",
+                  padding: "12px 14px",
+                  borderRadius: 12,
+                  background: "var(--jewel-glass-soft)",
+                  border: "1px solid rgba(46, 229, 157, 0.35)",
+                }}
+              >
+                <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                  {flowAi.mode === "trained_llm" ? `Archaeologist AI (${flowAi.model})` : vi ? "Tóm tắt luồng có dẫn chứng" : "Evidence Flow Summary"}
+                </div>
+                <GroundedCitationText result={flowAi} onOpen={onOpen} />
+              </div>
+            )}
 
             {previewBusy ? (
               <p className="muted" style={{ padding: 20, margin: 0, fontSize: 14 }}>

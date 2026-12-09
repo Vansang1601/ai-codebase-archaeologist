@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -11,13 +12,14 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select, func, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from .hardening import repo_access, job_access, require_owned_repo, require_owned_job, allowed_llm_config, read_upload, safe_zip_path, check_archive
+from .hardening import CURRENT_SHARE_TOKEN, has_valid_share_token, repo_access, job_access, require_owned_repo, require_owned_job, allowed_llm_config, read_upload, safe_zip_path, check_archive
+from .access_policy import PUBLIC_TENANTS, owned
 from typing import Optional
 
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk, ChatMessage, PullRequest, EvidenceNote
-from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest, EvidenceNoteCreate
+from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest, EvidenceNoteCreate, AITaskRequest
 from .security import canonicalize_github_url, RepositoryUrlError
 from .rate_limit import check_daily_quota
 from .retrieval import retrieve, evidence_url, latest_snapshot, hash_vector
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS summary_json TEXT",
             "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS primary_language VARCHAR(64)",
             "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS tags_json TEXT DEFAULT '[]'",
+            "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS share_token VARCHAR(64)",
             "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
             "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS purge_at TIMESTAMPTZ",
             "ALTER TABLE repositories ADD COLUMN IF NOT EXISTS display_name VARCHAR(200)",
@@ -111,6 +114,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _bind_share_token_middleware(request: Request, call_next):
+    tok = (request.headers.get("x-share-token") or request.query_params.get("share") or "").strip()
+    token_reset = CURRENT_SHARE_TOKEN.set(tok)
+    try:
+        return await call_next(request)
+    finally:
+        CURRENT_SHARE_TOKEN.reset(token_reset)
+
+
 app.include_router(auth_router)
 app.include_router(chat_router)
 from .research_router import router as research_router
@@ -390,7 +405,10 @@ def resume_repository(repo_id: str, db: Session = Depends(get_db), user: Optiona
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
-    repo_access(repo, user)
+    if repo.tenant_id not in PUBLIC_TENANTS:
+        require_owned_repo(repo, user)
+    else:
+        repo_access(repo, user)
     job = _queue_repo_sync(db, repo, repo.default_branch)
     return _job_dict(job, db)
 
@@ -483,7 +501,7 @@ async def upload_zip_repository(
             continue
         low = norm.lower()
         base_low = parts[-1].lower()
-        if base_low in sensitive_names or base_low.startswith(".env."):
+        if (base_low in sensitive_names or base_low.startswith(".env.")) and base_low not in {".env.example", ".env.sample", ".env.template"}:
             skipped_files[norm] = "Sensitive credential/env file excluded for security"
             continue
         if any(low.endswith(ext) for ext in skip_exts):
@@ -620,8 +638,12 @@ async def upload_zip_repository(
             ))
             total_chunks += 1
 
-    # Extract static import dependencies for uploaded archives/folders/snippets
+    # Extract static import dependencies (with tsconfig @/ alias resolution + cross-layer API edges)
     import posixpath
+    from .essential_intel import extract_e2e_flows, parse_ts_aliases_from_map, resolve_js_ts_import
+
+    file_text_map = {p: tc for p, _lg, tc in decoded_files}
+    alias_map = parse_ts_aliases_from_map(file_text_map)
     dep_seen: set[tuple[str, str]] = set()
     for path, lang, text_content in decoded_files:
         base_dir = posixpath.dirname(path)
@@ -644,20 +666,16 @@ async def upload_zip_repository(
                             break
                 else:
                     mod_path = mod.replace(".", "/")
-                    for cand in (f"{mod_path}.py", f"{mod_path}/__init__.py", f"src/{mod_path}.py"):
+                    for cand in (f"{mod_path}.py", f"{mod_path}/__init__.py", f"src/{mod_path}.py", f"backend/{mod_path}.py"):
                         if cand in all_paths_set:
                             targets.append(cand)
                             break
         elif lang in ("javascript", "typescript", "vue"):
             for m in js_import_re.finditer(text_content):
                 spec = m.group(1).strip()
-                if not spec.startswith("."):
-                    continue
-                resolved = posixpath.normpath(posixpath.join(base_dir, spec))
-                for suffix in ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js"):
-                    if (resolved + suffix) in all_paths_set:
-                        targets.append(resolved + suffix)
-                        break
+                resolved_target = resolve_js_ts_import(path, spec, all_paths_set, alias_map=alias_map)
+                if resolved_target:
+                    targets.append(resolved_target)
         for tgt in targets:
             if tgt != path and (path, tgt) not in dep_seen:
                 dep_seen.add((path, tgt))
@@ -669,6 +687,20 @@ async def upload_zip_repository(
                     evidence_type="static",
                     confidence=1.0,
                 ))
+
+    e2e_pack = extract_e2e_flows(decoded_files, list(dep_seen), sha)
+    for edge in e2e_pack.get("cross_layer_edges", []):
+        src, tgt = edge["source"], edge["target"]
+        if src != tgt and (src, tgt) not in dep_seen:
+            dep_seen.add((src, tgt))
+            db.add(Dependency(
+                snapshot_id=snapshot.id,
+                source_path=src[:1000],
+                target_path=tgt[:1000],
+                kind="api_call",
+                evidence_type="static",
+                confidence=0.9,
+            ))
 
     snapshot.file_count = len(candidates)
     snapshot.symbol_count = total_symbols
@@ -704,7 +736,10 @@ def sync_repository(repo_id: str, payload: SyncRequest, db: Session = Depends(ge
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
-    repo_access(repo, user)
+    if repo.tenant_id not in PUBLIC_TENANTS:
+        require_owned_repo(repo, user)
+    else:
+        repo_access(repo, user)
     return _job_dict(_queue_repo_sync(db, repo, payload.ref))
 
 
@@ -791,6 +826,8 @@ def get_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[U
     active = db.scalar(select(AnalysisJob).where(AnalysisJob.repository_id == repo_id,
         AnalysisJob.status.in_(["running", "queued"])).order_by(AnalysisJob.created_at.desc()).limit(1)) if repo.status in ("queued", "running") else None
     snap = snapshots[0] if snapshots else None
+    is_owner = bool(user and owned(repo.tenant_id, getattr(user, "_current_tenant_id", None)))
+    is_shared_view = bool(has_valid_share_token(repo) and not is_owner)
     return {
         "active_job": _job_dict(active) if active else None,
         "snapshot_history": [_snapshot_dict(row) for row in reversed(snapshots)],
@@ -800,6 +837,10 @@ def get_repository(repo_id: str, db: Session = Depends(get_db), user: Optional[U
         "display_name": getattr(repo, "display_name", None),
         "canonical_url": repo.canonical_url,
         "status": repo.status,
+        "is_owner": is_owner,
+        "is_shared_view": is_shared_view,
+        "share_enabled": bool(getattr(repo, "share_token", None)),
+        "share_token": getattr(repo, "share_token", None) if is_owner else None,
         "snapshot": _snapshot_dict(snap) if snap else None,
     }
 
@@ -2519,3 +2560,153 @@ def delete_evidence_note(repo_id: str, note_id: str, db: Session = Depends(get_d
     db.delete(item)
     db.commit()
     return {"status": "deleted", "id": note_id}
+
+
+# ---------------------------------------------------------------------------
+# Essential User Capabilities: Share Link, Onboarding, Security Audit, E2E Flows & Single-Model AI Tasks
+# ---------------------------------------------------------------------------
+
+def _load_snapshot_intel_data(db: Session, repo_id: str, commit_sha: str | None = None):
+    snap = _read_snapshot(db, repo_id, commit_sha)
+    file_rows = db.execute(
+        select(CodeFile.path, CodeFile.language, CodeFile.content)
+        .where(CodeFile.snapshot_id == snap.id)
+        .order_by(CodeFile.path)
+        .limit(1200)
+    ).all()
+    files = [(p, lg or "text", c or "") for p, lg, c in file_rows]
+    sym_rows = db.execute(
+        select(Symbol, CodeFile.path)
+        .join(CodeFile, Symbol.file_id == CodeFile.id)
+        .where(Symbol.snapshot_id == snap.id)
+        .limit(4000)
+    ).all()
+    symbols = []
+    for sym, path in sym_rows:
+        sym.path = path
+        symbols.append(sym)
+    deps = list(db.execute(select(Dependency.source_path, Dependency.target_path).where(Dependency.snapshot_id == snap.id)).all())
+    return snap, files, symbols, [(s, t) for s, t in deps]
+
+
+@app.post("/api/repos/{repo_id}/share")
+def enable_share_link(
+    repo_id: str,
+    rotate: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Enable or rotate a read-only share token so teammates can inspect this project without 403."""
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    require_owned_repo(repo, user)
+    if rotate or not repo.share_token:
+        repo.share_token = secrets.token_urlsafe(24)
+        db.commit()
+        db.refresh(repo)
+    return {"repo_id": repo.id, "share_enabled": True, "share_token": repo.share_token}
+
+
+@app.delete("/api/repos/{repo_id}/share")
+def revoke_share_link(
+    repo_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Revoke active read-only share token for this repository."""
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    require_owned_repo(repo, user)
+    repo.share_token = None
+    db.commit()
+    return {"repo_id": repo.id, "share_enabled": False}
+
+
+@app.get("/api/repos/{repo_id}/onboarding")
+def get_repo_onboarding(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Ordered file reading path, .env inspector, and runbook commands for fast onboarding."""
+    from .essential_intel import build_onboarding_pack
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    return build_onboarding_pack(files, symbols, deps, snap.commit_sha, lang=lang)
+
+
+@app.get("/api/repos/{repo_id}/security-audit")
+def get_repo_security_audit(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Real-world secret exposure & static security vulnerability scan with strict masking."""
+    from .essential_intel import scan_security_audit
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, _symbols, _deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    return scan_security_audit(files, snap.commit_sha, lang=lang)
+
+
+@app.get("/api/repos/{repo_id}/e2e-flows")
+def get_repo_e2e_flows(
+    repo_id: str,
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Link Frontend API calls -> Backend route handlers -> Data models/tables."""
+    from .essential_intel import extract_e2e_flows
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    return extract_e2e_flows(files, deps, snap.commit_sha)
+
+
+@app.post("/api/repos/{repo_id}/ai-task")
+def run_repo_ai_task(
+    repo_id: str,
+    payload: AITaskRequest,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Execute any single-model grounded AI workflow (onboarding, security, flow, impact)."""
+    from .essential_intel import execute_single_model_task
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, symbols, deps = _load_snapshot_intel_data(db, repo_id, payload.commit_sha)
+    return execute_single_model_task(
+        repo=repo,
+        commit_sha=snap.commit_sha,
+        files=files,
+        symbols=symbols,
+        deps=deps,
+        task=payload.task,
+        target_path=payload.target_path,
+        line_start=payload.line_start,
+        line_end=payload.line_end,
+        finding_title=payload.finding_title,
+        finding_kind=payload.finding_kind,
+        route=payload.route,
+        lang=payload.lang,
+    )

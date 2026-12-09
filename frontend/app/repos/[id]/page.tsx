@@ -4,7 +4,7 @@ import Link from "next/link";
 import ArchitectureFigure from "../../components/ArchitectureFigure";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { api, type JobInfo, type Repo, type SourceLocation } from "../../../lib/api";
+import { api, saveRepoShareToken, type JobInfo, type Repo, type SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { Ask, Contributors, Files, Graph, Timeline } from "../../components/RepoPanels";
 import ProjectSummary from "../../components/ProjectSummary";
@@ -12,10 +12,11 @@ import Icon, { type IconName } from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
 import FeatureEvidencePanel from "../../components/FeatureEvidencePanel";
 import DiscoveryStudio from "../../components/DiscoveryStudio";
+import EssentialToolkitPanel from "../../components/EssentialToolkitPanel";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf } from "../../components/WorkspaceUI";
 
-type MainTab = "overview" | "features" | "code" | "ai";
+type MainTab = "overview" | "toolkit" | "features" | "code" | "ai";
 type CodeSubTab = "ide" | "graph" | "contributors" | "discovery";
 
 const ANALYSIS_STAGES = [
@@ -46,8 +47,14 @@ function ongoing(status?: string) {
   return status === "queued" || status === "running";
 }
 
-function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab } {
+function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab; toolkitMode?: "onboarding" | "security" } {
   switch ((raw || "").toLowerCase()) {
+    case "toolkit":
+    case "onboarding":
+      return { main: "toolkit", sub: "ide", toolkitMode: "onboarding" };
+    case "security":
+    case "secrets":
+      return { main: "toolkit", sub: "ide", toolkitMode: "security" };
     case "features":
       return { main: "features", sub: "ide" };
     case "code":
@@ -72,6 +79,7 @@ function Workspace({ id }: { id: string }) {
   const [repo, setRepo] = useState<Repo | null>(null);
   const [job, setJob] = useState<JobInfo | null>(null);
   const [tab, setTab] = useState<MainTab>("overview");
+  const [toolkitMode, setToolkitMode] = useState<"onboarding" | "security">("onboarding");
   const [codeSubtab, setCodeSubtab] = useState<CodeSubTab>("ide");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const chat = useChat();
@@ -81,6 +89,9 @@ function Workspace({ id }: { id: string }) {
   const [editedFiles, setEditedFiles] = useState<Record<string, string>>({});
   const [zipBusy, setZipBusy] = useState(false);
   const [zipErr, setZipErr] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   useEffect(() => {
     try {
@@ -89,12 +100,17 @@ function Workspace({ id }: { id: string }) {
     } catch {}
   }, [id]);
 
-  // Honor ?tab= query param on mount (supports /projects/[id]/* aliases)
+  // Honor ?tab= and persist ?share= token on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const shareTok = params.get("share");
+    if (shareTok) {
+      saveRepoShareToken(id, shareTok);
+    }
     const mapped = mapInitialTab(params.get("tab"));
     setTab(mapped.main);
     setCodeSubtab(mapped.sub);
+    if (mapped.toolkitMode) setToolkitMode(mapped.toolkitMode);
   }, [id]);
 
   const handleApplyEdit = useCallback(
@@ -169,7 +185,8 @@ function Workspace({ id }: { id: string }) {
 
   const navItems: Array<{ id: MainTab; label: string; icon: IconName }> = [
     { id: "overview", label: vi ? "Tổng quan" : "Overview", icon: "overview" },
-    { id: "features", label: vi ? "Chức năng" : "Features", icon: "layers" },
+    { id: "toolkit", label: vi ? "Tiếp quản & Bảo mật" : "Onboarding & Security", icon: "shield" },
+    { id: "features", label: vi ? "Chức năng & Luồng" : "Features & Flows", icon: "layers" },
     { id: "code", label: vi ? "Mã nguồn & lịch sử" : "Code & History", icon: "code" },
     { id: "ai", label: vi ? "Hỏi đáp & Giám định AI" : "AI Q&A Inspector", icon: "sparkles" },
   ];
@@ -303,6 +320,44 @@ function Workspace({ id }: { id: string }) {
     }
   }
 
+  async function handleEnableShare(rotate = false) {
+    if (!repo || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const res = await api.enableShare(repo.id, rotate);
+      setRepo((prev) => (prev ? { ...prev, share_enabled: res.share_enabled, share_token: res.share_token } : prev));
+    } catch (e) {
+      setError(messageOf(e, locale));
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  async function handleRevokeShare() {
+    if (!repo || shareBusy) return;
+    setShareBusy(true);
+    try {
+      await api.revokeShare(repo.id);
+      setRepo((prev) => (prev ? { ...prev, share_enabled: false, share_token: null } : prev));
+    } catch (e) {
+      setError(messageOf(e, locale));
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  const shareUrl =
+    repo?.share_token && typeof window !== "undefined"
+      ? `${window.location.origin}/repos/${repo.id}?share=${encodeURIComponent(repo.share_token)}`
+      : "";
+
+  function copyShareLink() {
+    if (!shareUrl) return;
+    navigator.clipboard.writeText(shareUrl).catch(() => {});
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 2000);
+  }
+
   const errorBox = error && (
     <div className="notice error" role="alert">
       {error}{" "}
@@ -430,7 +485,14 @@ function Workspace({ id }: { id: string }) {
             </div>
 
             <div className="jewel-ws-actions">
-              {ongoing(job?.status) && job ? (
+              {repo.is_shared_view && (
+                <span className="jewel-status-pill" title={vi ? "Link chia sẻ chỉ đọc" : "Read-only shared view"}>
+                  <span className="jewel-dot" aria-hidden="true" />
+                  {vi ? "Đang xem chung (Chỉ đọc)" : "Shared Read-only"}
+                </span>
+              )}
+
+              {!repo.is_shared_view && ongoing(job?.status) && job ? (
                 <button
                   type="button"
                   className="jewel-ghost-btn"
@@ -439,19 +501,35 @@ function Workspace({ id }: { id: string }) {
                 >
                   {vi ? "Dừng phân tích" : "Stop analysis"}
                 </button>
-              ) : job?.status === "cancelled" ||
-                repo.status === "partial" ||
-                repo.status === "cancelled" ||
-                repo.status === "failed" ? (
+              ) : !repo.is_shared_view &&
+                (job?.status === "cancelled" ||
+                  repo.status === "partial" ||
+                  repo.status === "cancelled" ||
+                  repo.status === "failed") ? (
                 <button type="button" className="jewel-cta-btn jewel-scan-cta" disabled={sending} onClick={handleResume}>
                   {vi ? "Tiếp tục phân tích" : "Resume analysis"}
                 </button>
               ) : null}
 
-              <button type="button" className="jewel-ghost-btn" disabled={busy} onClick={sync}>
-                <Icon name="refresh" size={14} />
-                {busy ? t.btnResyncing : t.btnResync}
-              </button>
+              {!repo.is_shared_view && (
+                <button type="button" className="jewel-ghost-btn" disabled={busy} onClick={sync}>
+                  <Icon name="refresh" size={14} />
+                  {busy ? t.btnResyncing : t.btnResync}
+                </button>
+              )}
+
+              {repo.is_owner && (
+                <button
+                  type="button"
+                  className="jewel-ghost-btn"
+                  style={{ borderColor: repo.share_enabled ? "rgba(46, 229, 157, 0.55)" : undefined }}
+                  onClick={() => setShareOpen(true)}
+                  title={vi ? "Tạo link chia sẻ cho thành viên nhóm" : "Share project with team"}
+                >
+                  <Icon name="globe" size={14} />
+                  {repo.share_enabled ? (vi ? "Đang chia sẻ" : "Shared") : vi ? "Chia sẻ nhóm" : "Share"}
+                </button>
+              )}
 
               {repo.snapshot && (
                 <button
@@ -467,15 +545,17 @@ function Workspace({ id }: { id: string }) {
 
               <ReportExportModal repoId={id} open={reportOpen} onClose={() => setReportOpen(false)} />
 
-              <button
-                type="button"
-                className="jewel-ghost-btn"
-                style={{ color: "#FDA4AF" }}
-                disabled={deleting || busy}
-                onClick={handleDeleteRepo}
-              >
-                {deleting ? <span className="spinner" /> : vi ? "Xóa kho" : "Delete"}
-              </button>
+              {!repo.is_shared_view && (
+                <button
+                  type="button"
+                  className="jewel-ghost-btn"
+                  style={{ color: "#FDA4AF" }}
+                  disabled={deleting || busy}
+                  onClick={handleDeleteRepo}
+                >
+                  {deleting ? <span className="spinner" /> : vi ? "Xóa kho" : "Delete"}
+                </button>
+              )}
             </div>
           </div>
 
@@ -605,7 +685,68 @@ function Workspace({ id }: { id: string }) {
             </p>
           )}
 
-          {/* Main 4-Tab Views */}
+          {shareOpen && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={vi ? "Chia sẻ kết quả phân tích" : "Share project analysis"}>
+              <div className="modal-card" style={{ maxWidth: 520, display: "grid", gap: 12 }}>
+                <h3 style={{ margin: 0 }}>{vi ? "Chia sẻ dự án cho thành viên nhóm" : "Share Project Analysis"}</h3>
+                <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+                  {vi
+                    ? "Bất kỳ thành viên hoặc giảng viên nào có đường link này đều xem được Tổng quan, Tiếp quản, Bảo mật, Luồng E2E và Mã nguồn ở chế độ Chỉ đọc (không bị lỗi 403 và không cần quét lại)."
+                    : "Anyone with this link can inspect Overview, Onboarding, Security, E2E Flows, and Source Code in read-only mode without 403 errors."}
+                </p>
+
+                {repo.share_enabled && shareUrl ? (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    <div
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "var(--jewel-glass-soft)",
+                        border: "1px solid var(--jewel-border)",
+                        fontFamily: "var(--mono)",
+                        fontSize: 12.5,
+                        wordBreak: "break-all",
+                        color: "var(--jewel-aqua)",
+                      }}
+                    >
+                      {shareUrl}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button type="button" className="primary" onClick={copyShareLink}>
+                        {shareCopied ? (vi ? "Đã chép link ✓" : "Copied ✓") : vi ? "Sao chép link cho thành viên" : "Copy share link"}
+                      </button>
+                      <button type="button" className="quiet" disabled={shareBusy} onClick={() => void handleEnableShare(true)}>
+                        {vi ? "Đổi link mới" : "Rotate link"}
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet"
+                        style={{ color: "#FDA4AF" }}
+                        disabled={shareBusy}
+                        onClick={() => void handleRevokeShare()}
+                      >
+                        {vi ? "Tắt chia sẻ" : "Revoke link"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <button type="button" className="primary" disabled={shareBusy} onClick={() => void handleEnableShare(false)}>
+                      {shareBusy ? (vi ? "Đang tạo..." : "Creating...") : vi ? "Bật link chia sẻ xem chung" : "Enable Read-only Share Link"}
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button type="button" className="text-action" onClick={() => setShareOpen(false)}>
+                    {vi ? "Đóng" : "Close"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Main 5-Tab Views */}
           {repo.snapshot ? (
             <>
               {tab === "overview" && (
@@ -613,7 +754,26 @@ function Workspace({ id }: { id: string }) {
                   key={locale + repo.snapshot.commit_sha}
                   repo={repo}
                   onOpen={openSource}
-                  onSwitchTab={(next) => setTab(next as MainTab)}
+                  onSwitchTab={(next) => {
+                    if (next === "security") {
+                      setToolkitMode("security");
+                      setTab("toolkit");
+                    } else if (next === "onboarding") {
+                      setToolkitMode("onboarding");
+                      setTab("toolkit");
+                    } else {
+                      setTab(next as MainTab);
+                    }
+                  }}
+                />
+              )}
+
+              {tab === "toolkit" && (
+                <EssentialToolkitPanel
+                  key={`${repo.snapshot.id}-${toolkitMode}`}
+                  repo={repo}
+                  initialMode={toolkitMode}
+                  onOpen={openSource}
                 />
               )}
 

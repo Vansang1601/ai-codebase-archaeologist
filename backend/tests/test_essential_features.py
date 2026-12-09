@@ -1,0 +1,203 @@
+"""Tests for the 4 essential real-world user features + unified single-model AI task engine."""
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from uuid import uuid4
+
+from test_auth import client, _make_user, _auth_header
+from app.config import get_settings
+
+
+def _build_fullstack_zip() -> bytes:
+    """Create a realistic mini fullstack repo (Next.js @/ alias + FastAPI prefixed router + SQLite/SQLAlchemy + .env.example + security risks)."""
+    buf = io.BytesIO()
+    secret_a = "AIza" + "SyFakeUnitTestKey12345678901234567890"
+    secret_b = "ghp_" + "UnitTestToken1234567890abcdef12345"
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("README.md", "# Demo Shop\nFullstack sample application.\n")
+        zf.writestr(".env.example", "DATABASE_URL=postgresql://localhost:5432/demo\nAUTH_SECRET=change-me\nSTRIPE_API_KEY=\n")
+        zf.writestr("docker-compose.yml", "services:\n  api:\n    environment:\n      MY_SERVICE_PORT: ${MY_SERVICE_PORT:-8080}\n")
+        zf.writestr(
+            "frontend/tsconfig.json",
+            json.dumps(
+                {
+                    "compilerOptions": {
+                        "baseUrl": ".",
+                        "paths": {"@/*": ["./src/*"]},
+                    }
+                }
+            ),
+        )
+        zf.writestr(
+            "frontend/package.json",
+            json.dumps({"name": "demo-fe", "scripts": {"dev": "next dev", "build": "next build"}}),
+        )
+        zf.writestr(
+            "frontend/src/lib/api.ts",
+            'export async function fetchOrders() {\n  return fetch("/api/orders/list", { method: "GET" });\n}\n'
+            'export async function renderBio(html: string) { return "<div dangerouslySetInnerHTML={{__html: html}} />"; }\n',
+        )
+        zf.writestr(
+            "frontend/src/app/page.tsx",
+            'import { fetchOrders } from "@/lib/api";\nexport default function HomePage() {\n  return fetchOrders();\n}\n',
+        )
+        zf.writestr(
+            "backend/requirements.txt",
+            "fastapi>=0.115\nsqlalchemy>=2.0\n",
+        )
+        zf.writestr(
+            "backend/models.py",
+            "class OrderRecord:\n    id: int\n",
+        )
+        zf.writestr(
+            "backend/orders.py",
+            "import os\n"
+            "from fastapi import APIRouter\n"
+            "from models import OrderRecord\n"
+            'router = APIRouter(prefix="/api/orders")\n'
+            f'GOOGLE_KEY = "{secret_a}"\n'
+            f'GH_TOK = "{secret_b}"\n'
+            'DB_DSN = os.getenv("CUSTOM_DB_DSN", "sqlite://")\n'
+            '@router.get("/list")\n'
+            "def list_orders(db, user_input: str = ''):\n"
+            '    db.execute(f"SELECT * FROM orders WHERE name = {user_input}")\n'
+            "    return db.query(OrderRecord).all()\n",
+        )
+    return buf.getvalue()
+
+
+def test_essential_features_end_to_end(monkeypatch):
+    monkeypatch.setattr(get_settings(), "llm_provider", "mock")
+    owner = _make_user(f"essential-owner-{uuid4().hex[:6]}@example.com")
+    other = _make_user(f"essential-other-{uuid4().hex[:6]}@example.com")
+    client.cookies.clear()
+
+    # 1. Upload fullstack ZIP -> verifies @/ alias resolution + E2E cross-layer api_call edge
+    zip_bytes = _build_fullstack_zip()
+    up = client.post(
+        "/api/repos/upload-zip",
+        content=zip_bytes,
+        headers={
+            **_auth_header(owner["access_token"]),
+            "X-Filename": "demo-shop.zip",
+            "X-Project-Name": "Demo Shop",
+            "X-Source-Mode": "zip",
+        },
+    )
+    assert up.status_code == 200, up.text
+    repo_id = up.json()["repository_id"]
+    assert up.json()["dependency_count"] >= 2
+
+    repo_resp = client.get(f"/api/repos/{repo_id}", headers=_auth_header(owner["access_token"]))
+    assert repo_resp.status_code == 200
+    sha = repo_resp.json()["snapshot"]["commit_sha"]
+
+    # Check TS @/ alias + E2E cross-layer edge appear in graph & impact analysis
+    graph_resp = client.get(f"/api/repos/{repo_id}/graph", params={"commit_sha": sha}, headers=_auth_header(owner["access_token"]))
+    assert graph_resp.status_code == 200
+    edges = {(e["source"], e["target"], e["kind"]) for e in graph_resp.json()["edges"]}
+    assert ("frontend/src/app/page.tsx", "frontend/src/lib/api.ts", "import") in edges
+    assert ("frontend/src/lib/api.ts", "backend/orders.py", "api_call") in edges
+
+    # Impact on backend/orders.py propagates across api_call + @/ import up to page.tsx!
+    imp_resp = client.post(
+        f"/api/repos/{repo_id}/impact",
+        json={"target_path": "backend/orders.py", "depth": 3, "commit_sha": sha},
+        headers=_auth_header(owner["access_token"]),
+    )
+    assert imp_resp.status_code == 200
+    assert "frontend/src/lib/api.ts" in imp_resp.json()["affected"]
+    assert "frontend/src/app/page.tsx" in imp_resp.json()["affected"]
+
+    # 2. E2E Flows API links UI caller -> API handler -> Data model
+    e2e_resp = client.get(f"/api/repos/{repo_id}/e2e-flows", params={"commit_sha": sha}, headers=_auth_header(owner["access_token"]))
+    assert e2e_resp.status_code == 200
+    e2e = e2e_resp.json()
+    assert e2e["summary"]["matched_frontend_calls"] >= 1
+    flow0 = next((fl for fl in e2e["flows"] if fl["route"] == "/api/orders/list"), None)
+    assert flow0 is not None
+    assert flow0["verified"] == "full_stack"
+    assert flow0["frontend"]["path"] == "frontend/src/lib/api.ts"
+    assert flow0["backend"]["handler"] == "list_orders"
+    assert any(m["name"] == "OrderRecord" for m in flow0["data_models"])
+
+    # 3. Security & Secret Audit finds secrets (masked!) + SQLi
+    sec_resp = client.get(f"/api/repos/{repo_id}/security-audit", params={"commit_sha": sha, "lang": "vi"}, headers=_auth_header(owner["access_token"]))
+    assert sec_resp.status_code == 200
+    sec = sec_resp.json()
+    assert sec["security_score"] < 85
+    kinds = {f["kind"] for f in sec["findings"]}
+    assert "hardcoded_secret" in kinds
+    assert "sql_injection" in kinds
+    # Verify raw secrets are masked in returned snippets
+    raw_dump = json.dumps(sec)
+    assert "SyFakeUnitTestKey" not in raw_dump
+    assert "UnitTestToken12345" not in raw_dump
+
+    # 4. Smart Onboarding Runbook & .env Inspector
+    ob_resp = client.get(f"/api/repos/{repo_id}/onboarding", params={"commit_sha": sha, "lang": "vi"}, headers=_auth_header(owner["access_token"]))
+    assert ob_resp.status_code == 200
+    ob = ob_resp.json()
+    assert len(ob["reading_steps"]) >= 5
+    env_names = {e["name"] for e in ob["env_vars"]}
+    assert {"DATABASE_URL", "AUTH_SECRET", "CUSTOM_DB_DSN", "MY_SERVICE_PORT"}.issubset(env_names)
+    cmds = {c["command"] for c in ob["commands"]}
+    assert "docker compose up -d --build" in cmds
+
+    # 5. Single-Model AI Tasks (all 4 tasks cite [E#] + work cleanly in fallback or active LLM mode)
+    for task_payload in (
+        {"task": "onboarding_guide", "lang": "vi", "commit_sha": sha},
+        {"task": "security_explain", "target_path": "backend/orders.py", "line_start": 6, "line_end": 7, "lang": "vi", "commit_sha": sha},
+        {"task": "flow_explain", "target_path": "backend/orders.py", "route": "/api/orders/list", "lang": "vi", "commit_sha": sha},
+        {"task": "impact_explain", "target_path": "backend/orders.py", "lang": "vi", "commit_sha": sha},
+    ):
+        ai_resp = client.post(f"/api/repos/{repo_id}/ai-task", json=task_payload, headers=_auth_header(owner["access_token"]))
+        assert ai_resp.status_code == 200, ai_resp.text
+        body = ai_resp.json()
+        assert "[E1]" in body["answer"]
+        assert len(body["evidence"]) >= 1
+        assert "SyFakeUnitTestKey" not in json.dumps(body)
+
+    # 6. Multi-task Research Candidate Generation (for training 1 model for the whole site)
+    cand_resp = client.get(
+        f"/api/research/{repo_id}/candidates",
+        params={"commit_sha": sha, "project_name": "Demo Shop", "task_focus": "multi_task"},
+        headers=_auth_header(owner["access_token"]),
+    )
+    assert cand_resp.status_code == 200, cand_resp.text
+    cand_tasks = {c["task_type"] for c in cand_resp.json()["candidates"]}
+    assert {"code_and_description", "onboarding", "flow", "impact", "security_review"}.issubset(cand_tasks)
+
+    # 7. 1-Click Share Link: Other user gets 403 before share, 200 read with X-Share-Token, still blocked from mutating, and 403 again after revoke!
+    assert client.get(f"/api/repos/{repo_id}", headers=_auth_header(other["access_token"])).status_code == 403
+    assert client.get(f"/api/repos/{repo_id}/onboarding").status_code == 401
+
+    sh_en = client.post(f"/api/repos/{repo_id}/share", headers=_auth_header(owner["access_token"]))
+    assert sh_en.status_code == 200
+    share_token = sh_en.json()["share_token"]
+    assert share_token
+
+    # Teammate (even guest or another logged-in user) reads everything via X-Share-Token
+    shared_repo = client.get(f"/api/repos/{repo_id}", headers={"X-Share-Token": share_token})
+    assert shared_repo.status_code == 200
+    assert shared_repo.json()["is_shared_view"] is True
+    assert shared_repo.json()["share_token"] is None  # share_token itself is not echoed to viewer
+
+    assert client.get(f"/api/repos/{repo_id}/onboarding", headers={"X-Share-Token": share_token}).status_code == 200
+    assert client.get(f"/api/repos/{repo_id}/security-audit", headers={"X-Share-Token": share_token}).status_code == 200
+    assert client.get(f"/api/repos/{repo_id}/e2e-flows", headers={"X-Share-Token": share_token}).status_code == 200
+    assert client.get(f"/api/research/deep-audit/{repo_id}", headers={"X-Share-Token": share_token}).status_code == 200
+
+    # Read-only check: viewer cannot sync, resume, or delete even with valid share token
+    assert client.post(f"/api/repos/{repo_id}/sync", json={}, headers={"X-Share-Token": share_token}).status_code == 401
+    assert client.post(f"/api/repos/{repo_id}/sync", json={}, headers={**_auth_header(other["access_token"]), "X-Share-Token": share_token}).status_code == 403
+    assert client.delete(f"/api/repos/{repo_id}", headers={**_auth_header(other["access_token"]), "X-Share-Token": share_token}).status_code == 403
+
+    # Revoke share link -> viewer access is immediately revoked
+    sh_rev = client.delete(f"/api/repos/{repo_id}/share", headers=_auth_header(owner["access_token"]))
+    assert sh_rev.status_code == 200
+    assert sh_rev.json()["share_enabled"] is False
+    assert client.get(f"/api/repos/{repo_id}", headers={"X-Share-Token": share_token}).status_code == 401
+    assert client.get(f"/api/repos/{repo_id}", headers={**_auth_header(other["access_token"]), "X-Share-Token": share_token}).status_code == 403

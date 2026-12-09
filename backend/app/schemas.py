@@ -64,3 +64,15 @@ class EvidenceNoteCreate(BaseModel):
     line_start: int = Field(ge=1)
     line_end: int = Field(ge=1)
     note: str = Field(default="", max_length=4000)
+
+
+class AITaskRequest(BaseModel):
+    task: Literal["onboarding_guide", "security_explain", "flow_explain", "impact_explain"]
+    target_path: str | None = Field(default=None, max_length=1000)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
+    finding_title: str | None = Field(default=None, max_length=500)
+    finding_kind: str | None = Field(default=None, max_length=100)
+    route: str | None = Field(default=None, max_length=500)
+    lang: str = Field(default="vi", max_length=10)
+    commit_sha: str | None = Field(default=None, max_length=64)
