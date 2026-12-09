@@ -102,21 +102,56 @@ class Settings(BaseSettings):
             raise ValueError("Lỗi cấu hình: LLM_TEMPERATURE phải nằm trong khoảng 0.0 đến 2.0.")
         return v
 
+    @field_validator(
+        "public_url",
+        "cors_origins",
+        "auth_secret",
+        "backend_internal_secret",
+        "auth_github_id",
+        "auth_github_secret",
+        "auth_google_id",
+        "auth_google_secret",
+        "github_client_id",
+        "github_client_secret",
+        "google_client_id",
+        "google_client_secret",
+        "allowed_email_domains",
+        mode="before",
+    )
+    @classmethod
+    def _clean_secret_strings(cls, v):
+        if v is None:
+            return ""
+        s = str(v).strip()
+        if len(s) >= 2 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "'" and s[-1] == "'")):
+            s = s[1:-1].strip()
+        return s
+
     @model_validator(mode="after")
     def _sync_aliases(self) -> "Settings":
-        # Đồng bộ timeout và OAuth ID giữa tên mới & tên cũ
+        # Đồng bộ timeout và OAuth ID giữa tên mới (GITHUB_CLIENT_*) & tên cũ (AUTH_GITHUB_*)
+        # Ưu tiên biến chuẩn mới (GITHUB_CLIENT_*, GOOGLE_CLIENT_*) để scripts/configure_oauth.py
+        # không bị giá trị cũ ở AUTH_* che khuất.
         if self.llm_timeout != 45 and self.llm_timeout_seconds == 45:
             self.llm_timeout_seconds = self.llm_timeout
         elif self.llm_timeout_seconds != 45 and self.llm_timeout == 45:
             self.llm_timeout = self.llm_timeout_seconds
-        if not self.auth_github_id and self.github_client_id:
+        if self.github_client_id:
             self.auth_github_id = self.github_client_id
-        if not self.auth_github_secret and self.github_client_secret:
+        elif self.auth_github_id:
+            self.github_client_id = self.auth_github_id
+        if self.github_client_secret:
             self.auth_github_secret = self.github_client_secret
-        if not self.auth_google_id and self.google_client_id:
+        elif self.auth_github_secret:
+            self.github_client_secret = self.auth_github_secret
+        if self.google_client_id:
             self.auth_google_id = self.google_client_id
-        if not self.auth_google_secret and self.google_client_secret:
+        elif self.auth_google_id:
+            self.google_client_id = self.auth_google_id
+        if self.google_client_secret:
             self.auth_google_secret = self.google_client_secret
+        elif self.auth_google_secret:
+            self.google_client_secret = self.auth_google_secret
         return self
 
     @property

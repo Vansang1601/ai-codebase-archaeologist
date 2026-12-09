@@ -9,11 +9,12 @@ export function getToken(): string | null {
 
 export function setToken(token: string | null) {
   if (typeof window === "undefined") return;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
   if (token) {
     // Secure session cookie - strictly not stored in localStorage
-    document.cookie = `session_token=${token}; path=/; max-age=604800; SameSite=Lax`;
+    document.cookie = `session_token=${token}; path=/; max-age=604800; SameSite=Lax${secure}`;
   } else {
-    document.cookie = "session_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    document.cookie = `session_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${secure}`;
   }
 }
 
@@ -603,13 +604,27 @@ export const api = {
     github_app_configured?: boolean;
     enabled?: boolean;
     allow_dev_login?: boolean;
+    public_origin?: string;
+    callback_urls?: { github: string; google: string };
+    oauth_diagnostics?: {
+      github_client_id_preview?: string;
+      google_client_id_preview?: string;
+      warnings?: string[];
+    };
+    required_configs?: string[];
     message?: string;
   }>("/api/auth/status"),
 
-  oauthUrl: (provider: "github" | "google") => {
+  oauthUrl: (provider: "github" | "google", opts?: { next?: string; mode?: "login" | "link" }) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const qs = origin ? `?redirect_uri=${encodeURIComponent(`${origin}/api/auth/oauth/${provider}/callback`)}` : "";
-    return request<{ url: string }>(`/api/auth/oauth/${provider}/url${qs}`);
+    const params = new URLSearchParams();
+    if (origin) {
+      params.set("redirect_uri", `${origin}/api/auth/oauth/${provider}/callback`);
+    }
+    if (opts?.next) params.set("next", opts.next);
+    if (opts?.mode) params.set("mode", opts.mode);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return request<{ url: string; state?: string; redirect_uri?: string }>(`/api/auth/oauth/${provider}/url${qs}`);
   },
 
   authLoginUrl: `${API}/api/auth/oauth/github/url`,

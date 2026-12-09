@@ -2,7 +2,7 @@
 
 Evidence-first codebase exploration and change intelligence. Full source upgrade based on the team's existing project, not a mockup or patch installer.
 
-**Bắt đầu:** [BAT_DAU.md](BAT_DAU.md) · [AI training](research/README.md) · [Verification](TEST_RESULTS.md) · [Current scope](docs/IMPLEMENTATION_STATUS.md).
+**Bắt đầu:** [BAT_DAU.md](BAT_DAU.md) · [OAuth GitHub & Google](docs/OAUTH_SETUP.md) · [AI training](research/README.md) · [Verification](TEST_RESULTS.md) · [Current scope](docs/IMPLEMENTATION_STATUS.md).
 
 ```powershell
 ollama pull qwen3:4b
