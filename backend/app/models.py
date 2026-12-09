@@ -1,8 +1,9 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Integer, Float, Text, DateTime, ForeignKey, UniqueConstraint, Index
+from sqlalchemy import String, Integer, Float, Text, DateTime, ForeignKey, UniqueConstraint, Index, func
 from sqlalchemy.orm import Mapped, mapped_column
+from .access_policy import PUBLIC_TENANT_ID
 from .database import Base
 
 
@@ -18,7 +19,10 @@ class Repository(Base):
     __tablename__ = "repositories"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     tenant_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True)
-    canonical_url: Mapped[str] = mapped_column(String(500), unique=True, index=True)
+    canonical_url: Mapped[str] = mapped_column(String(500))
+    __table_args__ = (
+        Index("uq_repositories_scope_url", canonical_url, func.coalesce(tenant_id, PUBLIC_TENANT_ID), unique=True),
+    )
     owner: Mapped[str] = mapped_column(String(200), index=True)
     name: Mapped[str] = mapped_column(String(200), index=True)
     display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)

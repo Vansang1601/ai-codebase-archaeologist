@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from .hardening import repo_access, job_access, require_owned_repo, require_owned_job, allowed_llm_config, read_upload, safe_zip_path, check_archive
 from typing import Optional
 
+from .access_policy import PUBLIC_TENANT_ID
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk, ChatMessage, PullRequest, EvidenceNote
@@ -88,6 +90,10 @@ async def lifespan(app: FastAPI):
                 conn.execute(text(stmt))
             except Exception:
                 pass
+    if engine.dialect.name == "postgresql":
+        migration = Path(__file__).resolve().parents[1] / "migrations" / "V006__repository_scope.sql"
+        with engine.begin() as conn:
+            conn.exec_driver_sql(migration.read_text(encoding="utf-8"))
     task = asyncio.create_task(_trash_cleanup_loop())
     try:
         yield
@@ -235,8 +241,13 @@ def create_repository(payload: RepositoryCreate, request: Request, db: Session =
         canonical = canonicalize_github_url(payload.url)
     except RepositoryUrlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    repo = db.scalar(select(Repository).where(Repository.canonical_url == canonical.url))
     tenant_id = get_user_tenant_id(user) if user else None
+    # Legacy public scans use the default tenant; newer guest scans use NULL.
+    scope = Repository.tenant_id == tenant_id
+    if tenant_id is None:
+        scope = Repository.tenant_id.is_(None) | (Repository.tenant_id == PUBLIC_TENANT_ID)
+    lookup = select(Repository).where(Repository.canonical_url == canonical.url, scope)
+    repo = db.scalar(lookup)
     if repo is None:
         clean_display = (payload.display_name or "").strip()[:200] or None
         repo = Repository(
@@ -253,18 +264,10 @@ def create_repository(payload: RepositoryCreate, request: Request, db: Session =
             db.refresh(repo)
         except IntegrityError:
             db.rollback()
-            repo = db.scalar(select(Repository).where(Repository.canonical_url == canonical.url))
+            repo = db.scalar(lookup)
             if repo is None:
                 raise
-    if repo.tenant_id is not None:
-        repo_access(repo, user)
-    elif tenant_id:
-        # Claim guest GitHub repository only while its ownership is still null.
-        from sqlalchemy import update
-        db.execute(update(Repository).where(Repository.id == repo.id, Repository.tenant_id.is_(None)).values(tenant_id=tenant_id))
-        db.commit()
-        db.refresh(repo)
-        repo_access(repo, user)
+    repo_access(repo, user)
     if payload.display_name and payload.display_name.strip() and user is not None and repo.tenant_id == tenant_id:
         repo.display_name = payload.display_name.strip()[:200]
         db.commit()

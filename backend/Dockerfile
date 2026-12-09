@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels/pkg /wheels/pkg/*
 
 COPY pytest.ini .
 COPY app ./app
+COPY migrations/V006__repository_scope.sql ./migrations/
 COPY tests ./tests
 RUN chown -R appuser:appuser /app
 

@@ -166,9 +166,6 @@ export default function Header() {
               <Icon name="upRight" size={14} />
             </Link>
           )}
-          <Link href="/#analyze" className="jewel-cta-btn jewel-scan-cta">
-            <span>+ {locale === "vi" ? "Quét dự án" : "Scan Repo"}</span>
-          </Link>
         </div>
       </div>
     </header>

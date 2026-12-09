@@ -2,9 +2,15 @@
 
 import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
+import { ApiError } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 
 export function messageOf(error: unknown, locale: "en" | "vi" = "en") {
+  if (error instanceof ApiError && error.status === 403 && error.message === "Forbidden") {
+    return locale === "vi"
+      ? "Dự án này thuộc workspace khác. Hãy mở dự án từ Thư viện của bạn hoặc phân tích lại link GitHub ở Trang chủ."
+      : "This project belongs to another workspace. Open a project from your Library or analyze the GitHub link from Home.";
+  }
   if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) {
     return locale === "vi" ? "Chưa kết nối được máy chủ. Kiểm tra backend rồi thử lại." : "Could not reach the server. Check that the backend is running and try again.";
   }

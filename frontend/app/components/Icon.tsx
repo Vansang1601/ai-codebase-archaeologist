@@ -169,6 +169,7 @@ const paths = {
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   pause: <path d="M9 5v14M15 5v14" />,
   play: <path d="m7 4 13 8-13 8z" />,
+  chevronDown: <polyline points="6 9 12 15 18 9" />,
   github: (
     <path
       fill="currentColor"
