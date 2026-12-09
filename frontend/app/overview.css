@@ -14,20 +14,17 @@
   width: 100%;
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  background: #0D1617;
+  background: #08181C;
 }
 :root:not(.dark) .architecture-figure-cropped .architecture-crop-box {
   background: #EFF4EF;
 }
 .architecture-figure-cropped .architecture-crop-box img {
-  position: absolute;
-  width: 190%;
-  height: auto;
-  max-width: none;
-  right: -2%;
-  top: 53%;
-  transform: translateY(-53%);
-  object-fit: contain;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
 }
 
 /* Full-bleed Home Hero Illustration matching Light/Dark */
@@ -42,7 +39,7 @@
       rgba(239, 244, 239, 0.18) calc(50% + 60px),
       transparent calc(50% + 145px)
     ),
-    url("/archaeologist-ui/hero-light.webp?v=4k") !important;
+    url("/archaeologist-ui/hero-light.webp?v=4k2") !important;
   background-size: cover !important;
   background-position: right center !important;
   background-repeat: no-repeat !important;
@@ -58,7 +55,7 @@
       rgba(8, 24, 28, 0.2) calc(50% + 60px),
       transparent calc(50% + 145px)
     ),
-    url("/archaeologist-ui/hero-dark.webp?v=4k") !important;
+    url("/archaeologist-ui/hero-dark.webp?v=4k2") !important;
 }
 .hero-band-illustrated::before { display: none !important; }
 .hero-layout-illustrated {
@@ -72,19 +69,19 @@
   .hero-band-illustrated {
     background-image:
       linear-gradient(180deg, rgba(239, 244, 239, 0.96) 0%, rgba(239, 244, 239, 0.88) 54%, rgba(239, 244, 239, 0.25) 78%, transparent 100%),
-      url("/archaeologist-ui/hero-light.webp?v=4k") !important;
+      url("/archaeologist-ui/hero-light.webp?v=4k2") !important;
     background-position: center bottom !important;
   }
   :root.dark .hero-band-illustrated {
     background-image:
       linear-gradient(180deg, rgba(8, 24, 28, 0.96) 0%, rgba(8, 24, 28, 0.88) 54%, rgba(8, 24, 28, 0.25) 78%, transparent 100%),
-      url("/archaeologist-ui/hero-dark.webp?v=4k") !important;
+      url("/archaeologist-ui/hero-dark.webp?v=4k2") !important;
   }
 }
 .arc-art-dark { display: none !important; }
 .dark .arc-art-light { display: none !important; }
 .dark .arc-art-dark { display: block !important; }
-.architecture-figure figcaption { padding: 0 20px; }
+.architecture-figure figcaption { padding: 10px 14px; }
 .module-tree, .layer-tree ul, .language-list, .project-features, .technology-list {
   list-style: none;
   margin: 0;
@@ -215,7 +212,7 @@
   background-color: #EEF4EF;
   background-image:
     linear-gradient(180deg, rgba(238, 244, 239, 0.12) 0%, rgba(238, 244, 239, 0.65) 45%, rgba(238, 244, 239, 0.96) 72%),
-    url("/archaeologist-ui/hero-light.webp?v=4k");
+    url("/archaeologist-ui/hero-light.webp?v=4k2");
   background-size: cover;
   background-position: 92% 14%;
   color: #0E221A;
@@ -225,7 +222,7 @@
   background-color: #08181C;
   background-image:
     linear-gradient(180deg, rgba(8, 24, 28, 0.14) 0%, rgba(8, 24, 28, 0.72) 45%, rgba(8, 24, 28, 0.96) 72%),
-    url("/archaeologist-ui/hero-dark.webp?v=4k");
+    url("/archaeologist-ui/hero-dark.webp?v=4k2");
   color: #F2F7F4;
 }
 .login-tech-spacer { min-height: 180px; }
