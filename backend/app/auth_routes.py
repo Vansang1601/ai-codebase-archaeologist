@@ -28,19 +28,21 @@ Security features:
 """
 from __future__ import annotations
 
+import datetime as _dt
 import secrets
 import time
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .auth import (
+    ALGORITHM,
     check_rate_limit,
     create_access_token,
     create_magic_link_token,
@@ -131,23 +133,68 @@ class UpdateProfileRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # GET /api/auth/status - check configuration status
 # ---------------------------------------------------------------------------
+_PLACEHOLDER_MARKERS = (
+    "your-",
+    "change-me",
+    "replace-me",
+    "example",
+    "<",
+    ">",
+    "placeholder",
+)
+
+
+def _is_placeholder(value: str | None) -> bool:
+    v = (value or "").strip().lower()
+    if not v:
+        return True
+    return any(m in v for m in _PLACEHOLDER_MARKERS)
+
+
+def _preview_id(value: str | None) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    if len(v) <= 12:
+        return v[:4] + "…"
+    return f"{v[:8]}…{v[-6:]}"
+
+
 @router.get("/status")
-def auth_status():
+def auth_status(request: Request):
     settings = get_settings()
     is_prod = settings.environment.lower() == "production"
-    gh_oauth_ok = bool(settings.auth_github_id and settings.auth_github_secret)
-    google_oauth_ok = bool(settings.auth_google_id and settings.auth_google_secret)
+    gh_oauth_ok = bool(
+        settings.auth_github_id
+        and settings.auth_github_secret
+        and not _is_placeholder(settings.auth_github_id)
+        and not _is_placeholder(settings.auth_github_secret)
+    )
+    google_oauth_ok = bool(
+        settings.auth_google_id
+        and settings.auth_google_secret
+        and not _is_placeholder(settings.auth_google_id)
+        and not _is_placeholder(settings.auth_google_secret)
+    )
     gh_app_ok = bool(settings.github_app_id and settings.github_app_private_key)
+    origin = _public_origin(request, settings)
 
     required_configs = []
     if not settings.auth_secret:
         required_configs.append("AUTH_SECRET")
     if not gh_oauth_ok:
-        required_configs.append("AUTH_GITHUB_ID, AUTH_GITHUB_SECRET")
+        required_configs.append("GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET")
     if not google_oauth_ok:
-        required_configs.append("AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET")
+        required_configs.append("GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET")
     if not gh_app_ok:
         required_configs.append("GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY")
+
+    oauth_warnings = []
+    if settings.auth_google_id and not _is_placeholder(settings.auth_google_id):
+        if not settings.auth_google_id.endswith(".apps.googleusercontent.com"):
+            oauth_warnings.append("GOOGLE_CLIENT_ID does not end with .apps.googleusercontent.com")
+    if settings.public_url and settings.public_url.rstrip("/") != origin:
+        oauth_warnings.append(f"Request origin ({origin}) differs from PUBLIC_URL ({settings.public_url.rstrip('/')})")
 
     return {
         "auth_configured": bool(settings.auth_secret),
@@ -157,6 +204,16 @@ def auth_status():
         "llm_configured": bool(settings.llm_base_url and settings.llm_api_key and settings.llm_model),
         "environment": settings.environment,
         "allow_dev_login": settings.allow_dev_login and not is_prod,
+        "public_origin": origin,
+        "callback_urls": {
+            "github": f"{origin}/api/auth/oauth/github/callback",
+            "google": f"{origin}/api/auth/oauth/google/callback",
+        },
+        "oauth_diagnostics": {
+            "github_client_id_preview": _preview_id(settings.auth_github_id) if gh_oauth_ok else "",
+            "google_client_id_preview": _preview_id(settings.auth_google_id) if google_oauth_ok else "",
+            "warnings": oauth_warnings,
+        },
         "required_configs": required_configs,
         "message": "ok" if (settings.auth_secret and gh_oauth_ok and google_oauth_ok) else "CONFIGURATION_REQUIRED",
     }
@@ -166,20 +223,149 @@ def auth_status():
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _is_internal_host(host: str) -> bool:
+    h = (host or "").strip().lower()
+    return (
+        not h
+        or h == "testserver"
+        or h.startswith(("backend:", "127.0.0.1:8000", "localhost:8000", "0.0.0.0:"))
+    )
+
+
 def _public_origin(request: Request, settings) -> str:
-    """Resolve public origin from PUBLIC_URL or proxy headers (works on any domain/tunnel)."""
+    """Resolve public origin from proxy headers or PUBLIC_URL (works on localhost AND any domain/tunnel)."""
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not _is_internal_host(raw_host):
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+        if not proto:
+            cf_visitor = request.headers.get("cf-visitor") or ""
+            if '"https"' in cf_visitor:
+                proto = "https"
+        if not proto:
+            proto = "https" if raw_host.endswith(".trycloudflare.com") else (request.url.scheme or "http")
+        return f"{proto}://{raw_host}".rstrip("/")
+
+    # Fallback when Next.js rewrite forwards internal host `backend:8000` without X-Forwarded-Host
+    for hdr in ("origin", "referer"):
+        val = (request.headers.get(hdr) or "").strip()
+        if val:
+            parsed = urlparse(val)
+            if parsed.scheme in ("http", "https") and parsed.netloc and not _is_internal_host(parsed.netloc):
+                cand = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+                allowed = {x.rstrip("/") for x in settings.cors_origin_list}
+                if settings.public_url:
+                    allowed.add(settings.public_url.rstrip("/"))
+                if (
+                    cand in allowed
+                    or (parsed.hostname or "") in ("localhost", "127.0.0.1")
+                    or settings.environment.lower() != "production"
+                ):
+                    return cand
+
     if settings.public_url:
         return settings.public_url.rstrip("/")
-    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
-    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
-    if host:
-        return f"{proto}://{host}"
     return settings.cors_origins.split(",")[0].strip().rstrip("/")
 
 
-def _build_session_redirect(origin: str, jwt_token: str) -> RedirectResponse:
+def _safe_next_path(next_path: str | None, default: str = "/library") -> str:
+    if not next_path:
+        return default
+    p = next_path.strip()
+    if not p.startswith("/") or p.startswith("//") or "\\" in p or ":" in p.split("?", 1)[0]:
+        return default
+    return p
+
+
+def _resolve_oauth_callback(
+    provider: str,
+    request: Request,
+    redirect_uri: str | None,
+    settings,
+) -> tuple[str, str]:
+    """Validate and resolve (origin, callback_url) for OAuth start."""
+    detected_origin = _public_origin(request, settings)
+    expected_path = f"/api/auth/oauth/{provider}/callback"
+
+    if not redirect_uri:
+        return detected_origin, f"{detected_origin}{expected_path}"
+
+    parsed = urlparse(redirect_uri.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path.rstrip("/") != expected_path:
+        raise HTTPException(status_code=400, detail="Invalid OAuth redirect_uri")
+
+    cand_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    allowed_origins = {detected_origin.rstrip("/")} | {x.rstrip("/") for x in settings.cors_origin_list}
+    if settings.public_url:
+        allowed_origins.add(settings.public_url.rstrip("/"))
+
+    hostname = (parsed.hostname or "").lower()
+    if cand_origin in allowed_origins or hostname in ("localhost", "127.0.0.1"):
+        return cand_origin, f"{cand_origin}{expected_path}"
+
+    raise HTTPException(status_code=400, detail="Untrusted OAuth redirect_uri origin")
+
+
+def _create_oauth_state(
+    provider: str,
+    origin: str,
+    callback_url: str,
+    next_path: str,
+    link_user_id: str | None,
+    settings,
+) -> str:
+    """Create a short-lived signed JWT OAuth state token (CSRF protection + exact callback binding)."""
+    now = _dt.datetime.now(_dt.timezone.utc)
+    payload = {
+        "purpose": "oauth_state",
+        "provider": provider,
+        "origin": origin,
+        "callback_url": callback_url,
+        "next": next_path,
+        "link_user_id": link_user_id,
+        "nonce": secrets.token_urlsafe(12),
+        "iat": now,
+        "exp": now + _dt.timedelta(minutes=10),
+    }
+    return jwt.encode(payload, settings.auth_secret, algorithm=ALGORITHM)
+
+
+def _decode_oauth_state(state: str | None, expected_provider: str, settings, *, verify_exp: bool = True) -> dict:
+    if not state or not settings.auth_secret:
+        raise HTTPException(status_code=400, detail="invalid_state")
+    try:
+        payload = jwt.decode(
+            state,
+            settings.auth_secret,
+            algorithms=[ALGORITHM],
+            options={"verify_exp": verify_exp},
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=400, detail="expired_state")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=400, detail="invalid_state")
+
+    if payload.get("purpose") != "oauth_state" or payload.get("provider") != expected_provider:
+        raise HTTPException(status_code=400, detail="invalid_state")
+    return payload
+
+
+def _check_allowed_email_domain(email: str, settings) -> None:
+    allowed_raw = (settings.allowed_email_domains or "").strip()
+    if not allowed_raw:
+        return
+    allowed = {d.strip().lower().lstrip("@") for d in allowed_raw.split(",") if d.strip()}
+    if not allowed:
+        return
+    domain = email.split("@", 1)[-1].lower() if "@" in email else ""
+    if domain not in allowed:
+        raise HTTPException(status_code=403, detail="email_domain_not_allowed")
+
+
+def _build_session_redirect(origin: str, jwt_token: str, next_path: str = "/library") -> RedirectResponse:
     """Redirect to /login with the JWT fragment and set the session cookie."""
-    response = RedirectResponse(url=f"{origin}/login#session_token={jwt_token}", status_code=302)
+    safe_next = _safe_next_path(next_path, default="/library")
+    query = f"?next={quote(safe_next, safe='/?=&')}" if safe_next != "/library" else ""
+    response = RedirectResponse(url=f"{origin}/login{query}#session_token={jwt_token}", status_code=302)
     response.set_cookie(
         key="session_token",
         value=jwt_token,
@@ -200,23 +386,58 @@ def get_oauth_url(
     provider: str,
     request: Request,
     redirect_uri: str | None = Query(default=None),
+    next: str | None = Query(default=None),
+    mode: str = Query(default="login"),
+    current_user: User | None = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ):
-    """Generate the OAuth authorization URL with a secure state parameter."""
+    """Generate the OAuth authorization URL with a signed CSRF state parameter."""
     # Rate limit: prevent state-spam / enumeration
     check_rate_limit(f"oauth_url:{provider}", request, max_hits=20, window_seconds=60)
 
     settings = get_settings()
-    # Generate a cryptographically secure state parameter
-    state = secrets.token_urlsafe(32)
-    callback_url = redirect_uri or f"{_public_origin(request, settings)}/api/auth/oauth/{provider}/callback"
+    if provider not in ("github", "google"):
+        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
+
+    if not settings.auth_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="CONFIGURATION_REQUIRED: AUTH_SECRET is not configured in environment.",
+        )
 
     if provider == "github":
-        if not settings.auth_github_id or not settings.auth_github_secret:
+        if (
+            not settings.auth_github_id
+            or not settings.auth_github_secret
+            or _is_placeholder(settings.auth_github_id)
+            or _is_placeholder(settings.auth_github_secret)
+        ):
             raise HTTPException(
                 status_code=503,
-                detail="CONFIGURATION_REQUIRED: GitHub OAuth is not configured. Missing AUTH_GITHUB_ID / AUTH_GITHUB_SECRET in environment.",
+                detail="CONFIGURATION_REQUIRED: GitHub OAuth is not configured. Missing GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET in .env.",
             )
+    elif provider == "google":
+        if (
+            not settings.auth_google_id
+            or not settings.auth_google_secret
+            or _is_placeholder(settings.auth_google_id)
+            or _is_placeholder(settings.auth_google_secret)
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="CONFIGURATION_REQUIRED: Google OAuth is not configured. Missing GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in .env.",
+            )
+
+    origin, callback_url = _resolve_oauth_callback(provider, request, redirect_uri, settings)
+    link_user_id = current_user.id if (mode == "link" and current_user is not None) else None
+    default_next = f"/profile?linked={provider}" if link_user_id else "/library"
+    next_path = _safe_next_path(next, default=default_next)
+    if link_user_id and next_path == "/profile":
+        next_path = f"/profile?linked={provider}"
+
+    state = _create_oauth_state(provider, origin, callback_url, next_path, link_user_id, settings)
+
+    if provider == "github":
         params = {
             "client_id": settings.auth_github_id,
             "scope": "read:user user:email",
@@ -227,36 +448,36 @@ def get_oauth_url(
             "provider": "github",
             "url": f"https://github.com/login/oauth/authorize?{urlencode(params)}",
             "state": state,
-        }
-
-    elif provider == "google":
-        if not settings.auth_google_id or not settings.auth_google_secret:
-            raise HTTPException(
-                status_code=503,
-                detail="CONFIGURATION_REQUIRED: Google OAuth is not configured. Missing AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET in environment.",
-            )
-        params = {
-            "client_id": settings.auth_google_id,
-            "response_type": "code",
-            "scope": "openid email profile",
-            "state": state,
-            "access_type": "online",
-            "prompt": "select_account",
             "redirect_uri": callback_url,
         }
-        return {
-            "provider": "google",
-            "url": f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}",
-            "state": state,
-        }
 
-    else:
-        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
+    params = {
+        "client_id": settings.auth_google_id,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "access_type": "online",
+        "prompt": "select_account",
+        "redirect_uri": callback_url,
+    }
+    return {
+        "provider": "google",
+        "url": f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}",
+        "state": state,
+        "redirect_uri": callback_url,
+    }
 
 
 # ---------------------------------------------------------------------------
 # OAuth profile exchange
 # ---------------------------------------------------------------------------
+
+def _safe_json(resp: httpx.Response) -> dict | list:
+    try:
+        return resp.json()
+    except Exception:
+        return {}
+
 
 def _exchange_oauth_profile(
     provider: str,
@@ -269,7 +490,7 @@ def _exchange_oauth_profile(
         if not settings.auth_github_id or not settings.auth_github_secret:
             raise HTTPException(status_code=503, detail="GitHub OAuth is not configured")
 
-        with httpx.Client(timeout=10) as client:
+        with httpx.Client(timeout=15) as client:
             token_data_req = {
                 "client_id": settings.auth_github_id,
                 "client_secret": settings.auth_github_secret,
@@ -282,56 +503,84 @@ def _exchange_oauth_profile(
                 data=token_data_req,
                 headers={"Accept": "application/json"},
             )
-            token_payload = token_resp.json()
+            token_payload = _safe_json(token_resp)
+            if not isinstance(token_payload, dict):
+                token_payload = {}
             access_token = token_payload.get("access_token")
             if not access_token:
                 gh_err = token_payload.get("error")
                 raise HTTPException(status_code=400, detail=f"github_{gh_err}" if gh_err else "github_token_failed")
 
-            gh_headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "AI-Codebase-Archaeologist"}
-            gh_user = client.get("https://api.github.com/user", headers=gh_headers).json()
+            gh_headers = {
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "AI-Codebase-Archaeologist",
+            }
+            user_resp = client.get("https://api.github.com/user", headers=gh_headers)
+            gh_user = _safe_json(user_resp)
+            if user_resp.status_code != 200 or not isinstance(gh_user, dict):
+                raise HTTPException(status_code=400, detail="github_profile_failed")
+
             provider_id = str(gh_user.get("id")) if gh_user.get("id") is not None else None
-            name = gh_user.get("name") or gh_user.get("login")
+            login = gh_user.get("login") or "github-user"
+            name = gh_user.get("name") or login
             avatar_url = gh_user.get("avatar_url")
             email = gh_user.get("email")
 
             if not email:
-                emails = client.get("https://api.github.com/user/emails", headers=gh_headers).json()
-                primary = next((e["email"] for e in emails if e.get("primary")), None)
-                email = primary or (emails[0]["email"] if emails else f"{gh_user['login']}@github.local")
+                emails_resp = client.get("https://api.github.com/user/emails", headers=gh_headers)
+                emails = _safe_json(emails_resp) if emails_resp.status_code == 200 else []
+                if isinstance(emails, list):
+                    valid_emails = [e for e in emails if isinstance(e, dict) and e.get("email")]
+                    primary_verified = next((e["email"] for e in valid_emails if e.get("primary") and e.get("verified")), None)
+                    primary_any = next((e["email"] for e in valid_emails if e.get("primary")), None)
+                    any_verified = next((e["email"] for e in valid_emails if e.get("verified")), None)
+                    email = primary_verified or primary_any or any_verified or (valid_emails[0]["email"] if valid_emails else None)
+                if not email:
+                    uid = provider_id or "0"
+                    email = f"{uid}+{login}@users.noreply.github.com"
 
     elif provider == "google":
         if not settings.auth_google_id or not settings.auth_google_secret:
             raise HTTPException(status_code=503, detail="Google OAuth is not configured")
 
-        with httpx.Client(timeout=10) as client:
+        with httpx.Client(timeout=15) as client:
+            token_data = {
+                "client_id": settings.auth_google_id,
+                "client_secret": settings.auth_google_secret,
+                "code": code,
+                "grant_type": "authorization_code",
+            }
+            if callback_url:
+                token_data["redirect_uri"] = callback_url
             token_resp = client.post(
                 "https://oauth2.googleapis.com/token",
-                data={
-                    "client_id": settings.auth_google_id,
-                    "client_secret": settings.auth_google_secret,
-                    "code": code,
-                    "grant_type": "authorization_code",
-                    "redirect_uri": callback_url,
-                },
+                data=token_data,
             )
-            token_payload = token_resp.json()
+            token_payload = _safe_json(token_resp)
+            if not isinstance(token_payload, dict):
+                token_payload = {}
             access_token = token_payload.get("access_token")
             if not access_token:
                 g_err = token_payload.get("error")
                 raise HTTPException(status_code=400, detail=f"google_{g_err}" if g_err else "google_token_failed")
 
-            g_user = client.get(
-                "https://www.googleapis.com/oauth2/v2/userinfo",
+            user_resp = client.get(
+                "https://openidconnect.googleapis.com/v1/userinfo",
                 headers={"Authorization": f"Bearer {access_token}"},
-            ).json()
-            provider_id = str(g_user.get("id")) if g_user.get("id") is not None else None
+            )
+            g_user = _safe_json(user_resp)
+            if user_resp.status_code != 200 or not isinstance(g_user, dict):
+                raise HTTPException(status_code=400, detail="google_profile_failed")
+            raw_pid = g_user.get("sub") if g_user.get("sub") is not None else g_user.get("id")
+            provider_id = str(raw_pid) if raw_pid is not None else None
             email = g_user.get("email")
             name = g_user.get("name")
             avatar_url = g_user.get("picture")
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported provider: {provider}")
 
+    email = (email or "").strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="no_email")
     return email, name, avatar_url, provider_id
@@ -344,11 +593,35 @@ def _upsert_oauth_user(
     email: str,
     name: str | None,
     avatar_url: str | None,
+    *,
+    link_user_id: str | None = None,
 ) -> tuple[User, str]:
     """Find or create a User, personal Tenant, TenantMember, and AuthAccount."""
-    user = db.scalar(select(User).where(User.email == email))
+    email_norm = email.strip().lower()
+
+    existing_acc = None
+    if provider_id:
+        existing_acc = db.scalar(
+            select(AuthAccount).where(
+                AuthAccount.provider == provider,
+                AuthAccount.provider_account_id == provider_id,
+            )
+        )
+
+    user: User | None = None
+    if link_user_id:
+        if existing_acc and existing_acc.user_id != link_user_id:
+            raise HTTPException(status_code=400, detail="account_already_linked")
+        user = db.get(User, link_user_id)
+
+    if user is None and existing_acc:
+        user = db.get(User, existing_acc.user_id)
+
+    if user is None:
+        user = db.scalar(select(User).where(func.lower(User.email) == email_norm))
+
     if not user:
-        user = User(email=email, name=name, avatar_url=avatar_url)
+        user = User(email=email_norm, name=name, avatar_url=avatar_url)
         db.add(user)
         db.flush()
     else:
@@ -360,22 +633,15 @@ def _upsert_oauth_user(
 
     membership = db.scalar(select(TenantMember).where(TenantMember.user_id == user.id).limit(1))
     if not membership:
-        tenant = Tenant(name=f"{email}'s workspace", owner_user_id=user.id)
+        tenant = Tenant(name=f"{user.email}'s workspace", owner_user_id=user.id)
         db.add(tenant)
         db.flush()
         membership = TenantMember(tenant_id=tenant.id, user_id=user.id, role="owner")
         db.add(membership)
         db.flush()
 
-    if provider_id:
-        acc = db.scalar(
-            select(AuthAccount).where(
-                AuthAccount.provider == provider,
-                AuthAccount.provider_account_id == provider_id,
-            )
-        )
-        if not acc:
-            db.add(AuthAccount(user_id=user.id, provider=provider, provider_account_id=provider_id))
+    if provider_id and not existing_acc:
+        db.add(AuthAccount(user_id=user.id, provider=provider, provider_account_id=provider_id))
 
     db.commit()
     db.refresh(user)
@@ -399,9 +665,20 @@ def oauth_callback(
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="AUTH_SECRET is not configured")
 
+    callback_url = payload.redirect_uri
+    link_user_id: str | None = None
+    if payload.state:
+        state_data = _decode_oauth_state(payload.state, provider, settings)
+        callback_url = callback_url or state_data.get("callback_url")
+        link_user_id = state_data.get("link_user_id")
+
     try:
         email, name, avatar_url, provider_id = _exchange_oauth_profile(
-            provider, payload.code, payload.redirect_uri, settings
+            provider, payload.code, callback_url, settings
+        )
+        _check_allowed_email_domain(email, settings)
+        user, tenant_id = _upsert_oauth_user(
+            db, provider, provider_id, email, name, avatar_url, link_user_id=link_user_id
         )
     except HTTPException:
         log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False)
@@ -411,7 +688,6 @@ def oauth_callback(
                        detail=str(type(exc).__name__))
         raise HTTPException(status_code=400, detail=f"{provider} OAuth error: {type(exc).__name__}")
 
-    user, tenant_id = _upsert_oauth_user(db, provider, provider_id, email, name, avatar_url)
     jwt_token = create_access_token(user.id, tenant_id, db=db, request=request)
     db.commit()
     log_auth_event(db, "oauth_success", user_id=user.id, provider=provider, request=request)
@@ -428,35 +704,73 @@ def oauth_browser_callback(
     code: str = Query(default=None),
     state: str = Query(default=None),
     error: str = Query(default=None),
+    error_description: str = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Browser redirect endpoint: exchanges code, sets cookie, redirects to /login."""
+    """Browser redirect endpoint: validates signed state, exchanges code, sets cookie, redirects."""
     settings = get_settings()
     origin = _public_origin(request, settings)
+    next_path = "/library"
+    link_user_id: str | None = None
+
+    # Best-effort origin recovery from state even if provider returned an error
+    if state and settings.auth_secret:
+        try:
+            peek = _decode_oauth_state(state, provider, settings, verify_exp=False)
+            if peek.get("origin"):
+                origin = str(peek["origin"]).rstrip("/")
+            if peek.get("next"):
+                next_path = _safe_next_path(str(peek["next"]))
+            link_user_id = peek.get("link_user_id")
+        except HTTPException:
+            pass
+
+    def _error_redirect(err_code: str) -> RedirectResponse:
+        safe_code = quote(str(err_code)[:120], safe="_-")
+        if link_user_id:
+            return RedirectResponse(url=f"{origin}/profile?oauth_error={safe_code}", status_code=302)
+        return RedirectResponse(url=f"{origin}/login?error={safe_code}", status_code=302)
+
     if error:
-        log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail=error)
-        return RedirectResponse(url=f"{origin}/login?error={error}")
+        detail = f"{error}: {error_description}" if error_description else error
+        log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail=detail[:240])
+        err_out = error if error.startswith(f"{provider}_") else f"{provider}_{error}"
+        return _error_redirect(err_out)
+
     if not code:
         log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail="missing_code")
-        return RedirectResponse(url=f"{origin}/login?error=missing_code")
+        return _error_redirect("missing_code")
 
-    callback_url = f"{origin}/api/auth/oauth/{provider}/callback"
+    try:
+        state_data = _decode_oauth_state(state, provider, settings, verify_exp=True)
+        origin = str(state_data.get("origin") or origin).rstrip("/")
+        callback_url = str(state_data.get("callback_url") or f"{origin}/api/auth/oauth/{provider}/callback")
+        next_path = _safe_next_path(state_data.get("next"), default="/library")
+        link_user_id = state_data.get("link_user_id")
+    except HTTPException as exc:
+        err_code = str(exc.detail)
+        log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail=err_code)
+        return _error_redirect(err_code)
+
     try:
         email, name, avatar_url, provider_id = _exchange_oauth_profile(provider, code, callback_url, settings)
+        _check_allowed_email_domain(email, settings)
+        user, tenant_id = _upsert_oauth_user(
+            db, provider, provider_id, email, name, avatar_url, link_user_id=link_user_id
+        )
     except HTTPException as exc:
-        err_code = str(exc.detail) if exc.status_code == 400 else f"{provider}_not_configured"
-        log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail=err_code)
-        return RedirectResponse(url=f"{origin}/login?error={err_code}")
+        err_code = str(exc.detail) if exc.status_code in (400, 403) else f"{provider}_not_configured"
+        log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False, detail=err_code[:240])
+        return _error_redirect(err_code)
     except Exception as exc:
         log_auth_event(db, "oauth_failed", provider=provider, request=request, success=False,
-                       detail=str(type(exc).__name__))
-        return RedirectResponse(url=f"{origin}/login?error=oauth_exception")
+                       detail=f"{type(exc).__name__}: {str(exc)[:180]}")
+        return _error_redirect("oauth_exception")
 
-    user, tenant_id = _upsert_oauth_user(db, provider, provider_id, email, name, avatar_url)
     jwt_token = create_access_token(user.id, tenant_id, db=db, request=request)
     db.commit()
     log_auth_event(db, "oauth_success", user_id=user.id, provider=provider, request=request)
-    return _build_session_redirect(origin, jwt_token)
+    return _build_session_redirect(origin, jwt_token, next_path=next_path)
 
 
 # ---------------------------------------------------------------------------

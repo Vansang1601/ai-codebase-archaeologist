@@ -23,9 +23,33 @@ export default function ProfilePage() {
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [oauthNotice, setOauthNotice] = useState("");
   const [busyOAuth, setBusyOAuth] = useState("");
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const linked = params.get("linked");
+    const oauthErr = params.get("oauth_error");
+    if (linked) {
+      setOauthNotice(
+        vi
+          ? `Đã liên kết tài khoản ${linked === "github" ? "GitHub" : "Google"} thành công.`
+          : `Successfully linked your ${linked === "github" ? "GitHub" : "Google"} account.`
+      );
+      window.history.replaceState(null, "", "/profile");
+    } else if (oauthErr) {
+      setError(
+        oauthErr === "account_already_linked"
+          ? vi
+            ? "Tài khoản GitHub/Google này đã được liên kết với một tài khoản khác."
+            : "This OAuth account is already linked to another user."
+          : vi
+            ? `Không thể liên kết tài khoản OAuth (${oauthErr}). Kiểm tra Callback URL và cấu hình .env.`
+            : `Could not link OAuth account (${oauthErr}). Verify Callback URL and .env.`
+      );
+      window.history.replaceState(null, "", "/profile");
+    }
+
     let current = true;
     api.me().then(
       profile => {
@@ -83,10 +107,18 @@ export default function ProfilePage() {
   async function connectOAuth(provider: "github" | "google") {
     if (busyOAuth) return;
     setBusyOAuth(provider);
+    setError("");
+    setOauthNotice("");
     try {
-      const { url } = await api.oauthUrl(provider);
+      const { url } = await api.oauthUrl(provider, { mode: "link", next: "/profile" });
       window.location.assign(url);
-    } catch {
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          (vi
+            ? `Chưa thể kết nối ${provider === "github" ? "GitHub" : "Google"} OAuth. Hãy kiểm tra tệp .env.`
+            : `Could not initiate ${provider} OAuth. Check .env configuration.`)
+      );
       setBusyOAuth("");
     }
   }
@@ -291,6 +323,13 @@ export default function ProfilePage() {
             <h2>{t.profileSectionAccounts}</h2>
             <p className="muted">{vi ? "Các dịch vụ định danh bên thứ ba được liên kết với hồ sơ." : "Third-party identity providers linked to your account."}</p>
           </div>
+
+          {oauthNotice && (
+            <div className="notice success" role="status" style={{ marginBottom: 12 }}>
+              <Icon name="check" size={15} />
+              {oauthNotice}
+            </div>
+          )}
 
           <div className="accounts-list">
             {/* GitHub */}

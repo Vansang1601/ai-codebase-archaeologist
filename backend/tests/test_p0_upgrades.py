@@ -1,3 +1,4 @@
+from uuid import uuid4
 from test_auth import client, _make_user, _auth_header
 from app.database import SessionLocal
 from app.models import Repository, Snapshot, CodeFile
@@ -18,7 +19,7 @@ def test_display_name_and_evidence_notes_isolation():
     db = SessionLocal()
     try:
         repo = Repository(
-            canonical_url="https://github.com/example/notes-repo.git",
+            canonical_url=f"https://github.com/example/notes-repo-{uuid4().hex[:8]}.git",
             owner="example",
             name="notes-repo",
             display_name="Custom Notes Study",

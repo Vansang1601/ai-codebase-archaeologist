@@ -9,11 +9,12 @@ export function getToken(): string | null {
 
 export function setToken(token: string | null) {
   if (typeof window === "undefined") return;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
   if (token) {
     // Secure session cookie - strictly not stored in localStorage
-    document.cookie = `session_token=${token}; path=/; max-age=604800; SameSite=Lax`;
+    document.cookie = `session_token=${token}; path=/; max-age=604800; SameSite=Lax${secure}`;
   } else {
-    document.cookie = "session_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    document.cookie = `session_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${secure}`;
   }
 }
 
@@ -174,7 +175,7 @@ export interface RepoSummary {
   four_pillars?: SummaryPillar[];
   git_timeline?: Array<{ date: string; commits: number }>;
   main_features?: string[];
-  domain_capabilities?: Array<{ id: string; title: string; files: string[]; count: number }>;
+  domain_capabilities?: Array<{ id: string; title: string; desc?: string; files: string[]; count: number }>;
   ui_pages?: Array<{ route: string; file_path: string }>;
   api_endpoints?: string[];
   previous_work?: Array<{ name: string; commits: number; latest_msg: string }>;
@@ -191,6 +192,61 @@ export interface RepoSummary {
   languages: Array<{ name: string; files: number; percent?: number }>;
   directories: Array<{ name: string; files: number }>;
   key_files: string[];
+  code_insights?: {
+    has_readme: boolean;
+    directory_roles: Array<{ name: string; files: number; role: string; sample: string }>;
+    run_hints: Array<{ label: string; command: string; file: string }>;
+    entrypoints: Array<{ path: string; label: string; language: string }>;
+    key_modules: Array<{ path: string; symbols: number; lines: number; top_symbols: string[] }>;
+    readme_original?: string | null;
+  };
+}
+
+export interface DeepAuditResult {
+  repository_id: string;
+  repo_name: string;
+  display_name: string;
+  commit_sha: string;
+  branch: string;
+  health_score: number;
+  grade: "A" | "B" | "C" | "D" | string;
+  metrics: {
+    files: number;
+    code_files: number;
+    total_lines: number;
+    avg_lines_per_file: number;
+    symbols: number;
+    dependencies: number;
+    coupling_density: number;
+    test_files: number;
+    test_ratio_pct: number;
+    doc_files: number;
+    has_readme: boolean;
+    findings_count: number;
+    commits_analyzed: number;
+    contributors: number;
+  };
+  dimensions: Array<{ id: string; label: string; score: number; detail: string }>;
+  bus_factor: {
+    risk: string;
+    contributors: number;
+    top_author: string | null;
+    top_author_pct: number;
+    top_authors: Array<{ name: string; commits: number }>;
+  };
+  hotspots: Array<{
+    path: string;
+    language: string;
+    lines: number;
+    symbols: number;
+    fan_in: number;
+    fan_out: number;
+    risk_score: number;
+    risk_level: "high" | "medium" | "low" | string;
+  }>;
+  god_files: Array<{ path: string; lines: number; symbols: number; fan_in: number; fan_out: number }>;
+  circular_dependencies: string[][];
+  recommendations: Array<{ priority: string; title: string; detail: string; path?: string | null }>;
 }
 
 export interface UIPreviewPage {
@@ -492,13 +548,19 @@ export const api = {
       method: "DELETE",
     }),
 
-  uploadZipRepo: async (file: File): Promise<{ repository_id: string; job_id: string; file_count: number; symbol_count: number }> => {
+  uploadZipRepo: async (
+    file: File | Blob,
+    opts?: { filename?: string; projectName?: string; sourceMode?: "zip" | "folder" | "snippet" }
+  ): Promise<{ repository_id: string; job_id: string; file_count: number; symbol_count: number; dependency_count?: number }> => {
     const token = getToken();
+    const fname = opts?.filename || (file instanceof File ? file.name : "uploaded-project.zip");
     const res = await fetch(`${API}/api/repos/upload-zip`, {
       method: "POST",
       headers: {
         "Content-Type": "application/octet-stream",
-        "X-Filename": encodeURIComponent(file.name),
+        "X-Filename": encodeURIComponent(fname),
+        ...(opts?.projectName ? { "X-Project-Name": encodeURIComponent(opts.projectName) } : {}),
+        ...(opts?.sourceMode ? { "X-Source-Mode": opts.sourceMode } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: file,
@@ -513,6 +575,9 @@ export const api = {
     }
     return res.json();
   },
+
+  deepAudit: (id: string, lang = "vi") =>
+    request<DeepAuditResult>(`/api/research/deep-audit/${encodeURIComponent(id)}?lang=${encodeURIComponent(lang)}`),
 
   uiPreview: (id: string) => request<UIPreviewData>(`/api/repos/${id}/ui-preview`),
 
@@ -539,13 +604,27 @@ export const api = {
     github_app_configured?: boolean;
     enabled?: boolean;
     allow_dev_login?: boolean;
+    public_origin?: string;
+    callback_urls?: { github: string; google: string };
+    oauth_diagnostics?: {
+      github_client_id_preview?: string;
+      google_client_id_preview?: string;
+      warnings?: string[];
+    };
+    required_configs?: string[];
     message?: string;
   }>("/api/auth/status"),
 
-  oauthUrl: (provider: "github" | "google") => {
+  oauthUrl: (provider: "github" | "google", opts?: { next?: string; mode?: "login" | "link" }) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const qs = origin ? `?redirect_uri=${encodeURIComponent(`${origin}/api/auth/oauth/${provider}/callback`)}` : "";
-    return request<{ url: string }>(`/api/auth/oauth/${provider}/url${qs}`);
+    const params = new URLSearchParams();
+    if (origin) {
+      params.set("redirect_uri", `${origin}/api/auth/oauth/${provider}/callback`);
+    }
+    if (opts?.next) params.set("next", opts.next);
+    if (opts?.mode) params.set("mode", opts.mode);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return request<{ url: string; state?: string; redirect_uri?: string }>(`/api/auth/oauth/${provider}/url${qs}`);
   },
 
   authLoginUrl: `${API}/api/auth/oauth/github/url`,
