@@ -3,36 +3,36 @@
    ============================================================================ */
 :root {
   --chat-accent-1: var(--brand, #059669);
-  --chat-accent-2: var(--glow, #10B981);
+  --chat-accent-2: var(--glow, #0D9488);
   --chat-accent-3: var(--brand, #059669);
-  --chat-gradient: linear-gradient(135deg, #059669, #10B981);
-  --chat-glass-bg: color-mix(in srgb, var(--surface, #FFFFFF) 94%, transparent);
-  --chat-glass-panel: color-mix(in srgb, var(--well, #EDF4F0) 90%, transparent);
-  --chat-glass-border: var(--line, rgba(16, 185, 129, 0.16));
-  --chat-glow: 0 16px 38px rgba(5, 150, 105, 0.16), 0 2px 10px rgba(10, 31, 22, 0.06);
-  --chat-text: var(--text, #0A1F16);
-  --chat-muted: var(--muted, #425E51);
+  --chat-gradient: linear-gradient(135deg, #059669, #0D9488);
+  --chat-glass-bg: color-mix(in srgb, var(--surface, #FFFFFF) 95%, transparent);
+  --chat-glass-panel: color-mix(in srgb, var(--well, #F1F5F4) 94%, transparent);
+  --chat-glass-border: var(--line, rgba(15, 23, 42, 0.1));
+  --chat-glow: 0 16px 38px rgba(15, 23, 42, 0.12), 0 2px 10px rgba(5, 150, 105, 0.08);
+  --chat-text: var(--text, #0F172A);
+  --chat-muted: var(--muted, #475569);
   --chat-radius: 14px;
-  --chat-eye: #047857;
+  --chat-eye: #059669;
   --chat-trigger-bg: linear-gradient(145deg, #FFFFFF 0%, #ECFDF5 58%, #D1FAE5 100%);
-  --chat-trigger-border: rgba(5, 150, 105, 0.36);
-  --chat-trigger-shadow: 0 12px 30px rgba(5, 150, 105, 0.22), 0 2px 8px rgba(10, 31, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --chat-trigger-hover-shadow: 0 16px 38px rgba(5, 150, 105, 0.32), 0 0 0 3px rgba(16, 185, 129, 0.18);
+  --chat-trigger-border: rgba(5, 150, 105, 0.34);
+  --chat-trigger-shadow: 0 10px 26px rgba(5, 150, 105, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --chat-trigger-hover-shadow: 0 14px 32px rgba(5, 150, 105, 0.28), 0 0 0 3px rgba(16, 185, 129, 0.18);
 }
 
 :root.dark,
 html.dark {
-  --chat-glass-bg: color-mix(in srgb, var(--surface, #0E1412) 92%, transparent);
-  --chat-glass-panel: color-mix(in srgb, var(--well, #151E1B) 90%, transparent);
-  --chat-glass-border: var(--line, rgba(52, 211, 153, 0.16));
-  --chat-glow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px rgba(16, 185, 129, 0.18);
-  --chat-text: var(--text, #F2F7F4);
-  --chat-muted: var(--muted, #96ACA0);
-  --chat-eye: #34D399;
-  --chat-trigger-bg: linear-gradient(145deg, #10241C 0%, #09140F 65%, #050C09 100%);
-  --chat-trigger-border: rgba(52, 211, 153, 0.38);
-  --chat-trigger-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 24px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(110, 231, 183, 0.18);
-  --chat-trigger-hover-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), 0 0 32px rgba(52, 211, 153, 0.44);
+  --chat-glass-bg: rgba(11, 34, 32, 0.88);
+  --chat-glass-panel: rgba(14, 44, 41, 0.85);
+  --chat-glass-border: rgba(46, 229, 157, 0.24);
+  --chat-glow: 0 18px 42px rgba(2, 10, 12, 0.6), 0 0 26px rgba(46, 229, 157, 0.16);
+  --chat-text: #F2FDFB;
+  --chat-muted: #94BEB5;
+  --chat-eye: #2EE59D;
+  --chat-trigger-bg: linear-gradient(145deg, #0D322E 0%, #092122 65%, #061418 100%);
+  --chat-trigger-border: rgba(46, 229, 157, 0.42);
+  --chat-trigger-shadow: 0 12px 30px rgba(2, 10, 12, 0.58), 0 0 22px rgba(46, 229, 157, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --chat-trigger-hover-shadow: 0 16px 36px rgba(2, 10, 12, 0.68), 0 0 30px rgba(34, 211, 238, 0.34);
 }
 
 /* ─── Nút nổi góc phải ─────────────────────────────────────────────────────── */

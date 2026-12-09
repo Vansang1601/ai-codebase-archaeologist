@@ -32,7 +32,7 @@ export default function RepositoryLibrary() {
   const [query, setQuery] = useState("");
   const [langFilter, setLangFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"newest" | "name">("newest");
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<{ repo: Repo; jobId: string } | null>(null);

@@ -42,7 +42,7 @@
 .help-solution-card { border:1px solid var(--line); display:flex; flex-direction:column; gap:12px; padding:22px; }
 .help-solution-card > svg { color:var(--accent); }
 .help-solution { display:grid; gap:5px; margin-top:auto; padding:14px; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:10px; background:var(--bg); }
-.workflow-band { width:min(1200px,calc(100% - 40px)); margin-inline:auto; }
+.workflow-band { width: 100%; margin-inline: auto; }
 .workflow-card, .info-card { border:1px solid var(--line); }
 .sections { overflow-x:auto; }
 @media(max-width:700px) { .workspace {width:calc(100% - 24px);} .edit-diff {grid-template-columns:1fr;} .inspector-presets {grid-template-columns:1fr 1fr;} .edit-studio {padding:12px;} }

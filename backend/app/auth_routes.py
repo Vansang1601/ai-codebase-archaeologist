@@ -167,13 +167,24 @@ def auth_status():
 # ---------------------------------------------------------------------------
 
 def _public_origin(request: Request, settings) -> str:
-    """Resolve public origin from PUBLIC_URL or proxy headers (works on any domain/tunnel)."""
+    """Resolve public origin from proxy headers or PUBLIC_URL (works on localhost AND any domain/tunnel)."""
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    is_internal = (
+        not raw_host
+        or raw_host == "testserver"
+        or raw_host.startswith(("backend:", "127.0.0.1:8000", "localhost:8000"))
+    )
+    if not is_internal:
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+        if not proto:
+            cf_visitor = request.headers.get("cf-visitor") or ""
+            if '"https"' in cf_visitor:
+                proto = "https"
+        if not proto:
+            proto = "https" if raw_host.endswith(".trycloudflare.com") else (request.url.scheme or "http")
+        return f"{proto}://{raw_host}"
     if settings.public_url:
         return settings.public_url.rstrip("/")
-    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
-    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
-    if host:
-        return f"{proto}://{host}"
     return settings.cors_origins.split(",")[0].strip().rstrip("/")
 
 

@@ -11,7 +11,7 @@ from .auth import get_current_user
 from .auth_models import User
 from .database import get_db
 from .hardening import repo_access
-from .models import Repository, Snapshot, CodeFile, Symbol
+from .models import Repository, Snapshot, CodeFile, Symbol, Dependency, CommitRecord, Finding
 from .research_data import (
     eligible,
     describe,
@@ -161,4 +161,262 @@ async def split_preview(request: Request, user: User = Depends(get_current_user)
             "validation": compute_dataset_stats(splits["validation"]),
             "test": compute_dataset_stats(splits["test"]),
         },
+    }
+
+
+@router.get("/deep-audit/{repo_id}")
+def deep_codebase_audit(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Deep quantitative software architecture & risk research audit from real indexed snapshot data."""
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(404, "Repository not found")
+    repo_access(repo, user)
+    snap = db.scalar(
+        select(Snapshot)
+        .where(Snapshot.repository_id == repo.id, Snapshot.status == "ready")
+        .order_by(Snapshot.created_at.desc())
+        .limit(1)
+    )
+    if not snap:
+        raise HTTPException(409, "Repository snapshot is not ready yet")
+
+    vi = lang != "en"
+    files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snap.id)).all())
+    symbols = list(db.scalars(select(Symbol).where(Symbol.snapshot_id == snap.id)).all())
+    deps = list(db.scalars(select(Dependency).where(Dependency.snapshot_id == snap.id)).all())
+    commits = list(
+        db.scalars(
+            select(CommitRecord)
+            .where(CommitRecord.repository_id == repo.id)
+            .order_by(CommitRecord.committed_at.desc().nullslast())
+            .limit(200)
+        ).all()
+    )
+    findings = list(db.scalars(select(Finding).where(Finding.snapshot_id == snap.id).limit(80)).all())
+
+    total_files = max(1, len(files))
+    total_lines = sum(f.line_count or 0 for f in files)
+    avg_lines = round(total_lines / total_files, 1)
+
+    # Symbol counts per file
+    sym_counts: dict[str, int] = {}
+    for s in symbols:
+        p = s.qualified_name.split(":")[0] if ":" in s.qualified_name else ""
+        if p:
+            sym_counts[p] = sym_counts.get(p, 0) + 1
+
+    # Dependency graph metrics: fan-in (blast radius) & fan-out (coupling)
+    fan_in: dict[str, set[str]] = {}
+    fan_out: dict[str, set[str]] = {}
+    adj: dict[str, set[str]] = {}
+    for d in deps:
+        if d.source_path == d.target_path:
+            continue
+        fan_out.setdefault(d.source_path, set()).add(d.target_path)
+        fan_in.setdefault(d.target_path, set()).add(d.source_path)
+        adj.setdefault(d.source_path, set()).add(d.target_path)
+
+    # Detect real circular dependencies (length 2 and length 3 cycles)
+    cycles: list[list[str]] = []
+    seen_cycle_keys: set[tuple[str, ...]] = set()
+    for a, nbrs in adj.items():
+        for b in nbrs:
+            if a in adj.get(b, set()):
+                key = tuple(sorted((a, b)))
+                if key not in seen_cycle_keys:
+                    seen_cycle_keys.add(key)
+                    cycles.append([a, b, a])
+            else:
+                for c in adj.get(b, set()):
+                    if c != a and a in adj.get(c, set()):
+                        key = tuple(sorted((a, b, c)))
+                        if key not in seen_cycle_keys:
+                            seen_cycle_keys.add(key)
+                            cycles.append([a, b, c, a])
+            if len(cycles) >= 12:
+                break
+        if len(cycles) >= 12:
+            break
+
+    # Identify docs, tests, config, god files, and hotspots
+    doc_files = [f for f in files if f.path.lower().endswith((".md", ".rst")) or "readme" in f.path.lower()]
+    has_readme = any(f.path.lower() in ("readme.md", "readme.rst", "readme.txt") for f in files)
+    test_files = [
+        f for f in files
+        if any(tok in f.path.lower() for tok in ("test_", "_test.", ".test.", ".spec.", "/tests/", "/__tests__/"))
+    ]
+    code_files = [
+        f for f in files
+        if f.language not in ("markdown", "text", "json", "yaml", "css", "html")
+    ]
+    test_ratio_pct = round((len(test_files) * 100.0) / max(1, len(code_files)), 1)
+
+    god_files = []
+    hotspots = []
+    for f in files:
+        sc = sym_counts.get(f.path, 0)
+        fi = len(fan_in.get(f.path, set()))
+        fo = len(fan_out.get(f.path, set()))
+        lc = f.line_count or 0
+        if (lc >= 350 or sc >= 25) and f.language not in ("json", "markdown", "text"):
+            god_files.append({
+                "path": f.path,
+                "lines": lc,
+                "symbols": sc,
+                "fan_in": fi,
+                "fan_out": fo,
+            })
+        risk_score = round(fi * 8.0 + fo * 3.0 + (lc / 60.0) + (sc * 0.9), 1)
+        if risk_score >= 4.0 and f.language not in ("json", "markdown", "text"):
+            hotspots.append({
+                "path": f.path,
+                "language": f.language,
+                "lines": lc,
+                "symbols": sc,
+                "fan_in": fi,
+                "fan_out": fo,
+                "risk_score": risk_score,
+                "risk_level": "high" if (fi >= 5 or lc >= 450 or risk_score >= 28) else ("medium" if risk_score >= 12 else "low"),
+            })
+    god_files.sort(key=lambda x: (x["lines"], x["symbols"]), reverse=True)
+    hotspots.sort(key=lambda x: x["risk_score"], reverse=True)
+
+    # Contributor Bus Factor from CommitRecord
+    author_commits: dict[str, int] = {}
+    for c in commits:
+        name = (c.author_name or "Unknown").strip()
+        author_commits[name] = author_commits.get(name, 0) + 1
+    total_commits = sum(author_commits.values())
+    sorted_authors = sorted(author_commits.items(), key=lambda kv: kv[1], reverse=True)
+    top_author_name = sorted_authors[0][0] if sorted_authors else None
+    top_author_pct = round((sorted_authors[0][1] * 100.0) / total_commits, 1) if total_commits > 0 else 0.0
+    bus_factor_risk = (
+        "unknown" if total_commits == 0
+        else ("high" if top_author_pct >= 80 or len(sorted_authors) <= 1 else ("medium" if top_author_pct >= 60 else "low"))
+    )
+
+    # 4 Scored Research Dimensions (0..100)
+    docs_score = min(100, (55 if has_readme else 15) + min(30, len(doc_files) * 10) + (15 if snap.file_count >= 5 else 5))
+    coupling_density = round(len(deps) / max(1, len(code_files)), 2)
+    mod_penalty = min(45, len(cycles) * 12 + len(god_files) * 7 + (12 if coupling_density > 4.0 else 0))
+    modularity_score = max(20, 96 - mod_penalty)
+    testing_score = min(100, int(25 + min(75, test_ratio_pct * 2.8))) if code_files else 50
+    risk_penalty = min(50, len([h for h in hotspots if h["risk_level"] == "high"]) * 8 + (18 if bus_factor_risk == "high" else (8 if bus_factor_risk == "medium" else 0)))
+    stability_score = max(25, 95 - risk_penalty)
+
+    health_score = int(round(docs_score * 0.22 + modularity_score * 0.30 + testing_score * 0.23 + stability_score * 0.25))
+    grade = "A" if health_score >= 82 else ("B" if health_score >= 68 else ("C" if health_score >= 52 else "D"))
+
+    # Actionable Prioritized Research Recommendations
+    recommendations: list[dict] = []
+    if not has_readme:
+        recommendations.append({
+            "priority": "high",
+            "title": "Bổ sung tệp README.md hướng dẫn kiến trúc & cài đặt" if vi else "Add root README.md with setup & architecture guide",
+            "detail": "Kho mã chưa có README gốc — người tiếp quản phải suy luận từ mã nguồn." if vi else "No root README found; onboarding depends purely on static code inference.",
+            "path": hotspots[0]["path"] if hotspots else None,
+        })
+    if cycles:
+        recommendations.append({
+            "priority": "high",
+            "title": f"Gỡ {len(cycles)} vòng lặp phụ thuộc giữa các module" if vi else f"Break {len(cycles)} circular import cycles",
+            "detail": f"Phát hiện phụ thuộc vòng tròn ({' → '.join(cycles[0])}), dễ gây lỗi khởi tạo và khó tách kiểm thử." if vi else f"Circular dependency detected ({' -> '.join(cycles[0])}).",
+            "path": cycles[0][0],
+        })
+    if god_files:
+        top_god = god_files[0]
+        recommendations.append({
+            "priority": "high" if top_god["lines"] >= 600 else "medium",
+            "title": f"Tách nhỏ tệp quá lớn: {top_god['path']} ({top_god['lines']} dòng)" if vi else f"Split oversized god file: {top_god['path']} ({top_god['lines']} lines)",
+            "detail": f"Tệp tập trung {top_god['symbols']} hàm/lớp và được {top_god['fan_in']} tệp khác phụ thuộc — rủi ro cao khi chỉnh sửa." if vi else f"Concentrates {top_god['symbols']} symbols with fan-in {top_god['fan_in']}.",
+            "path": top_god["path"],
+        })
+    if test_ratio_pct < 12.0 and len(code_files) >= 5:
+        recommendations.append({
+            "priority": "medium",
+            "title": f"Tăng độ phủ tệp kiểm thử (hiện tại {len(test_files)}/{len(code_files)} tệp ≈ {test_ratio_pct}%)" if vi else f"Increase automated test files ({len(test_files)}/{len(code_files)} ≈ {test_ratio_pct}%)",
+            "detail": "Nên bổ sung unit test trước tiên cho các tệp điểm nóng (Blast Radius cao nhất) ở bảng bên dưới." if vi else "Prioritize unit tests on the highest fan-in hotspot files below.",
+            "path": hotspots[0]["path"] if hotspots else None,
+        })
+    if bus_factor_risk == "high" and top_author_name:
+        recommendations.append({
+            "priority": "medium",
+            "title": f"Rủi ro phụ thuộc nhân sự (Bus Factor): {top_author_name} chiếm {top_author_pct}% commit" if vi else f"High Bus Factor risk: {top_author_name} authored {top_author_pct}% of commits",
+            "detail": "Kiến thức hệ thống tập trung vào 1 tác giả; nên ghi tài liệu các module lõi và phân bổ review." if vi else "Knowledge is concentrated in a single contributor; document core modules and share code reviews.",
+            "path": hotspots[0]["path"] if hotspots else None,
+        })
+    if not recommendations:
+        recommendations.append({
+            "priority": "low",
+            "title": "Cấu trúc kho mã cân bằng và dễ bảo trì" if vi else "Balanced, maintainable codebase structure",
+            "detail": "Không phát hiện vòng lặp phụ thuộc hay tệp phình to nghiêm trọng trong snapshot hiện tại." if vi else "No circular imports or severe god files detected in this snapshot.",
+            "path": hotspots[0]["path"] if hotspots else None,
+        })
+
+    return {
+        "repository_id": repo.id,
+        "repo_name": f"{repo.owner}/{repo.name}",
+        "display_name": repo.display_name or repo.name,
+        "commit_sha": snap.commit_sha,
+        "branch": snap.branch or repo.default_branch or "main",
+        "health_score": health_score,
+        "grade": grade,
+        "metrics": {
+            "files": snap.file_count,
+            "code_files": len(code_files),
+            "total_lines": total_lines,
+            "avg_lines_per_file": avg_lines,
+            "symbols": snap.symbol_count,
+            "dependencies": len(deps),
+            "coupling_density": coupling_density,
+            "test_files": len(test_files),
+            "test_ratio_pct": test_ratio_pct,
+            "doc_files": len(doc_files),
+            "has_readme": has_readme,
+            "findings_count": len(findings),
+            "commits_analyzed": total_commits,
+            "contributors": len(sorted_authors),
+        },
+        "dimensions": [
+            {
+                "id": "onboarding",
+                "label": "Tài liệu & Tiếp quản" if vi else "Docs & Onboarding",
+                "score": docs_score,
+                "detail": f"{len(doc_files)} tệp tài liệu" + (" · Có README" if has_readme else " · Thiếu README") if vi else f"{len(doc_files)} doc files",
+            },
+            {
+                "id": "modularity",
+                "label": "Kiến trúc & Tách mô-đun" if vi else "Modularity & Coupling",
+                "score": modularity_score,
+                "detail": f"{len(cycles)} vòng lặp · {len(god_files)} tệp phình to" if vi else f"{len(cycles)} cycles · {len(god_files)} god files",
+            },
+            {
+                "id": "testing",
+                "label": "Kiểm thử tự động" if vi else "Test Coverage",
+                "score": testing_score,
+                "detail": f"{len(test_files)} tệp test ({test_ratio_pct}%)" if vi else f"{len(test_files)} test files ({test_ratio_pct}%)",
+            },
+            {
+                "id": "stability",
+                "label": "Độ ổn định & Rủi ro" if vi else "Stability & Risk",
+                "score": stability_score,
+                "detail": f"Bus Factor: {bus_factor_risk}" + (f" ({top_author_pct}%)" if total_commits else ""),
+            },
+        ],
+        "bus_factor": {
+            "risk": bus_factor_risk,
+            "contributors": len(sorted_authors),
+            "top_author": top_author_name,
+            "top_author_pct": top_author_pct,
+            "top_authors": [{"name": n, "commits": c} for n, c in sorted_authors[:5]],
+        },
+        "hotspots": hotspots[:10],
+        "god_files": god_files[:8],
+        "circular_dependencies": cycles[:8],
+        "recommendations": recommendations,
     }

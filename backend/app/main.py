@@ -437,6 +437,10 @@ async def upload_zip_repository(
     raw_bytes = await read_upload(request)
     raw_name = request.headers.get("x-filename", "uploaded-project.zip")
     filename = urllib.parse.unquote(raw_name)
+    raw_project_name = urllib.parse.unquote(request.headers.get("x-project-name", "")).strip()
+    source_mode = (request.headers.get("x-source-mode", "zip") or "zip").strip().lower()
+    if source_mode not in ("zip", "folder", "snippet"):
+        source_mode = "zip"
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty .zip file")
 
@@ -454,17 +458,20 @@ async def upload_zip_repository(
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3",
         ".woff", ".woff2", ".ttf", ".eot", ".pdf", ".zip", ".tar", ".gz",
         ".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".jar", ".lock",
+        ".pem", ".key", ".p12", ".pfx", ".sqlite", ".db",
     }
+    sensitive_names = {".env", ".env.local", ".env.production", "credentials.json", "secrets.json", "id_rsa"}
     ext_lang = {
         ".py": "python", ".ts": "typescript", ".tsx": "typescript", ".js": "javascript",
         ".jsx": "javascript", ".html": "html", ".htm": "html", ".css": "css",
         ".scss": "css", ".json": "json", ".md": "markdown", ".sql": "sql",
         ".yml": "yaml", ".yaml": "yaml", ".vue": "vue", ".go": "go",
         ".rs": "rust", ".java": "java", ".php": "php", ".rb": "ruby",
-        ".sh": "shell", ".txt": "text",
+        ".sh": "shell", ".txt": "text", ".cs": "csharp", ".cpp": "cpp", ".c": "c",
     }
 
     candidates: list[tuple[str, bytes]] = []
+    skipped_files: dict[str, str] = {}
     for info in zf.infolist():
         if info.is_dir():
             continue
@@ -475,22 +482,29 @@ async def upload_zip_repository(
         if not parts or any(p in skip_dirs for p in parts):
             continue
         low = norm.lower()
+        base_low = parts[-1].lower()
+        if base_low in sensitive_names or base_low.startswith(".env."):
+            skipped_files[norm] = "Sensitive credential/env file excluded for security"
+            continue
         if any(low.endswith(ext) for ext in skip_exts):
+            skipped_files[norm] = "Binary, lock, or media asset excluded"
             continue
         if info.file_size > 512_000:
+            skipped_files[norm] = "File exceeds 512 KB static analysis limit"
             continue
         try:
             data = zf.read(info)
         except Exception:
             continue
         if b"\x00" in data[:4096]:
+            skipped_files[norm] = "Binary content detected"
             continue
         candidates.append((norm, data))
         if len(candidates) >= 1200:
             break
 
     if not candidates:
-        raise HTTPException(status_code=400, detail="No readable source files found in .zip archive")
+        raise HTTPException(status_code=400, detail="No readable source files found in archive")
 
     # Strip common root folder (e.g. "MyProject-main/...") if all entries share it
     first_parts = {p.split("/", 1)[0] for p, _ in candidates if "/" in p}
@@ -498,18 +512,31 @@ async def upload_zip_repository(
         prefix = next(iter(first_parts)) + "/"
         candidates = [(p[len(prefix):], d) for p, d in candidates if p.startswith(prefix)]
 
-    base_name = (filename or "uploaded-project").rsplit(".", 1)[0]
+    base_name = raw_project_name or (filename or "uploaded-project").rsplit(".", 1)[0]
     safe_name = _re.sub(r"[^A-Za-z0-9._-]+", "-", base_name).strip("-") or "uploaded-project"
     short_uid = uuid.uuid4().hex[:8]
     tenant_id = get_user_tenant_id(user)
     sha = hashlib.sha256(raw_bytes).hexdigest()
+    owner_tag = {"zip": "local-zip", "folder": "local-folder", "snippet": "code-snippet"}[source_mode]
+    branch_tag = {"zip": "zip-upload", "folder": "folder-upload", "snippet": "code-snippet"}[source_mode]
+
+    # Count primary language before saving
+    lang_tally: dict[str, int] = {}
+    for path, _data in candidates:
+        ext = "." + path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        lg = ext_lang.get(ext, "text")
+        if lg not in ("text", "markdown", "json", "yaml"):
+            lang_tally[lg] = lang_tally.get(lg, 0) + 1
+    primary_lang = max(lang_tally.items(), key=lambda kv: kv[1])[0] if lang_tally else "text"
 
     repo = Repository(
         tenant_id=tenant_id,
-        canonical_url=f"zip://local/{safe_name}-{short_uid}",
-        owner="local-zip",
+        canonical_url=f"{source_mode}://local/{safe_name}-{short_uid}",
+        owner=owner_tag,
         name=safe_name[:200],
-        default_branch="zip-upload",
+        display_name=(raw_project_name or base_name)[:200],
+        default_branch=branch_tag,
+        primary_language=primary_lang,
         status="ready",
     )
     db.add(repo)
@@ -518,18 +545,23 @@ async def upload_zip_repository(
     snapshot = Snapshot(
         repository_id=repo.id,
         commit_sha=sha,
-        branch="zip-upload",
+        branch=branch_tag,
         status="ready",
     )
     db.add(snapshot)
     db.flush()
 
     sym_re = _re.compile(
-        r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:(def|class|function|interface|type|func|struct)\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>)",
         _re.M,
     )
+    py_import_re = _re.compile(r"^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w.]+))", _re.M)
+    js_import_re = _re.compile(r"""(?:import\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]""")
+
     total_symbols = 0
     total_chunks = 0
+    decoded_files: list[tuple[str, str, str]] = []
+    all_paths_set = {p for p, _ in candidates}
 
     for path, data in candidates:
         text_content = data.decode("utf-8", errors="replace")
@@ -537,6 +569,7 @@ async def upload_zip_repository(
         ext = "." + path.rsplit(".", 1)[-1].lower() if "." in path else ""
         lang = ext_lang.get(ext, "text")
         c_hash = hashlib.sha256(data).hexdigest()
+        decoded_files.append((path, lang, text_content))
 
         cf = CodeFile(
             snapshot_id=snapshot.id,
@@ -552,20 +585,25 @@ async def upload_zip_repository(
 
         for m in sym_re.finditer(text_content):
             line_no = text_content[:m.start()].count("\n") + 1
-            sym_name = m.group(1)[:500]
+            sym_kind = (m.group(1) or "function").lower()
+            if sym_kind == "def" or sym_kind == "func":
+                sym_kind = "function"
+            sym_name = (m.group(2) or m.group(3) or "")[:500]
+            if not sym_name:
+                continue
             db.add(Symbol(
                 file_id=cf.id,
                 snapshot_id=snapshot.id,
-                kind="symbol",
+                kind=sym_kind,
                 name=sym_name,
                 qualified_name=f"{path}:{sym_name}"[:1000],
                 line_start=line_no,
-                line_end=line_no,
+                line_end=min(len(lines), line_no + 12),
             ))
             total_symbols += 1
 
         step = 80
-        for start_idx in range(0, len(lines), step):
+        for start_idx in range(0, max(1, len(lines)), step):
             chunk_lines = lines[start_idx:start_idx + step]
             chunk_txt = "\n".join(chunk_lines) or path
             vec = hash_vector(chunk_txt)
@@ -575,26 +613,78 @@ async def upload_zip_repository(
                 path=path[:1000],
                 symbol_name=None,
                 line_start=start_idx + 1,
-                line_end=start_idx + len(chunk_lines),
+                line_end=max(start_idx + 1, start_idx + len(chunk_lines)),
                 content_hash=hashlib.sha256(chunk_txt.encode("utf-8", errors="replace")).hexdigest(),
                 content=chunk_txt,
                 vector_json=json.dumps(vec),
             ))
             total_chunks += 1
 
+    # Extract static import dependencies for uploaded archives/folders/snippets
+    import posixpath
+    dep_seen: set[tuple[str, str]] = set()
+    for path, lang, text_content in decoded_files:
+        base_dir = posixpath.dirname(path)
+        targets: list[str] = []
+        if lang == "python":
+            for m in py_import_re.finditer(text_content):
+                mod = (m.group(1) or m.group(2) or "").strip()
+                if not mod:
+                    continue
+                if mod.startswith("."):
+                    dots = len(mod) - len(mod.lstrip("."))
+                    rel = mod.lstrip(".").replace(".", "/")
+                    cur = base_dir
+                    for _ in range(dots - 1):
+                        cur = posixpath.dirname(cur)
+                    cand_base = posixpath.normpath(posixpath.join(cur, rel)) if rel else cur
+                    for suffix in (".py", "/__init__.py"):
+                        if (cand_base + suffix) in all_paths_set:
+                            targets.append(cand_base + suffix)
+                            break
+                else:
+                    mod_path = mod.replace(".", "/")
+                    for cand in (f"{mod_path}.py", f"{mod_path}/__init__.py", f"src/{mod_path}.py"):
+                        if cand in all_paths_set:
+                            targets.append(cand)
+                            break
+        elif lang in ("javascript", "typescript", "vue"):
+            for m in js_import_re.finditer(text_content):
+                spec = m.group(1).strip()
+                if not spec.startswith("."):
+                    continue
+                resolved = posixpath.normpath(posixpath.join(base_dir, spec))
+                for suffix in ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js"):
+                    if (resolved + suffix) in all_paths_set:
+                        targets.append(resolved + suffix)
+                        break
+        for tgt in targets:
+            if tgt != path and (path, tgt) not in dep_seen:
+                dep_seen.add((path, tgt))
+                db.add(Dependency(
+                    snapshot_id=snapshot.id,
+                    source_path=path[:1000],
+                    target_path=tgt[:1000],
+                    kind="import",
+                    evidence_type="static",
+                    confidence=1.0,
+                ))
+
     snapshot.file_count = len(candidates)
     snapshot.symbol_count = total_symbols
+    snapshot.dependency_count = len(dep_seen)
     snapshot.chunk_count = total_chunks
 
     job = AnalysisJob(
         repository_id=repo.id,
         tenant_id=tenant_id,
-        requested_ref="zip-upload",
+        requested_ref=branch_tag,
         status="completed",
         phase="completed",
         progress=100,
         files_processed=len(candidates),
-        files_total=len(candidates),
+        files_total=len(candidates) + len(skipped_files),
+        skipped_files_json=json.dumps(skipped_files, ensure_ascii=False),
         snapshot_id=snapshot.id,
     )
     db.add(job)
@@ -605,6 +695,7 @@ async def upload_zip_repository(
         "job_id": job.id,
         "file_count": len(candidates),
         "symbol_count": total_symbols,
+        "dependency_count": len(dep_seen),
     }
 
 
@@ -777,6 +868,9 @@ def repo_summary(
     lang_counts: dict[str, int] = {}
     dir_counts: dict[str, int] = {}
     readme_text = ""
+    readme_path: Optional[str] = None
+    manifest_desc = ""
+    manifest_source: Optional[str] = None
     tech_stack: set[str] = set()
     key_files: list[str] = []
     package_deps: list[str] = []
@@ -803,6 +897,7 @@ def repo_summary(
         lower = f.path.lower()
         if lower in ("readme.md", "readme.rst", "readme.txt") and not readme_text:
             readme_text = (f.content or "")[:1500]
+            readme_path = f.path
         if lower.endswith((
             "package.json", "requirements.txt", "pyproject.toml", "dockerfile",
             "docker-compose.yml", "go.mod", "cargo.toml", "pubspec.yaml", "androidmanifest.xml",
@@ -849,12 +944,20 @@ def repo_summary(
             if lower.endswith("package.json"):
                 try:
                     pkg = json.loads(f.content or "{}")
+                    if not manifest_desc and isinstance(pkg.get("description"), str) and pkg["description"].strip():
+                        manifest_desc = pkg["description"].strip()[:360]
+                        manifest_source = f.path
                     for dep_key in ("dependencies", "devDependencies"):
                         for dep_name in (pkg.get(dep_key) or {}).keys():
                             if dep_name not in package_deps:
                                 package_deps.append(dep_name)
                 except Exception:
                     pass
+            elif lower.endswith(("pyproject.toml", "cargo.toml")) and not manifest_desc:
+                m_desc = _re_kw.search(r'(?m)^description\s*=\s*["\']([^"\']+)["\']', f.content or "")
+                if m_desc:
+                    manifest_desc = m_desc.group(1).strip()[:360]
+                    manifest_source = f.path
             elif lower.endswith("requirements.txt"):
                 for line in (f.content or "").splitlines():
                     ln = line.strip().split("==")[0].split(">=")[0].split("<=")[0].split("[")[0].strip()
@@ -920,20 +1023,103 @@ def repo_summary(
             ui_pages.append({"route": route, "file_path": f.path})
             detected_features.append(f"Trang web {route}" if lang != "en" else f"Web Page {route}")
 
-    # Domain capability detection (Auth, Cart/Payment, DB, Admin, Search/AI, CLI, Routing)
+    # Domain capability detection (tightened to avoid false positives on CLI/utility libraries)
     domain_capabilities: list[dict] = []
     cap_rules = [
-        ("auth", ("auth", "login", "oauth", "jwt", "session", "password"), "Xác thực & Đăng nhập / Phân quyền" if lang != "en" else "Authentication, Login & Access Control"),
-        ("commerce", ("cart", "checkout", "order", "payment", "stripe", "invoice", "product"), "Giỏ hàng, Đơn hàng & Thanh toán" if lang != "en" else "Cart, Orders & Payments"),
-        ("database", ("models", "schema", "database", "migration", "prisma", "sqlalchemy"), "Lưu trữ & Cơ sở dữ liệu" if lang != "en" else "Database Models & Persistence"),
-        ("ai_search", ("retrieval", "rag", "embedding", "llm", "chat", "vector", "search"), "Tìm kiếm & Trợ lý AI" if lang != "en" else "Search & AI Intelligence"),
-        ("routing", ("router", "routing", "blueprint", "endpoint", "controller", "api"), "Định tuyến & Xử lý API / Request" if lang != "en" else "API Routing & Request Handling"),
-        ("cli", ("cli", "command", "option", "argument", "parser", "terminal"), "Giao diện dòng lệnh (CLI)" if lang != "en" else "Command-Line Interface (CLI)"),
+        (
+            "auth",
+            ("auth", "login", "register", "signup", "signin", "logout", "oauth", "jwt", "session", "password"),
+            "Đăng nhập, Đăng ký & Xác thực" if lang != "en" else "Login, Registration & Auth",
+            "Quản lý đăng nhập, đăng ký tài khoản, phiên làm việc và phân quyền truy cập."
+            if lang != "en"
+            else "Handles user login, sign-up, session tokens, and access control.",
+        ),
+        (
+            "commerce",
+            ("cart", "checkout", "shopping", "payment", "stripe", "paypal", "vnpay", "momo", "wishlist", "invoice", "storefront", "ecommerce", "add_to_cart", "order_item"),
+            "Giỏ hàng, Sản phẩm & Thanh toán" if lang != "en" else "Cart, Products & Payments",
+            "Quản lý danh mục sản phẩm, thêm vào giỏ hàng, đặt đơn và thanh toán."
+            if lang != "en"
+            else "Manages product catalogs, shopping cart, orders, and checkout.",
+        ),
+        (
+            "ai_search",
+            ("analyze", "analysis", "parser", "retrieval", "rag", "embedding", "llm", "chat", "vector", "recommend", "predict"),
+            "Phân tích, Tìm kiếm & Trợ lý AI" if lang != "en" else "Analysis, Search & AI Assistant",
+            "Phân tích dữ liệu/mã nguồn, tìm kiếm thông minh và hỏi đáp với AI."
+            if lang != "en"
+            else "Code/data analysis, smart search, and AI assistant workflows.",
+        ),
+        (
+            "admin_report",
+            ("admin", "dashboard", "analytics", "report", "export", "docx", "audit", "metrics"),
+            "Quản trị, Thống kê & Xuất báo cáo" if lang != "en" else "Dashboard, Analytics & Reports",
+            "Bảng điều khiển quản trị, tổng hợp số liệu và xuất báo cáo."
+            if lang != "en"
+            else "Admin dashboards, metrics tracking, and report generation.",
+        ),
+        (
+            "user_profile",
+            ("profile", "account", "member", "notification", "user_settings"),
+            "Tài khoản, Hồ sơ & Cài đặt" if lang != "en" else "User Profile & Settings",
+            "Quản lý thông tin người dùng, hồ sơ cá nhân và cấu hình hệ thống."
+            if lang != "en"
+            else "Manages user profiles, account details, and system settings.",
+        ),
+        (
+            "database",
+            ("models", "schema", "database", "migration", "prisma", "sqlalchemy", "sqlite", "postgres"),
+            "Lưu trữ & Cơ sở dữ liệu" if lang != "en" else "Database Models & Persistence",
+            "Định nghĩa bảng dữ liệu, quan hệ ORM và lưu trữ bền vững."
+            if lang != "en"
+            else "Defines data schemas, ORM models, and persistent storage.",
+        ),
+        (
+            "routing",
+            ("router", "routing", "blueprint", "endpoint", "controller"),
+            "Định tuyến & Xử lý API / Request" if lang != "en" else "API Routing & Request Handling",
+            "Cung cấp các endpoint API, xử lý request và trả dữ liệu cho giao diện."
+            if lang != "en"
+            else "Exposes API endpoints, request routing, and backend handlers.",
+        ),
+        (
+            "cli",
+            ("cli", "command", "option", "argument", "terminal", "console", "shell_completion"),
+            "Giao diện dòng lệnh (CLI)" if lang != "en" else "Command-Line Interface (CLI)",
+            "Cung cấp lệnh terminal, tham số dòng lệnh và công cụ chạy tự động."
+            if lang != "en"
+            else "Provides CLI commands, options, and terminal automation.",
+        ),
     ]
-    for cid, kws, label in cap_rules:
-        matched = [f.path for f in files if not is_example_path(f.path) and any(k in f.path.lower() for k in kws)]
+    symbols_by_file: dict[str, list[str]] = {}
+    for sym in symbols:
+        sym_path = sym.qualified_name.split(":")[0] if ":" in sym.qualified_name else ""
+        if sym_path:
+            symbols_by_file.setdefault(sym_path, []).append(sym.name.lower())
+
+    doc_skip_exts = (".md", ".rst", ".txt", ".yml", ".yaml", ".toml", ".ini", ".cfg")
+    for cid, kws, label, desc in cap_rules:
+        matched: list[str] = []
+        for f in files:
+            if is_example_path(f.path):
+                continue
+            p_low = f.path.lower()
+            if p_low.endswith(doc_skip_exts) or "/docs/" in f"/{p_low}" or "/tests/" in f"/{p_low}":
+                continue
+            path_tokens = set(_re.split(r"[/._\-]+", p_low))
+            sym_text = " ".join(symbols_by_file.get(f.path, []))
+            if any(k in path_tokens or (len(k) >= 6 and k in p_low) for k in kws) or any(
+                _re.search(rf"\b{_re.escape(k)}\w*\b", sym_text) for k in kws
+            ):
+                matched.append(f.path)
         if matched:
-            domain_capabilities.append({"id": cid, "title": label, "files": matched[:4], "count": len(matched)})
+            domain_capabilities.append({
+                "id": cid,
+                "title": label,
+                "desc": desc,
+                "files": matched[:12],
+                "count": len(matched),
+            })
     if not detected_features and symbol_names:
         detected_features = [f"Module / hàm `{name}`" for name in symbol_names[:8]]
     detected_features = list(dict.fromkeys(detected_features))[:16]
@@ -1004,11 +1190,173 @@ def repo_summary(
         readme_lead = readme_lead[: readme_lead.rfind(".") + 1]
     readme_lead = _re.sub(r"\s+\d+\.$", "", readme_lead).strip()
 
-    what_it_does = readme_lead or (
-        f"Dự án {repo.owner}/{repo.name} được xây dựng trên nền tảng {', '.join(sorted(tech_stack)[:5]) or 'đa module'}, gồm {snapshot.file_count} tệp mã nguồn và {snapshot.symbol_count} thành phần xử lý."
-        if is_vi
-        else f"Repository {repo.owner}/{repo.name} built with {', '.join(sorted(tech_stack)[:5]) or 'multi-module architecture'}, comprising {snapshot.file_count} files and {snapshot.symbol_count} symbols."
+    cap_titles = [c["title"] for c in domain_capabilities[:5]]
+    tech_preview = ", ".join(sorted(tech_stack)[:5]) or ("đa module" if is_vi else "multi-module architecture")
+    cap_sentence = (
+        f" Các nhóm chức năng chính phát hiện từ mã nguồn gồm: {', '.join(cap_titles)}."
+        if (is_vi and cap_titles)
+        else (f" Core detected capabilities include: {', '.join(cap_titles)}." if cap_titles else "")
     )
+    route_note = (
+        f" Hệ thống có {len(ui_pages)} màn hình giao diện và {len(api_endpoints)} API endpoint"
+        if (is_vi and (ui_pages or api_endpoints))
+        else (f" Exposes {len(ui_pages)} UI pages and {len(api_endpoints)} API endpoints" if (ui_pages or api_endpoints) else "")
+    )
+    inferred_summary = (
+        f"{repo.display_name or repo.name} là {app_kind_label.lower()} xây dựng trên {tech_preview}, gồm {snapshot.file_count} tệp mã nguồn và {snapshot.symbol_count} hàm/lớp xử lý.{route_note}.{cap_sentence}".replace("..", ".")
+        if is_vi
+        else f"{repo.display_name or repo.name} is a {app_kind_label.lower()} built with {tech_preview}, comprising {snapshot.file_count} source files and {snapshot.symbol_count} symbols.{route_note}.{cap_sentence}".replace("..", ".")
+    )
+
+    def _looks_english(text: str) -> bool:
+        if not text:
+            return False
+        vi_chars = sum(1 for ch in text if ord(ch) > 127)
+        if vi_chars >= 3:
+            return False
+        low_t = f" {text.lower()} "
+        return any(w in low_t for w in (" is ", " the ", " for ", " with ", " that ", " allows ", " provides ", " creates ", " builds ", " based on "))
+
+    readme_original: Optional[str] = None
+    if readme_lead:
+        what_it_does = readme_lead
+        purpose_source = readme_path or "README.md"
+        if is_vi and _looks_english(readme_lead):
+            readme_original = readme_lead
+    elif manifest_desc:
+        what_it_does = manifest_desc
+        purpose_source = manifest_source
+        if is_vi and _looks_english(manifest_desc):
+            readme_original = manifest_desc
+    else:
+        purpose_source = None
+        what_it_does = inferred_summary
+
+    # Deep Code Insights (always computed from real files — especially vital when README is absent)
+    dir_role_map_vi = {
+        "frontend": "Giao diện người dùng (Frontend / UI)",
+        "web": "Giao diện web & thành phần hiển thị",
+        "client": "Ứng dụng phía khách (Client UI)",
+        "ui": "Thư viện thành phần giao diện",
+        "backend": "Máy chủ xử lý nghiệp vụ & API",
+        "server": "Máy chủ backend & điều phối dữ liệu",
+        "api": "Định tuyến & endpoint API",
+        "src": "Mã nguồn cốt lõi của ứng dụng",
+        "app": "Tầng ứng dụng chính, màn hình & route",
+        "components": "Các thành phần giao diện tái sử dụng",
+        "pages": "Các trang màn hình ứng dụng",
+        "models": "Định nghĩa mô hình dữ liệu / ORM",
+        "db": "Kết nối & truy vấn cơ sở dữ liệu",
+        "database": "Cấu trúc bảng & quản lý CSDL",
+        "migrations": "Kịch bản nâng cấp lược đồ CSDL",
+        "services": "Tầng logic nghiệp vụ & tích hợp dịch vụ",
+        "controllers": "Bộ điều khiển tiếp nhận yêu cầu",
+        "routers": "Định tuyến API & phân luồng request",
+        "utils": "Hàm tiện ích dùng chung",
+        "lib": "Thư viện hỗ trợ & cấu hình dùng chung",
+        "core": "Lõi xử lý trung tâm của hệ thống",
+        "worker": "Tiến trình chạy nền (Background Worker)",
+        "parser-worker": "Worker phân tích cú pháp & lập chỉ mục",
+        "tests": "Bộ kiểm thử tự động (Unit / Integration Tests)",
+        "test": "Tệp kiểm thử phần mềm",
+        "scripts": "Kịch bản tự động hóa, cài đặt & vận hành",
+        "docs": "Tài liệu thiết kế & hướng dẫn kỹ thuật",
+        "config": "Tệp cấu hình môi trường & hệ thống",
+        "public": "Tài nguyên tĩnh (ảnh, icon, font)",
+        "examples": "Mã ví dụ minh họa cách sử dụng",
+    }
+    dir_role_map_en = {
+        "frontend": "Frontend user interface",
+        "backend": "Backend business logic & APIs",
+        "api": "API routes and handlers",
+        "src": "Core application source code",
+        "app": "Main app pages & routes",
+        "models": "Data models & ORM definitions",
+        "db": "Database access & queries",
+        "tests": "Automated test suite",
+        "scripts": "Automation & operations scripts",
+        "docs": "Technical documentation",
+        "public": "Static assets",
+    }
+    dir_samples: dict[str, str] = {}
+    for f in files:
+        if "/" in f.path:
+            d0 = f.path.split("/", 1)[0]
+            if d0 not in dir_samples:
+                dir_samples[d0] = f.path
+    directory_roles = []
+    for d_name, d_cnt in top_dirs[:8]:
+        dk = d_name.lower()
+        role_txt = (
+            dir_role_map_vi.get(dk, f"Phân hệ {d_name} ({d_cnt} tệp mã nguồn)")
+            if is_vi
+            else dir_role_map_en.get(dk, f"{d_name} module ({d_cnt} files)")
+        )
+        directory_roles.append({
+            "name": d_name,
+            "files": d_cnt,
+            "role": role_txt,
+            "sample": dir_samples.get(d_name, ""),
+        })
+
+    run_hints: list[dict] = []
+    entrypoints: list[dict] = []
+    entry_names = {"main.py", "app.py", "server.py", "manage.py", "cli.py", "index.ts", "index.js", "server.ts", "server.js", "main.go", "main.rs", "page.tsx", "layout.tsx"}
+    for f in files:
+        base = f.path.split("/")[-1].lower()
+        if base in entry_names and len(entrypoints) < 8:
+            entrypoints.append({
+                "path": f.path,
+                "label": f"{f.path.split('/')[-2]}/{f.path.split('/')[-1]}" if "/" in f.path else f.path,
+                "language": f.language,
+            })
+        if base == "docker-compose.yml" or base == "docker-compose.yaml":
+            run_hints.append({"label": "Docker Compose", "command": "docker compose up -d", "file": f.path})
+        elif base == "package.json" and len(run_hints) < 6:
+            try:
+                pkg = json.loads(f.content or "{}")
+                scripts = pkg.get("scripts") or {}
+                for sk in ("dev", "start", "build", "test"):
+                    if sk in scripts:
+                        run_hints.append({"label": f"Node ({sk})", "command": f"npm run {sk}", "file": f.path})
+                        break
+            except Exception:
+                pass
+        elif base == "requirements.txt":
+            run_hints.append({"label": "Python deps", "command": f"pip install -r {f.path}", "file": f.path})
+        elif base == "pyproject.toml":
+            run_hints.append({"label": "Python package", "command": "pip install -e .", "file": f.path})
+        elif base == "go.mod":
+            run_hints.append({"label": "Go build", "command": "go run .", "file": f.path})
+        elif base == "cargo.toml":
+            run_hints.append({"label": "Rust Cargo", "command": "cargo run", "file": f.path})
+
+    # Key modules ranked by number of extracted symbols
+    syms_by_path_detail: dict[str, list[str]] = {}
+    for s in symbols:
+        sp = s.qualified_name.split(":")[0] if ":" in s.qualified_name else ""
+        if sp:
+            syms_by_path_detail.setdefault(sp, []).append(s.name)
+    file_line_map = {f.path: f.line_count for f in files}
+    key_modules = []
+    for sp, snames in sorted(syms_by_path_detail.items(), key=lambda kv: len(kv[1]), reverse=True)[:6]:
+        if is_example_path(sp):
+            continue
+        key_modules.append({
+            "path": sp,
+            "symbols": len(snames),
+            "lines": file_line_map.get(sp, 0),
+            "top_symbols": snames[:4],
+        })
+
+    code_insights = {
+        "has_readme": bool(readme_lead),
+        "directory_roles": directory_roles,
+        "run_hints": run_hints[:5],
+        "entrypoints": entrypoints[:6],
+        "key_modules": key_modules,
+        "readme_original": readme_original,
+    }
 
     # Try Gemini / LLM synthesis if configured
     ai_used = False
@@ -1046,6 +1394,20 @@ def repo_summary(
             ai_used = True
     except Exception:
         ai_used = False
+
+    # When UI is Vietnamese and README was in English, ensure what_it_does is in clear Vietnamese!
+    if is_vi and readme_original:
+        vi_from_ai = ""
+        if ai_used and ai_text:
+            for ln in ai_text.splitlines():
+                cleaned = _re.sub(r"^[\s\-*#\d.)]+", "", ln).strip()
+                if len(cleaned) > 35 and not _looks_english(cleaned):
+                    vi_from_ai = cleaned[:320]
+                    break
+        if vi_from_ai:
+            what_it_does = vi_from_ai
+        else:
+            what_it_does = inferred_summary
 
     if not ai_text:
         lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"
@@ -1182,6 +1544,7 @@ def repo_summary(
         "app_kind": app_kind,
         "app_kind_label": app_kind_label,
         "what_it_does": what_it_does,
+        "purpose_source": purpose_source,
         "kpi": kpi,
         "project_profile": project_profile,
         "feature_cards": feature_cards[:6],
@@ -1200,6 +1563,7 @@ def repo_summary(
         "languages": languages_out,
         "directories": [{"name": k, "files": v} for k, v in top_dirs],
         "key_files": key_files[:8],
+        "code_insights": code_insights,
     }
     try:
         snapshot.summary_json = json.dumps(summary_payload, ensure_ascii=False)
