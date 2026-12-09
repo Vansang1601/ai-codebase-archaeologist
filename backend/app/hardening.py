@@ -77,7 +77,7 @@ def safe_zip_path(info):
     if not parts: return ''
     lower=[p.casefold() for p in parts]
     safe_env_templates={'.env.example','.env.sample','.env.template'}
-    if any((p=='.env' or (p.startswith('.env.') and p not in safe_env_templates)) or p in {'.git','.ssh','.aws','credentials.json','secrets.json','id_rsa','id_ed25519'} for p in lower) or lower[-1].endswith(('.key','.pem','.p12','.pfx')):
+    if any((p=='.env' or (p.startswith('.env.') and p not in safe_env_templates)) or p in {'__macosx','.git','.ssh','.aws','credentials.json','secrets.json','id_rsa','id_ed25519'} for p in lower) or lower[-1].endswith(('.key','.pem','.p12','.pfx')):
         return ''
     return '/'.join(parts)
 

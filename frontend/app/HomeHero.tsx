@@ -71,8 +71,24 @@ export default function HomeHero() {
     setCreatedId("");
 
     if (importMode === "zip") {
+      if (!getToken()) {
+        setError(
+          vi
+            ? "Bạn cần đăng nhập tài khoản trước khi tải tệp .zip lên phân tích."
+            : "Please sign in before uploading a .zip archive."
+        );
+        return;
+      }
       if (!zipFile) {
         setError(vi ? "Vui lòng chọn tệp .zip trước khi phân tích." : "Please select a .zip archive first.");
+        return;
+      }
+      if (zipFile.size > 24 * 1024 * 1024) {
+        setError(
+          vi
+            ? "Tệp .zip vượt quá giới hạn 24 MB. Hãy xóa thư mục node_modules/.git/.venv trước khi nén."
+            : "Archive exceeds 24 MB limit. Remove node_modules/.git/.venv before zipping."
+        );
         return;
       }
       setBusy(true);
@@ -93,6 +109,14 @@ export default function HomeHero() {
     }
 
     if (importMode === "folder") {
+      if (!getToken()) {
+        setError(
+          vi
+            ? "Bạn cần đăng nhập tài khoản trước khi tải thư mục dự án lên phân tích."
+            : "Please sign in before uploading a local folder."
+        );
+        return;
+      }
       if (!folderFiles.length) {
         setError(vi ? "Vui lòng chọn thư mục dự án từ máy tính trước." : "Please pick a local project folder first.");
         return;
@@ -101,10 +125,17 @@ export default function HomeHero() {
       setBusyMsg(vi ? `Đang đóng gói ${folderFiles.length} tệp mã nguồn...` : `Packaging ${folderFiles.length} source files...`);
       try {
         const entries = [];
-        for (const f of folderFiles.slice(0, 600)) {
+        let totalBytes = 0;
+        const maxPayloadBytes = 18 * 1024 * 1024;
+        for (const f of folderFiles.slice(0, 800)) {
+          if (totalBytes + f.size > maxPayloadBytes) break;
           const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
           const buf = new Uint8Array(await f.arrayBuffer());
           entries.push({ path: rel, data: buf });
+          totalBytes += buf.byteLength;
+        }
+        if (!entries.length) {
+          throw new Error(vi ? "Không có tệp mã nguồn phù hợp để đóng gói." : "No eligible source files to package.");
         }
         const zipBlob = buildZipBlob(entries);
         const name = projectName.trim() || folderLabel || "local-folder";
@@ -124,14 +155,32 @@ export default function HomeHero() {
     }
 
     if (importMode === "snippet") {
-      if (snippetCode.trim().length < 10) {
-        setError(vi ? "Vui lòng dán ít nhất một đoạn mã nguồn để phân tích." : "Please paste a code snippet to analyze.");
+      if (!getToken()) {
+        setError(
+          vi
+            ? "Bạn cần đăng nhập tài khoản trước khi phân tích đoạn mã nguồn."
+            : "Please sign in before analyzing a pasted code snippet."
+        );
+        return;
+      }
+      if (snippetCode.trim().length < 3) {
+        setError(vi ? "Vui lòng dán đoạn mã nguồn vào ô bên trên để phân tích." : "Please paste a code snippet to analyze.");
         return;
       }
       setBusy(true);
       setBusyMsg(vi ? "Đang lập chỉ mục đoạn mã nguồn..." : "Indexing code snippet...");
       try {
-        const fname = snippetFilename.trim() || "main.py";
+        let fname = snippetFilename.trim() || "app.py";
+        if (!fname.includes(".")) {
+          const codeLow = snippetCode.toLowerCase();
+          if (codeLow.includes("import react") || codeLow.includes("export default") || codeLow.includes("function ")) {
+            fname += ".tsx";
+          } else if (codeLow.includes("select ") && codeLow.includes(" from ")) {
+            fname += ".sql";
+          } else {
+            fname += ".py";
+          }
+        }
         const name = projectName.trim() || fname.replace(/\.[^.]+$/, "") || "code-snippet";
         const encoder = new TextEncoder();
         const zipBlob = buildZipBlob([{ path: fname, data: encoder.encode(snippetCode) }]);
@@ -495,7 +544,13 @@ export default function HomeHero() {
 
             {error && (
               <div className="notice error" role="alert">
-                {error} {createdId && <Link href={"/repos/" + createdId}>{t.openToRetry}</Link>}
+                {error}{" "}
+                {!getToken() && importMode !== "url" && (
+                  <Link href="/login" style={{ color: "var(--jewel-mint)", fontWeight: 700, marginLeft: 6 }}>
+                    {vi ? "Đăng nhập ngay →" : "Sign in now →"}
+                  </Link>
+                )}{" "}
+                {createdId && <Link href={"/repos/" + createdId}>{t.openToRetry}</Link>}
               </div>
             )}
           </div>

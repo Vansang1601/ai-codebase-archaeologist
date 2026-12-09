@@ -270,3 +270,56 @@ def test_research_grounding_drift_coverage_and_snapshot_diff(monkeypatch):
     diff_data = diff_resp.json()
     assert "backend/payments.py" in diff_data["files"]["added"]
     assert any("/api/pay/charge" in rt["route"] for rt in diff_data["routes"]["added"])
+
+
+def test_zip_upload_skips_macosx_and_summary_infers_specific_domain():
+    import io
+    import zipfile
+
+    owner = _make_user("zip_domain_owner@example.com")
+    headers = _auth_header(owner["access_token"])
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("__MACOSX/._app.py", "junk")
+        zf.writestr(
+            "backend/routers/books.py",
+            'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/books")\n'
+            '@router.get("/")\ndef list_books():\n    return []\n'
+            '@router.post("/borrow")\ndef borrow_book():\n    return {"status": "borrowed"}\n',
+        )
+        zf.writestr(
+            "backend/models/library.py",
+            "class Book:\n    pass\nclass BorrowRecord:\n    pass\nclass Member:\n    pass\n",
+        )
+        zf.writestr(
+            "frontend/app/catalog/page.tsx",
+            "export default function CatalogPage() { return <div>Library</div>; }\n",
+        )
+    buf.seek(0)
+
+    up_resp = client.post(
+        "/api/repos/upload-zip",
+        headers=headers,
+        files={"file": ("campus-library.zip", buf.getvalue(), "application/zip")},
+        data={"name": "campus-library"},
+    )
+    assert up_resp.status_code == 200, up_resp.text
+    repo_id = up_resp.json()["repository_id"]
+
+    with SessionLocal() as db:
+        snap = db.query(Snapshot).filter(Snapshot.repository_id == repo_id).first()
+        assert snap is not None
+        sha = snap.commit_sha
+        paths = [f.path for f in db.query(CodeFile).filter(CodeFile.snapshot_id == snap.id).all()]
+        assert not any("__MACOSX" in p for p in paths)
+        assert "backend/routers/books.py" in paths
+
+    sum_resp = client.get(f"/api/repos/{repo_id}/summary", params={"sha": sha, "lang": "vi"}, headers=headers)
+    assert sum_resp.status_code == 200, sum_resp.text
+    data = sum_resp.json()
+    assert data["what_it_does"]
+    assert "thư viện" in data["what_it_does"].lower() or "mượn" in data["what_it_does"].lower() or "sách" in data["what_it_does"].lower()
+    roles = data["code_insights"]["directory_roles"]
+    assert any("sub_dirs" in r for r in roles)
+

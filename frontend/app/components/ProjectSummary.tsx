@@ -1,14 +1,20 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { api, type Repo, type RepoSummary, type SourceLocation } from "../../lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { api, type E2EFlowItem, type Repo, type RepoSummary, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "./Icon";
 import { ReadView, useRead } from "./WorkspaceUI";
 
 const CAP_ICONS: Record<string, IconName> = {
-  auth: "key",
+  code_intel: "sparkles",
+  library: "file",
   commerce: "zap",
+  education: "overview",
+  healthcare: "shield",
+  cms_blog: "file",
+  booking: "clock",
+  auth: "key",
   ai_search: "sparkles",
   admin_report: "audit",
   user_profile: "user",
@@ -201,6 +207,28 @@ export default function ProjectSummary({
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
+  const [realFlows, setRealFlows] = useState<E2EFlowItem[]>([]);
+  const [selectedFlowIdx, setSelectedFlowIdx] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .e2eFlows(repo.id, sha)
+      .then((res) => {
+        if (!alive) return;
+        const verified = (res.flows ?? []).filter(
+          (f) => f.verified === "full_stack" || f.verified === "frontend_api" || f.verified === "backend_db"
+        );
+        setRealFlows(verified.slice(0, 8));
+        setSelectedFlowIdx(0);
+      })
+      .catch(() => {
+        if (alive) setRealFlows([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repo.id, sha]);
 
   function openSource(path: string, line?: number) {
     if (!path || !onOpen) return;
@@ -441,15 +469,15 @@ export default function ProjectSummary({
               </section>
             )}
 
-            {/* 2. Interactive Discovered Features Table with Clickable Evidence Sources */}
+            {/* 2. Clean, Code-First Discovered Features Table */}
             <section className="jewel-card">
               <div className="jewel-card-head">
                 <div>
-                  <h2>{vi ? "Chức năng phát hiện" : "Discovered Features"}</h2>
+                  <h2>{vi ? "Chức năng chính của hệ thống" : "Core System Features"}</h2>
                   <p>
                     {vi
-                      ? "Chọn một dòng để xem Luồng thực thi bên dưới, hoặc bấm thẳng vào cột Nguồn để mở các tệp bằng chứng mã nguồn."
-                      : "Select a row to inspect its Execution Flow below, or click the Sources button to open evidence files."}
+                      ? "Tóm tắt các chức năng thực tế của dự án và tệp mã nguồn xử lý trực tiếp — bấm vào tệp bất kỳ để đọc code."
+                      : "Concrete capabilities implemented by this project and their primary source files — click any file to open its code."}
                   </p>
                 </div>
                 {onSwitchTab && (
@@ -467,22 +495,22 @@ export default function ProjectSummary({
                     <thead>
                       <tr>
                         <th>{vi ? "CHỨC NĂNG" : "FEATURE"}</th>
-                        <th>{vi ? "NGƯỜI DÙNG LÀM ĐƯỢC GÌ" : "WHAT USERS CAN DO"}</th>
-                        <th>{vi ? "TRẠNG THÁI" : "STATUS"}</th>
-                        <th style={{ textAlign: "right" }}>{vi ? "NGUỒN BẰNG CHỨNG" : "EVIDENCE SOURCES"}</th>
+                        <th>{vi ? "CHỨC NĂNG LÀM GÌ" : "WHAT IT DOES"}</th>
+                        <th>{vi ? "TỆP CODE XỬ LÝ" : "SOURCE CODE FILES"}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.slice(0, 8).map((row, idx) => {
                         const isSel = idx === safeIdx;
                         const isOpen = expandedRowId === row.id;
+                        const visibleFiles = isOpen ? row.files : row.files.slice(0, 3);
                         return (
                           <tr
                             key={row.id}
                             className={`jewel-feature-row${isSel ? " is-selected" : ""}`}
                             onClick={() => setSelectedIdx(idx)}
                           >
-                            <td>
+                            <td style={{ whiteSpace: "nowrap" }}>
                               <div className="jewel-feat-cell">
                                 <span className="jewel-feat-icon">
                                   <Icon name={row.icon} size={16} />
@@ -492,89 +520,31 @@ export default function ProjectSummary({
                             </td>
                             <td>
                               <div>{row.desc}</div>
-                              {isOpen && row.files.length > 0 && (
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    flexWrap: "wrap",
-                                    gap: 6,
-                                    marginTop: 10,
-                                    paddingTop: 10,
-                                    borderTop: "1px solid var(--jewel-border)",
-                                  }}
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {row.files.map((fp) => (
-                                    <button
-                                      key={fp}
-                                      type="button"
-                                      className="jewel-ghost-btn"
-                                      style={{ padding: "4px 10px", fontSize: 12.5, color: "var(--jewel-mint)" }}
-                                      onClick={() => openSource(fp, row.line)}
-                                    >
-                                      <Icon name="file" size={13} />
-                                      <span>{fp}</span>
-                                      <Icon name="upRight" size={12} />
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
                             </td>
-                            <td>
-                              <button
-                                type="button"
-                                className={`jewel-status-pill${
-                                  row.status === "docs" ? " is-docs" : row.status === "partial" ? " is-warn" : ""
-                                }`}
-                                style={{ cursor: row.files.length ? "pointer" : "default" }}
-                                title={vi ? "Bấm để mở tệp bằng chứng đầu tiên" : "Click to open primary code evidence"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedIdx(idx);
-                                  if (row.files[0]) openSource(row.files[0], row.line);
-                                }}
-                              >
-                                <span className="jewel-dot" aria-hidden="true" />
-                                {row.status === "code"
-                                  ? vi
-                                    ? "Có bằng chứng mã"
-                                    : "Code verified"
-                                  : vi
-                                    ? "Chỉ có tài liệu"
-                                    : "Docs only"}
-                              </button>
-                            </td>
-                            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                <button
-                                  type="button"
-                                  className="jewel-ghost-btn"
-                                  style={{ padding: "5px 11px", fontSize: 13 }}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedIdx(idx);
-                                    if (row.files.length <= 1 && row.files[0]) {
-                                      openSource(row.files[0], row.line);
-                                    } else {
-                                      setExpandedRowId((cur) => (cur === row.id ? null : row.id));
-                                    }
-                                  }}
-                                >
-                                  <span>
-                                    {row.sourceCount} {vi ? "nguồn" : "sources"} {isOpen ? "▾" : "›"}
-                                  </span>
-                                </button>
-                                {row.files[0] && (
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                                {visibleFiles.map((fp) => (
+                                  <button
+                                    key={fp}
+                                    type="button"
+                                    className="jewel-ghost-btn"
+                                    style={{ padding: "4px 10px", fontSize: 12.5, color: "var(--jewel-mint)" }}
+                                    onClick={() => openSource(fp, row.line)}
+                                    title={fp}
+                                  >
+                                    <Icon name="file" size={12} />
+                                    <span>{fp.split("/").slice(-2).join("/")}</span>
+                                    <Icon name="upRight" size={11} />
+                                  </button>
+                                ))}
+                                {row.files.length > 3 && (
                                   <button
                                     type="button"
                                     className="jewel-aqua-link"
-                                    title={vi ? `Mở nhanh ${row.files[0]}` : `Open ${row.files[0]}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openSource(row.files[0], row.line);
-                                    }}
+                                    style={{ fontSize: 12.5 }}
+                                    onClick={() => setExpandedRowId((cur) => (cur === row.id ? null : row.id))}
                                   >
-                                    <Icon name="upRight" size={14} />
+                                    {isOpen ? (vi ? "Thu gọn" : "Less") : `+${row.files.length - 3} ${vi ? "tệp" : "more"}`}
                                   </button>
                                 )}
                               </div>
@@ -594,163 +564,271 @@ export default function ProjectSummary({
               )}
             </section>
 
-            {/* 3. Interactive 3-Step Execution Flow Diagram */}
-            {selected && (
-              <section className="jewel-card">
-                <div className="jewel-card-head">
-                  <div>
-                    <h2>{vi ? "Luồng thực thi" : "Execution Flow"}</h2>
-                    <p>
-                      {selected.title} · {vi ? "Phân tích tĩnh — bấm từng bước để nhảy thẳng vào dòng mã" : "Static analysis — click any step to open code"}
-                    </p>
+            {/* 3. Real Connected E2E Execution Flow (shown ONLY when real verified UI/API/DB chains exist) */}
+            {realFlows.length > 0 && (() => {
+              const activeFlow = realFlows[selectedFlowIdx] || realFlows[0];
+              const step1Path = activeFlow.frontend?.path || activeFlow.backend.path;
+              const step1Line = activeFlow.frontend?.line_start || activeFlow.backend.line_start;
+              const step1Title = activeFlow.frontend
+                ? activeFlow.frontend.path.split("/").slice(-2).join("/")
+                : `${activeFlow.methods.join("/")} ${activeFlow.route}`;
+              const step3Model = activeFlow.data_models[0];
+              return (
+                <section className="jewel-card" style={{ display: "grid", gap: 14 }}>
+                  <div className="jewel-card-head">
+                    <div>
+                      <h2>{vi ? "Luồng thực thi thực tế (UI → API → Dữ liệu)" : "Verified Execution Flow (UI → API → DB)"}</h2>
+                      <p>
+                        {vi
+                          ? "Hiển thị đường đi thực tế của một yêu cầu từ Giao diện gọi API → Hàm xử lý Backend → Mô hình Dữ liệu. Bấm từng khối để mở đúng dòng code."
+                          : "Traces real connected calls from Frontend caller → Backend handler function → Database model."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="jewel-ghost-btn"
+                      onClick={() => openSource(activeFlow.backend.path, activeFlow.backend.line_start)}
+                    >
+                      <span>{vi ? "Mở hàm xử lý" : "Open handler"}</span>
+                      <Icon name="upRight" size={14} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="jewel-ghost-btn"
-                    onClick={() => openSource(selected.flow[1].path || selected.flow[0].path, selected.flow[1].line)}
-                  >
-                    <span>{vi ? "Mở bằng chứng" : "Open evidence"}</span>
-                    <Icon name="upRight" size={14} />
-                  </button>
-                </div>
 
-                <div className="jewel-flow-track" role="list" aria-label={vi ? "Sơ đồ luồng thực thi 3 bước" : "3-step execution flow"}>
-                  {selected.flow.map((node, i) => (
-                    <div key={`${selected.id}-${node.stage}`} style={{ display: "contents" }}>
-                      {i > 0 && (
+                  {/* Selectable real flows */}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    {realFlows.map((fl, fIdx) => (
+                      <button
+                        key={fl.id}
+                        type="button"
+                        className="jewel-subtab"
+                        aria-pressed={fIdx === selectedFlowIdx}
+                        onClick={() => setSelectedFlowIdx(fIdx)}
+                        style={{ fontSize: 12.5, padding: "5px 11px" }}
+                      >
+                        <strong>{fl.methods[0] || "API"}</strong> <code>{fl.route}</code>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="jewel-flow-track" role="list">
+                    <button
+                      type="button"
+                      role="listitem"
+                      className="jewel-flow-node"
+                      onClick={() => openSource(step1Path, step1Line)}
+                    >
+                      <span className="jewel-flow-stage">
+                        {activeFlow.frontend ? (vi ? "GIAO DIỆN GỌI API" : "UI CALLER") : vi ? "ĐIỂM VÀO API" : "API ENTRY"}
+                      </span>
+                      <div className="jewel-flow-body">
+                        <span className="jewel-flow-icon">
+                          <Icon name="file" size={17} />
+                        </span>
+                        <div className="jewel-flow-text">
+                          <strong>{step1Title}</strong>
+                          <code>{step1Path}:{step1Line}</code>
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="jewel-flow-arrow" aria-hidden="true">
+                      <Icon name="arrow" size={18} />
+                    </div>
+
+                    <button
+                      type="button"
+                      role="listitem"
+                      className="jewel-flow-node is-highlight"
+                      onClick={() => openSource(activeFlow.backend.path, activeFlow.backend.line_start)}
+                    >
+                      <span className="jewel-flow-stage">{vi ? "HÀM XỬ LÝ BACKEND" : "BACKEND HANDLER"}</span>
+                      <div className="jewel-flow-body">
+                        <span className="jewel-flow-icon">
+                          <Icon name="cpu" size={17} />
+                        </span>
+                        <div className="jewel-flow-text">
+                          <strong>{activeFlow.backend.handler}()</strong>
+                          <code>{activeFlow.backend.path}:{activeFlow.backend.line_start}</code>
+                        </div>
+                      </div>
+                    </button>
+
+                    {step3Model && (
+                      <>
                         <div className="jewel-flow-arrow" aria-hidden="true">
                           <Icon name="arrow" size={18} />
                         </div>
-                      )}
-                      <button
-                        type="button"
-                        role="listitem"
-                        className={`jewel-flow-node${node.highlight ? " is-highlight" : ""}`}
-                        onClick={() => openSource(node.path, node.line)}
-                        disabled={!node.path}
-                        title={node.path ? `${vi ? "Mở tệp" : "Open file"}: ${node.path}` : undefined}
-                      >
-                        <span className="jewel-flow-stage">{node.stage}</span>
-                        <div className="jewel-flow-body">
-                          <span className="jewel-flow-icon">
-                            <Icon name={node.icon} size={17} />
-                          </span>
-                          <div className="jewel-flow-text">
-                            <strong>{node.title}</strong>
-                            <code>{node.path || (vi ? "Không có tệp khớp" : "No matched file")}</code>
+                        <button
+                          type="button"
+                          role="listitem"
+                          className="jewel-flow-node"
+                          onClick={() => openSource(step3Model.path, step3Model.line_start)}
+                        >
+                          <span className="jewel-flow-stage">{vi ? "MÔ HÌNH DỮ LIỆU" : "DATA MODEL"}</span>
+                          <div className="jewel-flow-body">
+                            <span className="jewel-flow-icon">
+                              <Icon name="layers" size={17} />
+                            </span>
+                            <div className="jewel-flow-text">
+                              <strong>{step3Model.name}</strong>
+                              <code>{step3Model.path}:{step3Model.line_start}</code>
+                            </div>
                           </div>
-                        </div>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
 
-            {/* 4. Deep Code-First Project Breakdown (Especially vital when README is missing!) */}
+            {/* 4. Upgraded Architecture & Structure Map */}
             {insights && (
-              <section className="jewel-card">
+              <section className="jewel-card" style={{ display: "grid", gap: 20 }}>
                 <div className="jewel-card-head">
                   <div>
                     <h2>
                       {!insights.has_readme
                         ? vi
-                          ? "Giải mã chi tiết từ mã nguồn (Dự án không có README)"
-                          : "Deep Code Breakdown (No README Detected)"
+                          ? "Bản đồ Cấu trúc & Giải mã Chi tiết (Không có README)"
+                          : "Architecture Map & Deep Code Breakdown (No README)"
                         : vi
-                          ? "Bản đồ Cấu trúc, Module trọng tâm & Cách khởi chạy"
-                          : "Directory Map, Core Modules & Setup Hints"}
+                          ? "Bản đồ Cấu trúc, Phân hệ & Cách Khởi chạy"
+                          : "Architecture Map, Subsystems & Setup"}
                     </h2>
                     <p>
                       {vi
-                        ? "Tự động phân tích từng thư mục, tệp lõi giàu hàm/lớp nhất và lệnh cài đặt trực tiếp từ mã nguồn thật."
-                        : "Automatically derived from real directory layout, symbol-rich modules, entrypoints, and manifests."}
+                        ? "Tổ chức các phân hệ, thư mục con, tệp khởi chạy, module giàu logic nhất và lệnh vận hành thực tế."
+                        : "Subsystem breakdown, sub-folders, entrypoints, symbol-rich modules, and verified commands."}
                     </p>
                   </div>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
-                  {/* Folder roles */}
-                  {insights.directory_roles.length > 0 && (
-                    <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
-                      <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
-                        {vi ? "Vai trò từng thư mục chính" : "Key directory roles"}
-                      </strong>
-                      <div style={{ display: "grid", gap: 8 }}>
-                        {insights.directory_roles.map((d) => (
-                          <div
-                            key={d.name}
-                            style={{
-                              padding: "11px 14px",
-                              borderRadius: 11,
-                              background: "var(--jewel-glass-soft)",
-                              border: "1px solid var(--jewel-border)",
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: 10,
-                            }}
-                          >
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                <code style={{ color: "var(--jewel-mint)", fontWeight: 700 }}>{d.name}/</code>
-                                <small className="muted">
-                                  {d.files} {vi ? "tệp" : "files"}
-                                </small>
-                              </div>
-                              <div style={{ fontSize: 13.5, color: "var(--muted)", marginTop: 2 }}>{d.role}</div>
+                {/* Tier A: Balanced multi-column Subsystem Grid */}
+                {insights.directory_roles.length > 0 && (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
+                      {vi ? "Kiến trúc Phân hệ & Thư mục" : "Subsystems & Folder Architecture"}
+                    </strong>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 10 }}>
+                      {insights.directory_roles.map((d) => (
+                        <div
+                          key={d.name}
+                          style={{
+                            padding: "13px 15px",
+                            borderRadius: 12,
+                            background: "var(--jewel-glass-soft)",
+                            border: "1px solid var(--jewel-border)",
+                            display: "grid",
+                            gap: 8,
+                            alignContent: "space-between",
+                          }}
+                        >
+                          <div style={{ display: "grid", gap: 4 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                              <code style={{ color: "var(--jewel-mint)", fontWeight: 700, fontSize: 14.5 }}>{d.name}/</code>
+                              <span className="jewel-tech-chip" style={{ fontSize: 11.5 }}>
+                                {d.files} {vi ? "tệp" : "files"}
+                              </span>
                             </div>
-                            {d.sample && onOpen && (
+                            <div style={{ fontSize: 13.5, color: "var(--text-soft)" }}>{d.role}</div>
+                            {d.sub_dirs && d.sub_dirs.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 }}>
+                                {d.sub_dirs.map((sd) => (
+                                  <code
+                                    key={sd}
+                                    style={{
+                                      fontSize: 11.5,
+                                      padding: "1px 6px",
+                                      borderRadius: 5,
+                                      background: "rgba(255,255,255,0.04)",
+                                      color: "var(--muted)",
+                                    }}
+                                  >
+                                    {sd}/
+                                  </code>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          {d.sample && onOpen && (
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                              <code className="muted" style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {d.sample}
+                              </code>
                               <button
                                 type="button"
                                 className="jewel-ghost-btn"
-                                style={{ padding: "4px 9px", fontSize: 12, flexShrink: 0 }}
+                                style={{ padding: "3px 9px", fontSize: 12, flexShrink: 0 }}
                                 onClick={() => openSource(d.sample)}
                               >
                                 {vi ? "Mở" : "Open"} ↗
                               </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Tier B: Balanced 2-Column Core Modules + Entrypoints & Run Commands */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
+                  {insights.key_modules.length > 0 && (
+                    <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
+                      <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
+                        {vi ? "Các tệp xử lý lõi (nên đọc trước tiên)" : "Core logic files (start reading here)"}
+                      </strong>
+                      <div style={{ display: "grid", gap: 8 }}>
+                        {insights.key_modules.map((m) => (
+                          <button
+                            key={m.path}
+                            type="button"
+                            onClick={() => openSource(m.path, 1)}
+                            style={{
+                              textAlign: "left",
+                              padding: "11px 14px",
+                              borderRadius: 11,
+                              background: "var(--jewel-glass-soft)",
+                              border: "1px solid var(--jewel-border)",
+                              cursor: "pointer",
+                              display: "grid",
+                              gap: 4,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                              <code style={{ color: "var(--jewel-gold)", fontSize: 13.5 }}>{m.path}</code>
+                              <small className="muted" style={{ whiteSpace: "nowrap" }}>
+                                {m.symbols} {vi ? "hàm/lớp" : "symbols"} · {m.lines} {vi ? "dòng" : "lines"}
+                              </small>
+                            </div>
+                            {m.top_symbols.length > 0 && (
+                              <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                                {vi ? "Chứa:" : "Defines:"} {m.top_symbols.join(", ")}
+                              </div>
                             )}
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
                   )}
 
-                  {/* Core symbol-rich modules + run hints */}
                   <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
-                    {insights.key_modules.length > 0 && (
-                      <div style={{ display: "grid", gap: 10 }}>
+                    {insights.entrypoints.length > 0 && (
+                      <div style={{ display: "grid", gap: 8 }}>
                         <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
-                          {vi ? "Các tệp xử lý lõi (nên đọc trước tiên)" : "Core logic files (start reading here)"}
+                          {vi ? "Điểm khởi chạy ứng dụng (Entrypoints)" : "Application Entrypoints"}
                         </strong>
-                        <div style={{ display: "grid", gap: 8 }}>
-                          {insights.key_modules.map((m) => (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {insights.entrypoints.map((ep) => (
                             <button
-                              key={m.path}
+                              key={ep.path}
                               type="button"
-                              onClick={() => openSource(m.path, 1)}
-                              style={{
-                                textAlign: "left",
-                                padding: "11px 14px",
-                                borderRadius: 11,
-                                background: "var(--jewel-glass-soft)",
-                                border: "1px solid var(--jewel-border)",
-                                cursor: "pointer",
-                                display: "grid",
-                                gap: 4,
-                              }}
+                              className="source-chip"
+                              onClick={() => openSource(ep.path, 1)}
                             >
-                              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                                <code style={{ color: "var(--jewel-gold)", fontSize: 13.5 }}>{m.path}</code>
-                                <small className="muted" style={{ whiteSpace: "nowrap" }}>
-                                  {m.symbols} {vi ? "hàm/lớp" : "symbols"} · {m.lines} {vi ? "dòng" : "lines"}
-                                </small>
-                              </div>
-                              {m.top_symbols.length > 0 && (
-                                <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                                  {vi ? "Chứa:" : "Defines:"} {m.top_symbols.join(", ")}
-                                </div>
-                              )}
+                              <Icon name="code" size={12} />
+                              {ep.path}
                             </button>
                           ))}
                         </div>

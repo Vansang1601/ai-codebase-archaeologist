@@ -229,7 +229,7 @@ export interface RepoSummary {
   key_files: string[];
   code_insights?: {
     has_readme: boolean;
-    directory_roles: Array<{ name: string; files: number; role: string; sample: string }>;
+    directory_roles: Array<{ name: string; files: number; role: string; sample: string; sub_dirs?: string[] }>;
     run_hints: Array<{ label: string; command: string; file: string }>;
     entrypoints: Array<{ path: string; label: string; language: string }>;
     key_modules: Array<{ path: string; symbols: number; lines: number; top_symbols: string[] }>;

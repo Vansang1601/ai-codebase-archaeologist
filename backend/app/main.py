@@ -474,6 +474,7 @@ async def upload_zip_repository(
     skip_dirs = {
         "node_modules", ".git", "dist", "build", ".next", "__pycache__",
         "venv", ".venv", ".idea", ".vscode", "target", "vendor", "coverage",
+        ".turbo", ".cache", "out", "__macosx",
     }
     skip_exts = {
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3",
@@ -500,7 +501,7 @@ async def upload_zip_repository(
         if not norm:
             continue
         parts = [p for p in norm.split("/") if p]
-        if not parts or any(p in skip_dirs for p in parts):
+        if not parts or any(p.lower() in skip_dirs for p in parts):
             continue
         low = norm.lower()
         base_low = parts[-1].lower()
@@ -1067,9 +1068,65 @@ def repo_summary(
             ui_pages.append({"route": route, "file_path": f.path})
             detected_features.append(f"Trang web {route}" if lang != "en" else f"Web Page {route}")
 
-    # Domain capability detection (tightened to avoid false positives on CLI/utility libraries)
+    # Domain capability detection (specific business domains first; exclude migrations/*.sql from primary code chips)
     domain_capabilities: list[dict] = []
     cap_rules = [
+        (
+            "code_intel",
+            ("repository", "snapshot", "archaeologist", "parser", "retrieval", "qlora", "chunking", "dependency", "security_audit"),
+            "Phân tích & Khảo cổ Mã nguồn AI" if lang != "en" else "AI Codebase Intelligence",
+            "Quét kho GitHub/ZIP/thư mục, bóc tách AST, dựng đồ thị phụ thuộc, kiểm định bảo mật và hỏi đáp AI có dẫn chứng."
+            if lang != "en"
+            else "Scans repos/ZIPs/folders, parses AST, maps dependencies, audits security, and runs cited AI Q&A.",
+        ),
+        (
+            "library",
+            ("book", "borrow", "loan", "library", "isbn", "reader", "return_book", "catalog"),
+            "Quản lý Thư viện & Mượn/Trả sách" if lang != "en" else "Library & Book Lending",
+            "Quản lý đầu sách, tra cứu danh mục, đăng ký mượn/trả sách và theo dõi độc giả."
+            if lang != "en"
+            else "Manages books, catalog search, borrow/return workflows, and reader records.",
+        ),
+        (
+            "commerce",
+            ("product", "cart", "checkout", "shopping", "payment", "stripe", "paypal", "vnpay", "momo", "wishlist", "invoice", "storefront", "ecommerce", "add_to_cart", "order_item"),
+            "Sản phẩm, Giỏ hàng & Thanh toán" if lang != "en" else "Products, Cart & Payments",
+            "Quản lý danh mục sản phẩm, thêm vào giỏ hàng, đặt đơn hàng và thanh toán."
+            if lang != "en"
+            else "Manages product catalogs, shopping cart, orders, and checkout.",
+        ),
+        (
+            "education",
+            ("course", "lesson", "student", "quiz", "enrollment", "classroom", "assignment", "grade"),
+            "Khóa học, Bài giảng & Học viên" if lang != "en" else "Courses, Lessons & Learning",
+            "Quản lý khóa học, bài giảng, học viên đăng ký và chấm điểm bài kiểm tra."
+            if lang != "en"
+            else "Manages courses, lessons, student enrollments, and quizzes/grading.",
+        ),
+        (
+            "healthcare",
+            ("patient", "doctor", "appointment", "clinic", "medical", "prescription", "diagnosis"),
+            "Phòng khám, Bệnh nhân & Đặt lịch" if lang != "en" else "Clinic, Patients & Appointments",
+            "Quản lý hồ sơ bệnh nhân, bác sĩ, đơn thuốc và đặt lịch khám."
+            if lang != "en"
+            else "Manages patient records, doctors, prescriptions, and appointments.",
+        ),
+        (
+            "cms_blog",
+            ("article", "post", "blog", "comment", "publish", "editorial", "newsletter"),
+            "Bài viết, Tin tức & Bình luận" if lang != "en" else "Articles, Posts & CMS",
+            "Đăng tải bài viết/tin tức, phân loại chuyên mục và quản lý bình luận."
+            if lang != "en"
+            else "Publishes articles/posts, manages categories, and handles comments.",
+        ),
+        (
+            "booking",
+            ("booking", "reservation", "hotel", "flight", "ticket", "schedule", "room"),
+            "Đặt lịch, Đặt phòng & Vé" if lang != "en" else "Booking & Reservations",
+            "Tìm kiếm lịch trống, đặt chỗ/vé và quản lý trạng thái đặt lịch."
+            if lang != "en"
+            else "Handles availability search, reservations, and booking management.",
+        ),
         (
             "auth",
             ("auth", "login", "register", "signup", "signin", "logout", "oauth", "jwt", "session", "password"),
@@ -1079,20 +1136,12 @@ def repo_summary(
             else "Handles user login, sign-up, session tokens, and access control.",
         ),
         (
-            "commerce",
-            ("cart", "checkout", "shopping", "payment", "stripe", "paypal", "vnpay", "momo", "wishlist", "invoice", "storefront", "ecommerce", "add_to_cart", "order_item"),
-            "Giỏ hàng, Sản phẩm & Thanh toán" if lang != "en" else "Cart, Products & Payments",
-            "Quản lý danh mục sản phẩm, thêm vào giỏ hàng, đặt đơn và thanh toán."
-            if lang != "en"
-            else "Manages product catalogs, shopping cart, orders, and checkout.",
-        ),
-        (
             "ai_search",
-            ("analyze", "analysis", "parser", "retrieval", "rag", "embedding", "llm", "chat", "vector", "recommend", "predict"),
-            "Phân tích, Tìm kiếm & Trợ lý AI" if lang != "en" else "Analysis, Search & AI Assistant",
-            "Phân tích dữ liệu/mã nguồn, tìm kiếm thông minh và hỏi đáp với AI."
+            ("analyze", "analysis", "retrieval", "rag", "embedding", "llm", "chat", "vector", "recommend", "predict"),
+            "Tìm kiếm Thông minh & Trợ lý AI" if lang != "en" else "Smart Search & AI Assistant",
+            "Tìm kiếm dữ liệu/mã nguồn thông minh và hỏi đáp trực tiếp với trợ lý AI."
             if lang != "en"
-            else "Code/data analysis, smart search, and AI assistant workflows.",
+            else "Smart search and interactive AI assistant workflows.",
         ),
         (
             "admin_report",
@@ -1105,26 +1154,10 @@ def repo_summary(
         (
             "user_profile",
             ("profile", "account", "member", "notification", "user_settings"),
-            "Tài khoản, Hồ sơ & Cài đặt" if lang != "en" else "User Profile & Settings",
+            "Tài khoản & Hồ sơ người dùng" if lang != "en" else "User Profile & Settings",
             "Quản lý thông tin người dùng, hồ sơ cá nhân và cấu hình hệ thống."
             if lang != "en"
             else "Manages user profiles, account details, and system settings.",
-        ),
-        (
-            "database",
-            ("models", "schema", "database", "migration", "prisma", "sqlalchemy", "sqlite", "postgres"),
-            "Lưu trữ & Cơ sở dữ liệu" if lang != "en" else "Database Models & Persistence",
-            "Định nghĩa bảng dữ liệu, quan hệ ORM và lưu trữ bền vững."
-            if lang != "en"
-            else "Defines data schemas, ORM models, and persistent storage.",
-        ),
-        (
-            "routing",
-            ("router", "routing", "blueprint", "endpoint", "controller"),
-            "Định tuyến & Xử lý API / Request" if lang != "en" else "API Routing & Request Handling",
-            "Cung cấp các endpoint API, xử lý request và trả dữ liệu cho giao diện."
-            if lang != "en"
-            else "Exposes API endpoints, request routing, and backend handlers.",
         ),
         (
             "cli",
@@ -1141,14 +1174,14 @@ def repo_summary(
         if sym_path:
             symbols_by_file.setdefault(sym_path, []).append(sym.name.lower())
 
-    doc_skip_exts = (".md", ".rst", ".txt", ".yml", ".yaml", ".toml", ".ini", ".cfg")
+    doc_skip_exts = (".md", ".rst", ".txt", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".sql")
     for cid, kws, label, desc in cap_rules:
         matched: list[str] = []
         for f in files:
             if is_example_path(f.path):
                 continue
             p_low = f.path.lower()
-            if p_low.endswith(doc_skip_exts) or "/docs/" in f"/{p_low}" or "/tests/" in f"/{p_low}":
+            if p_low.endswith(doc_skip_exts) or "/docs/" in f"/{p_low}" or "/tests/" in f"/{p_low}" or "/migrations/" in f"/{p_low}":
                 continue
             path_tokens = set(_re.split(r"[/._\-]+", p_low))
             sym_text = " ".join(symbols_by_file.get(f.path, []))
@@ -1157,6 +1190,12 @@ def repo_summary(
             ):
                 matched.append(f.path)
         if matched:
+            # Prefer backend/logic files first so users see real code handlers, not just UI layouts
+            matched.sort(key=lambda p: (
+                0 if any(k in p.lower() for k in ("backend/", "api/", "server/", "routes", "service", "worker/", "core/", "main.py")) else 1,
+                p.endswith((".css", ".scss")),
+                p,
+            ))
             domain_capabilities.append({
                 "id": cid,
                 "title": label,
@@ -1234,23 +1273,105 @@ def repo_summary(
         readme_lead = readme_lead[: readme_lead.rfind(".") + 1]
     readme_lead = _re.sub(r"\s+\d+\.$", "", readme_lead).strip()
 
+    # Build specific, concrete domain summary from real code signals (works even with NO README!)
+    domain_corpus = " ".join([
+        repo.name.lower(),
+        (repo.display_name or "").lower(),
+        " ".join(f.path.lower() for f in files[:160]),
+        " ".join(ep.lower() for ep in api_endpoints[:40]),
+        " ".join(s.name.lower() for s in symbols[:40]),
+    ])
+    domain_profiles = [
+        (
+            ("archaeologist", "snapshot", "codefile", "dependency", "chunking", "qlora", "retrieval"),
+            "nền tảng AI phân tích & khảo cổ mã nguồn, giúp đọc cấu trúc dự án từ GitHub/ZIP/thư mục, nhận diện chức năng, quét bảo mật, hỏi đáp kèm dẫn chứng dòng code và tinh chỉnh mô hình AI",
+            "AI codebase intelligence platform for analyzing repositories, mapping features, auditing security, and running cited AI Q&A",
+        ),
+        (
+            ("book", "borrow", "loan", "library", "isbn", "reader"),
+            "hệ thống quản lý thư viện & mượn/trả sách, cho phép tra cứu đầu sách, quản lý độc giả và theo dõi phiếu mượn trả",
+            "library and book lending management web app for cataloging books, reader accounts, and borrow/return tracking",
+        ),
+        (
+            ("product", "cart", "checkout", "ecommerce", "storefront", "payment", "add_to_cart"),
+            "website thương mại điện tử (mua bán sản phẩm), hỗ trợ duyệt danh mục hàng hóa, thêm vào giỏ hàng, đặt đơn và thanh toán trực tuyến",
+            "e-commerce web application for browsing product catalogs, managing shopping carts, placing orders, and payments",
+        ),
+        (
+            ("course", "lesson", "student", "quiz", "enrollment", "classroom"),
+            "hệ thống học trực tuyến (LMS), cho phép quản lý khóa học, bài giảng, học viên đăng ký và làm bài kiểm tra",
+            "online learning management system (LMS) for managing courses, lessons, student enrollments, and quizzes",
+        ),
+        (
+            ("patient", "doctor", "appointment", "clinic", "medical", "prescription"),
+            "hệ thống quản lý phòng khám & đặt lịch khám bệnh, theo dõi hồ sơ bệnh nhân, bác sĩ và đơn thuốc",
+            "healthcare/clinic web app for managing patient records, doctors, prescriptions, and appointments",
+        ),
+        (
+            ("booking", "reservation", "hotel", "flight", "ticket"),
+            "hệ thống đặt phòng / đặt vé trực tuyến, hỗ trợ tra cứu lịch trống, đặt chỗ và quản lý đơn đặt",
+            "online booking and reservation system for availability lookup and ticket/room management",
+        ),
+        (
+            ("article", "blog", "post", "comment", "editorial", "cms"),
+            "website tin tức / Blog & quản trị nội dung (CMS), cho phép xuất bản bài viết, phân loại chuyên mục và quản lý bình luận",
+            "blog/news content management system (CMS) for publishing articles, categories, and comments",
+        ),
+        (
+            ("task", "kanban", "sprint", "ticket", "issue"),
+            "ứng dụng quản lý công việc & theo dõi tiến độ dự án theo đầu việc và trạng thái xử lý",
+            "project and task management web app for tracking issues, boards, and workflows",
+        ),
+        (
+            ("expense", "budget", "wallet", "transaction", "invoice"),
+            "ứng dụng quản lý tài chính cá nhân / thu chi và hóa đơn giao dịch",
+            "personal finance and transaction/invoice management application",
+        ),
+    ]
+    matched_domain_vi = ""
+    matched_domain_en = ""
+    best_hits = 0
+    for kws, desc_vi, desc_en in domain_profiles:
+        hits = sum(1 for k in kws if k in domain_corpus)
+        if hits >= 2 and hits > best_hits:
+            best_hits = hits
+            matched_domain_vi = desc_vi
+            matched_domain_en = desc_en
+
+    # Extract concrete entity/model names from model/schema files for specificity
+    entity_names: list[str] = []
+    for f in files:
+        fl = f.path.lower()
+        if any(k in fl for k in ("model", "schema", "entity", "prisma")):
+            for m in _re.finditer(r"^\s*(?:class|model)\s+([A-Z][A-Za-z0-9_]{2,30})\b", f.content or "", _re.M):
+                ename = m.group(1)
+                if ename not in ("Base", "BaseModel", "Config", "Meta") and ename not in entity_names:
+                    entity_names.append(ename)
+    entity_note_vi = f" Dữ liệu chính quản lý gồm: {', '.join(entity_names[:6])}." if entity_names else ""
+    entity_note_en = f" Primary managed entities: {', '.join(entity_names[:6])}." if entity_names else ""
+
     cap_titles = [c["title"] for c in domain_capabilities[:5]]
     tech_preview = ", ".join(sorted(tech_stack)[:5]) or ("đa module" if is_vi else "multi-module architecture")
     cap_sentence = (
-        f" Các nhóm chức năng chính phát hiện từ mã nguồn gồm: {', '.join(cap_titles)}."
+        f" Chức năng chính: {', '.join(cap_titles)}."
         if (is_vi and cap_titles)
-        else (f" Core detected capabilities include: {', '.join(cap_titles)}." if cap_titles else "")
+        else (f" Core capabilities: {', '.join(cap_titles)}." if cap_titles else "")
     )
-    route_note = (
-        f" Hệ thống có {len(ui_pages)} màn hình giao diện và {len(api_endpoints)} API endpoint"
-        if (is_vi and (ui_pages or api_endpoints))
-        else (f" Exposes {len(ui_pages)} UI pages and {len(api_endpoints)} API endpoints" if (ui_pages or api_endpoints) else "")
-    )
-    inferred_summary = (
-        f"{repo.display_name or repo.name} là {app_kind_label.lower()} xây dựng trên {tech_preview}, gồm {snapshot.file_count} tệp mã nguồn và {snapshot.symbol_count} hàm/lớp xử lý.{route_note}.{cap_sentence}".replace("..", ".")
-        if is_vi
-        else f"{repo.display_name or repo.name} is a {app_kind_label.lower()} built with {tech_preview}, comprising {snapshot.file_count} source files and {snapshot.symbol_count} symbols.{route_note}.{cap_sentence}".replace("..", ".")
-    )
+    if matched_domain_vi:
+        inferred_summary = (
+            f"{repo.display_name or repo.name} là {matched_domain_vi} (công nghệ {tech_preview}).{cap_sentence}{entity_note_vi}"
+            if is_vi
+            else f"{repo.display_name or repo.name} is a {matched_domain_en} built with {tech_preview}.{cap_sentence}{entity_note_en}"
+        )
+    else:
+        route_sample = ", ".join(api_endpoints[:4])
+        route_txt_vi = f" Các đường dẫn xử lý chính gồm {route_sample}." if route_sample else ""
+        route_txt_en = f" Main routes include {route_sample}." if route_sample else ""
+        inferred_summary = (
+            f"{repo.display_name or repo.name} là {app_kind_label.lower()} xây dựng trên {tech_preview}.{cap_sentence}{entity_note_vi}{route_txt_vi}"
+            if is_vi
+            else f"{repo.display_name or repo.name} is a {app_kind_label.lower()} built with {tech_preview}.{cap_sentence}{entity_note_en}{route_txt_en}"
+        )
 
     def _looks_english(text: str) -> bool:
         if not text:
@@ -1323,11 +1444,15 @@ def repo_summary(
         "public": "Static assets",
     }
     dir_samples: dict[str, str] = {}
+    dir_subdirs: dict[str, set[str]] = {}
     for f in files:
         if "/" in f.path:
-            d0 = f.path.split("/", 1)[0]
-            if d0 not in dir_samples:
+            parts_p = f.path.split("/")
+            d0 = parts_p[0]
+            if d0 not in dir_samples or any(k in f.path.lower() for k in ("main.py", "page.tsx", "index.", "app.py")):
                 dir_samples[d0] = f.path
+            if len(parts_p) >= 3:
+                dir_subdirs.setdefault(d0, set()).add(parts_p[1])
     directory_roles = []
     for d_name, d_cnt in top_dirs[:8]:
         dk = d_name.lower()
@@ -1341,6 +1466,7 @@ def repo_summary(
             "files": d_cnt,
             "role": role_txt,
             "sample": dir_samples.get(d_name, ""),
+            "sub_dirs": sorted(dir_subdirs.get(d_name, set()))[:5],
         })
 
     run_hints: list[dict] = []
@@ -1439,19 +1565,16 @@ def repo_summary(
     except Exception:
         ai_used = False
 
-    # When UI is Vietnamese and README was in English, ensure what_it_does is in clear Vietnamese!
+    # When UI is Vietnamese and README was in English, ensure what_it_does is in clear, specific Vietnamese!
     if is_vi and readme_original:
         vi_from_ai = ""
         if ai_used and ai_text:
             for ln in ai_text.splitlines():
                 cleaned = _re.sub(r"^[\s\-*#\d.)]+", "", ln).strip()
                 if len(cleaned) > 35 and not _looks_english(cleaned):
-                    vi_from_ai = cleaned[:320]
+                    vi_from_ai = cleaned[:360]
                     break
-        if vi_from_ai:
-            what_it_does = vi_from_ai
-        else:
-            what_it_does = inferred_summary
+        what_it_does = vi_from_ai or inferred_summary
 
     if not ai_text:
         lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"

@@ -26,27 +26,30 @@ function crc32(bytes: Uint8Array): number {
 const SKIP_DIRS = new Set([
   "node_modules", ".git", "dist", "build", ".next", "__pycache__",
   "venv", ".venv", ".idea", ".vscode", "target", "vendor", "coverage",
+  ".turbo", ".cache", "out", "tmp", ".pytest_cache", ".mypy_cache", "__macosx",
 ]);
 
 const SKIP_EXTS = [
-  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3",
-  ".woff", ".woff2", ".ttf", ".eot", ".pdf", ".zip", ".tar", ".gz",
-  ".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".jar", ".lock",
-  ".pem", ".key", ".p12", ".pfx", ".sqlite", ".db",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3", ".mov", ".avi",
+  ".woff", ".woff2", ".ttf", ".eot", ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar",
+  ".exe", ".dll", ".so", ".dylib", ".pyc", ".pyo", ".class", ".jar", ".war", ".lock",
+  ".pem", ".key", ".p12", ".pfx", ".sqlite", ".db", ".map", ".min.js", ".min.css", ".bin", ".dat",
 ];
 
 const SENSITIVE_FILES = new Set([
-  ".env", ".env.local", ".env.production", "credentials.json", "secrets.json", "id_rsa",
+  ".env", ".env.local", ".env.production", ".env.development", "credentials.json", "secrets.json", "id_rsa", "id_ed25519",
 ]);
 
+const SAFE_ENV_TEMPLATES = new Set([".env.example", ".env.sample", ".env.template"]);
+
 export function shouldIncludeLocalFile(relPath: string, size: number): boolean {
-  if (!relPath || size > 512_000) return false;
+  if (!relPath || size <= 0 || size > 512_000) return false;
   const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   const parts = clean.split("/").filter(Boolean);
   if (!parts.length) return false;
-  if (parts.some((p) => SKIP_DIRS.has(p))) return false;
+  if (parts.some((p) => SKIP_DIRS.has(p.toLowerCase()))) return false;
   const base = parts[parts.length - 1].toLowerCase();
-  if (SENSITIVE_FILES.has(base) || base.startsWith(".env.")) return false;
+  if (SENSITIVE_FILES.has(base) || (base.startsWith(".env.") && !SAFE_ENV_TEMPLATES.has(base))) return false;
   const low = clean.toLowerCase();
   if (SKIP_EXTS.some((ext) => low.endsWith(ext))) return false;
   return true;
@@ -61,10 +64,17 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
+  const seenPaths = new Set<string>();
   let offset = 0;
+  let count = 0;
 
   for (const entry of entries) {
-    const cleanPath = entry.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const cleanPath = entry.path.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
+    if (!cleanPath) continue;
+    const dedupKey = cleanPath.toLowerCase();
+    if (seenPaths.has(dedupKey)) continue;
+    seenPaths.add(dedupKey);
+
     const nameBytes = encoder.encode(cleanPath);
     const data = entry.data;
     const crc = crc32(data);
@@ -112,6 +122,7 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
     centralParts.push(ch);
 
     offset += lh.length + data.length;
+    count += 1;
   }
 
   let centralSize = 0;
@@ -123,8 +134,8 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, count, true);
+  ev.setUint16(10, count, true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
