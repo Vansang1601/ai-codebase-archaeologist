@@ -504,6 +504,17 @@ export interface AITaskResult {
   grounded: boolean;
   mode: "trained_llm" | "evidence_fallback";
   model: string;
+  grounding?: {
+    score: number;
+    verified_claims: number;
+    total_claims: number;
+    claims: Array<{
+      text: string;
+      citations: number[];
+      status: "verified" | "unverified";
+      missing: string[];
+    }>;
+  };
   evidence: Array<{
     path: string;
     line_start: number;
@@ -511,6 +522,73 @@ export interface AITaskResult {
     commit_sha: string;
     github_url: string;
   }>;
+}
+
+export interface DocsDriftItem {
+  id: string;
+  kind: "route_missing_in_code" | "file_missing_in_code" | "env_not_in_code" | "undocumented_in_docs";
+  severity: "high" | "medium" | "low";
+  doc_path: string;
+  doc_line: number;
+  claim: string;
+  code_path?: string;
+  code_line?: number;
+  detail: string;
+}
+
+export interface DocsDriftPack {
+  commit_sha: string;
+  has_docs: boolean;
+  consistency_score: number;
+  counts: { total_claims_checked: number; matched: number; drifts: number };
+  doc_files: string[];
+  drifts: DocsDriftItem[];
+  notice: string;
+}
+
+export interface SnapshotDiffPack {
+  base_sha: string;
+  head_sha: string;
+  summary: string;
+  metrics: {
+    files_delta: number;
+    symbols_delta: number;
+    dependencies_delta: number;
+    base_security_score: number;
+    head_security_score: number;
+    security_score_delta: number;
+  };
+  files: {
+    added: string[];
+    removed: string[];
+    modified: string[];
+    unchanged_count: number;
+  };
+  routes: {
+    added: Array<{ route: string; path: string }>;
+    removed: Array<{ route: string; path: string }>;
+  };
+}
+
+export interface CoveragePack {
+  commit_sha: string;
+  files_read: number;
+  files_total: number;
+  skipped_count: number;
+  imports: {
+    local_resolved: number;
+    local_total: number;
+    external_packages: number;
+    dynamic_unverified: number;
+    unresolved_samples: string[];
+  };
+  routes: {
+    total: number;
+    matched_frontend: number;
+    db_linked: number;
+  };
+  languages: Array<{ language: string; files: number; ast_mode: string }>;
+  limitations: string[];
 }
 
 export class ApiError extends Error {
@@ -871,6 +949,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+  docsDrift: (id: string, lang = "vi", sha?: string) =>
+    request<DocsDriftPack>(
+      `/api/repos/${encodeURIComponent(id)}/docs-drift?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
+  snapshotDiff: (id: string, baseSha?: string, headSha?: string, lang = "vi") =>
+    request<SnapshotDiffPack>(
+      `/api/repos/${encodeURIComponent(id)}/snapshot-diff?${new URLSearchParams({
+        lang,
+        ...(baseSha ? { base_sha: baseSha } : {}),
+        ...(headSha ? { head_sha: headSha } : {}),
+      })}`
+    ),
+  coverage: (id: string, lang = "vi", sha?: string) =>
+    request<CoveragePack>(
+      `/api/repos/${encodeURIComponent(id)}/coverage?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
   featureEvidence: (id: string, sha: string) =>
     request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
   llmHealth: () =>

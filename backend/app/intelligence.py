@@ -113,3 +113,84 @@ def retrieval_metrics(retrieved: list[str], expected: set[str], k: int) -> dict[
     items=retrieved[:k]; hits=len(set(items)&expected)
     return {'precision_at_k':hits/k,'recall_at_k':hits/len(expected) if expected else 0.0,
             'mrr':next((1/(i+1) for i,x in enumerate(items) if x in expected),0.0)}
+
+
+_CLAIM_BACKTICK_RE = re.compile(r"`([A-Za-z0-9_./:\-{}]{3,80})`")
+_CLAIM_ROUTE_RE = re.compile(r"(?<![A-Za-z0-9])(\/api\/[A-Za-z0-9_./\-{}]+)")
+_CLAIM_SNAKE_RE = re.compile(r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b")
+
+
+def verify_claim_grounding(answer: str, evidence_blocks: list[dict]) -> dict:
+    """Post-generation verifier: check whether code identifiers/paths/routes in each [E#] claim
+    actually appear in the cited evidence snippet(s), catching hallucinated citations."""
+    text = (answer or "").strip()
+    if not text or not evidence_blocks:
+        return {"score": 0, "verified_claims": 0, "total_claims": 0, "claims": []}
+
+    raw_segments = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+    claims: list[dict] = []
+    verified_count = 0
+
+    for seg in raw_segments:
+        cited_nums = [int(n) for n in re.findall(r"\[E(\d+)\]", seg)]
+        if not cited_nums:
+            continue
+
+        valid_ids = [n for n in cited_nums if 1 <= n <= len(evidence_blocks)]
+        if len(valid_ids) != len(cited_nums):
+            claims.append({
+                "text": seg[:220],
+                "citations": cited_nums,
+                "status": "unverified",
+                "missing": ["out_of_range_citation"],
+            })
+            continue
+
+        combined_ev = "\n".join(
+            f"{evidence_blocks[i - 1].get('path', '')}\n{evidence_blocks[i - 1].get('content', '')}"
+            for i in valid_ids
+        )
+        combined_lower = combined_ev.lower()
+
+        claimed_tokens: list[str] = []
+        for tok in _CLAIM_BACKTICK_RE.findall(seg):
+            clean = tok.strip().strip(":")
+            if clean and not re.fullmatch(r"\[?E\d+\]?", clean):
+                claimed_tokens.append(clean.split(":", 1)[0])
+        for rt in _CLAIM_ROUTE_RE.findall(seg):
+            if rt not in claimed_tokens:
+                claimed_tokens.append(rt)
+        for sn in _CLAIM_SNAKE_RE.findall(seg):
+            if len(sn) >= 5 and sn not in claimed_tokens:
+                claimed_tokens.append(sn)
+
+        if not claimed_tokens:
+            verified_count += 1
+            claims.append({
+                "text": seg[:220],
+                "citations": valid_ids,
+                "status": "verified",
+                "missing": [],
+            })
+            continue
+
+        matched = [t for t in claimed_tokens if t.lower() in combined_lower or t.split("/")[-1].lower() in combined_lower]
+        missing = [t for t in claimed_tokens if t not in matched]
+        is_ok = len(matched) > 0 and (len(matched) >= len(claimed_tokens) * 0.5)
+        if is_ok:
+            verified_count += 1
+        claims.append({
+            "text": seg[:220],
+            "citations": valid_ids,
+            "status": "verified" if is_ok else "unverified",
+            "missing": missing[:4],
+        })
+
+    total = len(claims)
+    score = round((verified_count / total) * 100) if total > 0 else (100 if citation_ids_valid(text, len(evidence_blocks)) else 0)
+    return {
+        "score": score,
+        "verified_claims": verified_count,
+        "total_claims": total,
+        "claims": claims[:20],
+    }

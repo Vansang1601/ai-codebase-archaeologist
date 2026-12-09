@@ -4,17 +4,20 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   api,
   type AITaskResult,
+  type CoveragePack,
+  type DocsDriftPack,
   type OnboardingPack,
   type Repo,
   type SecurityAuditPack,
   type SecurityFindingItem,
+  type SnapshotDiffPack,
   type SourceLocation,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon from "./Icon";
 import { messageOf } from "./WorkspaceUI";
 
-type ToolkitMode = "onboarding" | "security";
+type ToolkitMode = "onboarding" | "security" | "drift" | "diff";
 type SeverityFilter = "all" | "critical" | "high" | "medium" | "low";
 
 export function GroundedCitationText({
@@ -78,7 +81,18 @@ export function GroundedCitationText({
       </div>
 
       {result.evidence.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          {result.grounding && (
+            <span
+              className="jewel-tech-chip"
+              style={{
+                borderColor: result.grounding.score >= 80 ? "rgba(46, 229, 157, 0.45)" : "rgba(252, 211, 77, 0.45)",
+                color: result.grounding.score >= 80 ? "var(--jewel-mint)" : "var(--jewel-gold)",
+              }}
+            >
+              ✓ {result.grounding.verified_claims}/{result.grounding.total_claims} verified ({result.grounding.score}%)
+            </span>
+          )}
           {result.evidence.map((ev, i) => (
             <button
               key={`${ev.path}-${ev.line_start}-${i}`}
@@ -125,6 +139,12 @@ export default function EssentialToolkitPanel({
   const [mode, setMode] = useState<ToolkitMode>(initialMode);
   const [onboarding, setOnboarding] = useState<OnboardingPack | null>(null);
   const [security, setSecurity] = useState<SecurityAuditPack | null>(null);
+  const [docsDrift, setDocsDrift] = useState<DocsDriftPack | null>(null);
+  const [coverage, setCoverage] = useState<CoveragePack | null>(null);
+  const [diffPack, setDiffPack] = useState<SnapshotDiffPack | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
+  const [baseSha, setBaseSha] = useState("");
+  const [headSha, setHeadSha] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [sevFilter, setSevFilter] = useState<SeverityFilter>("all");
@@ -146,16 +166,30 @@ export default function EssentialToolkitPanel({
     setError("");
     setOnboardAi(null);
     setSecAiMap({});
+    setDiffPack(null);
     if (!sha) {
       setLoading(false);
       return;
     }
 
-    Promise.all([api.onboarding(repo.id, locale, sha), api.securityAudit(repo.id, locale, sha)])
-      .then(([ob, sec]) => {
+    const hist = repo.snapshot_history ?? [];
+    if (hist.length >= 2) {
+      setBaseSha(hist[0].commit_sha);
+      setHeadSha(hist[hist.length - 1].commit_sha);
+    }
+
+    Promise.all([
+      api.onboarding(repo.id, locale, sha),
+      api.securityAudit(repo.id, locale, sha),
+      api.docsDrift(repo.id, locale, sha),
+      api.coverage(repo.id, locale, sha),
+    ])
+      .then(([ob, sec, drift, cov]) => {
         if (!alive) return;
         setOnboarding(ob);
         setSecurity(sec);
+        setDocsDrift(drift);
+        setCoverage(cov);
         setLoading(false);
       })
       .catch((err) => {
@@ -167,7 +201,27 @@ export default function EssentialToolkitPanel({
     return () => {
       alive = false;
     };
-  }, [repo.id, sha, locale]);
+  }, [repo.id, sha, locale, repo.snapshot_history]);
+
+  useEffect(() => {
+    if (mode !== "diff" || !baseSha || !headSha || baseSha === headSha) return;
+    let alive = true;
+    setDiffBusy(true);
+    api
+      .snapshotDiff(repo.id, baseSha, headSha, locale)
+      .then((res) => {
+        if (alive) setDiffPack(res);
+      })
+      .catch((err) => {
+        if (alive) setError(messageOf(err, locale));
+      })
+      .finally(() => {
+        if (alive) setDiffBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mode, repo.id, baseSha, headSha, locale]);
 
   async function runOnboardingAi() {
     if (onboardAiBusy || !sha) return;
@@ -254,6 +308,26 @@ export default function EssentialToolkitPanel({
           <Icon name="shield" size={15} />
           {vi ? "Quét Bảo mật & Lộ Secret" : "Security & Secret Audit"}
           {security ? ` (${security.counts.total})` : ""}
+        </button>
+        <button
+          type="button"
+          className="jewel-subtab"
+          aria-pressed={mode === "drift"}
+          onClick={() => setMode("drift")}
+        >
+          <Icon name="audit" size={15} />
+          {vi ? "Đối chiếu Code vs Docs" : "Code vs Docs Drift"}
+          {docsDrift ? ` (${docsDrift.counts.drifts})` : ""}
+        </button>
+        <button
+          type="button"
+          className="jewel-subtab"
+          aria-pressed={mode === "diff"}
+          onClick={() => setMode("diff")}
+        >
+          <Icon name="clock" size={15} />
+          {vi ? "So sánh Snapshot" : "Snapshot Diff"}
+          {` (${(repo.snapshot_history ?? []).length})`}
         </button>
       </div>
 
@@ -529,6 +603,33 @@ export default function EssentialToolkitPanel({
               )}
             </section>
           </div>
+
+          {coverage && (
+            <section className="jewel-card" style={{ display: "grid", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                <h3 className="jewel-section-h2" style={{ margin: 0 }}>
+                  {vi ? "Độ phủ Phân tích Tĩnh & Giới hạn" : "Static Analysis Coverage & Denominators"}
+                </h3>
+                <span className="jewel-tech-chip">
+                  {coverage.files_read}/{coverage.files_total} {vi ? "tệp đã đọc" : "files read"} · {coverage.imports.local_resolved}/{coverage.imports.local_total} {vi ? "import nội bộ đã phân giải" : "local imports resolved"}
+                </span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {coverage.languages.map((lg) => (
+                  <span key={lg.language} className="jewel-tech-chip">
+                    {lg.language}: {lg.files} ({lg.ast_mode === "full_ast" ? "AST" : "Regex/Static"})
+                  </span>
+                ))}
+              </div>
+              {coverage.limitations.length > 0 && (
+                <ul className="muted" style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 4 }}>
+                  {coverage.limitations.map((lim, idx) => (
+                    <li key={idx}>{lim}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
         </>
       )}
 
@@ -737,6 +838,163 @@ export default function EssentialToolkitPanel({
             </div>
           )}
         </>
+      )}
+
+      {/* SUB-VIEW 3: CODE-VS-DOCS DRIFT DETECTION */}
+      {mode === "drift" && docsDrift && (
+        <section className="jewel-card" style={{ display: "grid", gap: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+            <div>
+              <h2 className="jewel-section-h2" style={{ marginBottom: 4 }}>
+                {vi ? "Phát hiện Bất đồng giữa Tài liệu (README/docs) & Mã nguồn" : "Code-vs-Docs Drift Detection"}
+              </h2>
+              <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+                {vi
+                  ? "Kiểm tra chéo các route API, đường dẫn tệp và biến môi trường được mô tả trong tài liệu với mã nguồn thực tế của snapshot."
+                  : "Cross-checks API routes, file paths, and environment variables mentioned in README/docs against actual indexed code."}
+              </p>
+            </div>
+            <div style={{ padding: "8px 16px", borderRadius: 12, background: "var(--jewel-glass-soft)", border: "1px solid var(--jewel-border)", textAlign: "center" }}>
+              <div className="muted" style={{ fontSize: 11.5 }}>{vi ? "Độ khớp tài liệu" : "Consistency"}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: docsDrift.consistency_score >= 75 ? "var(--jewel-mint)" : "var(--jewel-gold)" }}>
+                {docsDrift.consistency_score}% ({docsDrift.counts.matched}/{docsDrift.counts.total_claims_checked})
+              </div>
+            </div>
+          </div>
+
+          {!docsDrift.has_docs ? (
+            <p className="notice" style={{ margin: 0 }}>{docsDrift.notice}</p>
+          ) : docsDrift.drifts.length === 0 ? (
+            <p className="notice success" style={{ margin: 0 }}>
+              {vi ? "Toàn bộ các route, đường dẫn và biến môi trường nêu trong tài liệu đều khớp với mã nguồn." : "All checked claims in docs match the indexed codebase."}
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: 10 }}>
+              {docsDrift.drifts.map((dr) => (
+                <div
+                  key={dr.id}
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    background: "var(--jewel-glass-soft)",
+                    border: "1px solid var(--jewel-border)",
+                    display: "grid",
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="jewel-tech-chip" style={{ color: dr.severity === "high" ? "#FDA4AF" : "var(--jewel-gold)" }}>
+                        {dr.kind}
+                      </span>
+                      <code style={{ color: "var(--jewel-aqua)" }}>{dr.claim}</code>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="source-chip"
+                        onClick={() => onOpen?.({ path: dr.doc_path, commit_sha: sha, line_start: dr.doc_line, line_end: dr.doc_line + 3 })}
+                      >
+                        {dr.doc_path}:{dr.doc_line}
+                      </button>
+                      {dr.code_path && (
+                        <button
+                          type="button"
+                          className="source-chip"
+                          onClick={() => onOpen?.({ path: dr.code_path!, commit_sha: sha, line_start: dr.code_line || 1, line_end: (dr.code_line || 1) + 5 })}
+                        >
+                          {dr.code_path}:{dr.code_line || 1}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 13.8, color: "var(--text-soft)" }}>{dr.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* SUB-VIEW 4: TEMPORAL SNAPSHOT DIFF */}
+      {mode === "diff" && (
+        <section className="jewel-card" style={{ display: "grid", gap: 14 }}>
+          <div>
+            <h2 className="jewel-section-h2" style={{ marginBottom: 4 }}>
+              {vi ? "So sánh Tiến hóa Kiến trúc Giữa 2 Snapshot" : "Temporal Snapshot Diff & Architecture Drift"}
+            </h2>
+            <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+              {vi
+                ? "Đối chiếu sự thay đổi về tệp, API route và điểm bảo mật giữa 2 commit đã phân tích."
+                : "Compare added/modified files, API routes, and security score evolution between two analyzed snapshots."}
+            </p>
+          </div>
+
+          {(repo.snapshot_history ?? []).length < 2 ? (
+            <p className="notice" style={{ margin: 0 }}>
+              {vi
+                ? "Hiện dự án mới có 1 snapshot. Khi có commit mới và bạn bấm 'Quét lại' ở thanh trên, hệ thống sẽ tự động so sánh biến đổi kiến trúc giữa 2 phiên bản tại đây."
+                : "Only 1 snapshot exists so far. Click 'Rescan' after a new commit to compare two versions here."}
+            </p>
+          ) : (
+            <>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  <span>{vi ? "Phiên bản gốc (Cũ):" : "Base snapshot:"}</span>
+                  <select value={baseSha} onChange={(e) => setBaseSha(e.target.value)}>
+                    {(repo.snapshot_history ?? []).map((s) => (
+                      <option key={s.id} value={s.commit_sha}>
+                        {s.branch || "HEAD"} · {s.commit_sha.slice(0, 7)} ({s.file_count} files)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  <span>{vi ? "Phiên bản mới (So sánh):" : "Head snapshot:"}</span>
+                  <select value={headSha} onChange={(e) => setHeadSha(e.target.value)}>
+                    {(repo.snapshot_history ?? []).map((s) => (
+                      <option key={s.id} value={s.commit_sha}>
+                        {s.branch || "HEAD"} · {s.commit_sha.slice(0, 7)} ({s.file_count} files)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {baseSha === headSha ? (
+                <p className="muted">{vi ? "Hãy chọn 2 snapshot khác nhau để so sánh." : "Select two distinct snapshots to compare."}</p>
+              ) : diffBusy ? (
+                <p className="muted"><span className="spinner" style={{ marginRight: 6 }} />{vi ? "Đang tính toán khác biệt giữa 2 phiên bản..." : "Computing snapshot diff..."}</p>
+              ) : diffPack ? (
+                <div style={{ display: "grid", gap: 12 }}>
+                  <p className="notice" style={{ margin: 0 }}>{diffPack.summary}</p>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <span className="jewel-tech-chip">+{diffPack.files.added.length} {vi ? "tệp thêm" : "added"}</span>
+                    <span className="jewel-tech-chip">~{diffPack.files.modified.length} {vi ? "tệp sửa" : "modified"}</span>
+                    <span className="jewel-tech-chip">-{diffPack.files.removed.length} {vi ? "tệp xóa" : "removed"}</span>
+                    <span className="jewel-tech-chip" style={{ color: diffPack.metrics.security_score_delta >= 0 ? "var(--jewel-mint)" : "#FDA4AF" }}>
+                      {vi ? "Bảo mật:" : "Security:"} {diffPack.metrics.base_security_score} → {diffPack.metrics.head_security_score} ({diffPack.metrics.security_score_delta >= 0 ? `+${diffPack.metrics.security_score_delta}` : diffPack.metrics.security_score_delta})
+                    </span>
+                  </div>
+                  {(diffPack.routes.added.length > 0 || diffPack.routes.removed.length > 0) && (
+                    <div style={{ display: "grid", gap: 6 }}>
+                      {diffPack.routes.added.map((rt) => (
+                        <div key={`add-${rt.route}`} style={{ fontSize: 13.5, color: "var(--jewel-mint)" }}>
+                          + Route: <code>{rt.route}</code> ({rt.path})
+                        </div>
+                      ))}
+                      {diffPack.routes.removed.map((rt) => (
+                        <div key={`rem-${rt.route}`} style={{ fontSize: 13.5, color: "#FDA4AF" }}>
+                          - Route: <code>{rt.route}</code> ({rt.path})
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </>
+          )}
+        </section>
       )}
     </div>
   );

@@ -2713,3 +2713,112 @@ def run_repo_ai_task(
         route=payload.route,
         lang=payload.lang,
     )
+
+
+@app.get("/api/repos/{repo_id}/docs-drift")
+def get_repo_docs_drift(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Detect semantic drift between README/docs claims and actual code routes, files, and env vars."""
+    from .essential_intel import detect_docs_drift
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    return detect_docs_drift(files, symbols, deps, snap.commit_sha, lang=lang)
+
+
+@app.get("/api/repos/{repo_id}/snapshot-diff")
+def get_repo_snapshot_diff(
+    repo_id: str,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
+    lang: str = Query(default="vi"),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Compare two snapshots of the same repository (structural, route, and security evolution)."""
+    from .essential_intel import compute_snapshot_diff
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+
+    ready_snaps = list(
+        db.scalars(
+            select(Snapshot)
+            .where(Snapshot.repository_id == repo_id, Snapshot.status == "ready")
+            .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
+            .limit(12)
+        ).all()
+    )
+    if len(ready_snaps) < 2 and (not base_sha or not head_sha):
+        raise HTTPException(status_code=409, detail="Need at least two completed snapshots to compare")
+
+    head_snap = _read_snapshot(db, repo_id, head_sha) if head_sha else ready_snaps[0]
+    base_snap = _read_snapshot(db, repo_id, base_sha) if base_sha else next((s for s in ready_snaps if s.id != head_snap.id), ready_snaps[-1])
+
+    def _load_hashes_and_files(snap_obj: Snapshot):
+        rows = db.execute(
+            select(CodeFile.path, CodeFile.language, CodeFile.content, CodeFile.content_hash)
+            .where(CodeFile.snapshot_id == snap_obj.id)
+            .order_by(CodeFile.path)
+            .limit(1200)
+        ).all()
+        f_list = [(p, lg or "text", c or "") for p, lg, c, _h in rows]
+        h_map = {p: (h or "") for p, _lg, _c, h in rows}
+        return f_list, h_map
+
+    base_files, base_hashes = _load_hashes_and_files(base_snap)
+    head_files, head_hashes = _load_hashes_and_files(head_snap)
+    return compute_snapshot_diff(
+        base_sha=base_snap.commit_sha,
+        head_sha=head_snap.commit_sha,
+        base_files=base_files,
+        head_files=head_files,
+        base_hashes=base_hashes,
+        head_hashes=head_hashes,
+        base_meta={"symbol_count": base_snap.symbol_count, "dependency_count": base_snap.dependency_count},
+        head_meta={"symbol_count": head_snap.symbol_count, "dependency_count": head_snap.dependency_count},
+        lang=lang,
+    )
+
+
+@app.get("/api/repos/{repo_id}/coverage")
+def get_repo_coverage(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Return honest static analysis denominators: files parsed, imports resolved, and limitations."""
+    from .essential_intel import build_coverage_report
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    job = db.scalar(
+        select(AnalysisJob)
+        .where(AnalysisJob.snapshot_id == snap.id)
+        .order_by(AnalysisJob.created_at.desc())
+        .limit(1)
+    )
+    skipped = {}
+    if job and job.skipped_files_json:
+        try:
+            parsed = json.loads(job.skipped_files_json)
+            if isinstance(parsed, dict):
+                skipped = parsed
+        except Exception:
+            skipped = {}
+    return build_coverage_report(files, deps, skipped, snap.commit_sha, lang=lang)

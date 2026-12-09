@@ -8,6 +8,9 @@ from uuid import uuid4
 
 from test_auth import client, _make_user, _auth_header
 from app.config import get_settings
+from app.database import SessionLocal
+from app.intelligence import verify_claim_grounding
+from app.models import CodeFile, Snapshot
 
 
 def _build_fullstack_zip() -> bytes:
@@ -201,3 +204,69 @@ def test_essential_features_end_to_end(monkeypatch):
     assert sh_rev.json()["share_enabled"] is False
     assert client.get(f"/api/repos/{repo_id}", headers={"X-Share-Token": share_token}).status_code == 401
     assert client.get(f"/api/repos/{repo_id}", headers={**_auth_header(other["access_token"]), "X-Share-Token": share_token}).status_code == 403
+
+
+def test_research_grounding_drift_coverage_and_snapshot_diff(monkeypatch):
+    monkeypatch.setattr(get_settings(), "llm_provider", "mock")
+    owner = _make_user(f"research-ext-{uuid4().hex[:6]}@example.com")
+    client.cookies.clear()
+
+    # 1. Unit test Post-Generation Claim Grounding Verifier (verified vs hallucinated claim)
+    ev = [{"path": "backend/orders.py", "line_start": 1, "line_end": 3, "content": "def list_orders():\n    return []"}]
+    ok_res = verify_claim_grounding("Hàm `list_orders` xử lý lấy đơn hàng [E1].", ev)
+    assert ok_res["score"] == 100 and ok_res["verified_claims"] == 1
+
+    bad_res = verify_claim_grounding("Hàm `nonexistent_magic_fn` xử lý thanh toán [E1].", ev)
+    assert bad_res["score"] == 0 and bad_res["claims"][0]["status"] == "unverified"
+
+    # 2. Upload repo with intentional README drift (docs cite /api/legacy/signup & MISSING_ENV_VAR & ghost/file.py)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "README.md",
+            "# Sample\nCall `/api/legacy/signup` and `/api/orders/list`.\n"
+            "See `ghost/old_file.py` and set `MISSING_OLD_VAR`.\n",
+        )
+        zf.writestr("backend/orders.py", 'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/orders")\n@router.get("/list")\ndef list_orders():\n    return []\n')
+
+    up = client.post(
+        "/api/repos/upload-zip",
+        content=buf.getvalue(),
+        headers={**_auth_header(owner["access_token"]), "X-Filename": "drift.zip", "X-Project-Name": "DriftRepo"},
+    )
+    assert up.status_code == 200
+    repo_id = up.json()["repository_id"]
+    base_sha = client.get(f"/api/repos/{repo_id}", headers=_auth_header(owner["access_token"])).json()["snapshot"]["commit_sha"]
+
+    # Check Code-vs-Docs Drift
+    drift_resp = client.get(f"/api/repos/{repo_id}/docs-drift", headers=_auth_header(owner["access_token"]))
+    assert drift_resp.status_code == 200
+    drift_kinds = {d["kind"] for d in drift_resp.json()["drifts"]}
+    assert {"route_missing_in_code", "file_missing_in_code", "env_not_in_code"}.issubset(drift_kinds)
+
+    # Check Coverage Report denominators
+    cov_resp = client.get(f"/api/repos/{repo_id}/coverage", headers=_auth_header(owner["access_token"]))
+    assert cov_resp.status_code == 200
+    assert cov_resp.json()["files_read"] == 2
+    assert cov_resp.json()["routes"]["total"] == 1
+
+    # 3. Seed a second snapshot and verify Temporal Snapshot Diff
+    head_sha = "b" * 40
+    with SessionLocal() as db:
+        s2 = Snapshot(repository_id=repo_id, commit_sha=head_sha, branch="main", status="ready", file_count=3, symbol_count=2, dependency_count=0)
+        db.add(s2)
+        db.flush()
+        db.add(CodeFile(snapshot_id=s2.id, path="README.md", language="markdown", size_bytes=10, line_count=1, content_hash="h1", content="# Updated"))
+        db.add(CodeFile(snapshot_id=s2.id, path="backend/orders.py", language="python", size_bytes=100, line_count=5, content_hash="h2", content='from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/orders")\n@router.get("/list")\ndef list_orders():\n    return []\n'))
+        db.add(CodeFile(snapshot_id=s2.id, path="backend/payments.py", language="python", size_bytes=90, line_count=4, content_hash="h3", content='from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/pay")\n@router.post("/charge")\ndef charge():\n    return {}\n'))
+        db.commit()
+
+    diff_resp = client.get(
+        f"/api/repos/{repo_id}/snapshot-diff",
+        params={"base_sha": base_sha, "head_sha": head_sha, "lang": "vi"},
+        headers=_auth_header(owner["access_token"]),
+    )
+    assert diff_resp.status_code == 200, diff_resp.text
+    diff_data = diff_resp.json()
+    assert "backend/payments.py" in diff_data["files"]["added"]
+    assert any("/api/pay/charge" in rt["route"] for rt in diff_data["routes"]["added"])

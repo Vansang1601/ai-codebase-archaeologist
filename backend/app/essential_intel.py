@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from typing import Iterable
 
 from .change_planner import impact_paths
+from .intelligence import verify_claim_grounding
 from .llm import run_evidence_ai_task
 from .retrieval import evidence_url
 from .static_features import extract_routes
@@ -1004,12 +1005,14 @@ def execute_single_model_task(
         )
 
     ai_res = run_evidence_ai_task(instruction, evidence_blocks, fallback_answer=fallback, lang=lang)
+    grounding = verify_claim_grounding(ai_res["answer"], evidence_blocks)
     return {
         "task": task,
         "answer": ai_res["answer"],
         "grounded": ai_res["grounded"],
         "mode": ai_res["mode"],
         "model": ai_res["model"],
+        "grounding": grounding,
         "evidence": [
             {
                 "path": e["path"],
@@ -1020,4 +1023,365 @@ def execute_single_model_task(
             }
             for e in evidence_blocks
         ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Code-vs-Docs Drift Detection (README / docs vs actual AST/Routes/Env)
+# ---------------------------------------------------------------------------
+
+_DOC_ROUTE_RE = re.compile(r"(?<![A-Za-z0-9_])(\/(?:api|auth|repos|projects|users|orders|items)\/[A-Za-z0-9_./\-{}<>:]+)")
+_DOC_FILE_RE = re.compile(r"`((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8})`")
+_DOC_ENV_RE = re.compile(r"`([A-Z][A-Z0-9_]{3,})`")
+
+
+def detect_docs_drift(
+    files: list[tuple[str, str, str]],
+    symbols: list,
+    deps: list[tuple[str, str]],
+    commit_sha: str,
+    lang: str = "vi",
+) -> dict:
+    """Compare technical claims in README/docs against actual code routes, files, and env vars."""
+    vi = lang != "en"
+    all_paths = {p.replace("\\", "/") for p, _, _ in files}
+    all_paths_lower = {p.lower(): p for p in all_paths}
+
+    # Collect ground-truth routes & env vars from code
+    code_routes: dict[str, dict] = {}
+    for p, lg, c in files:
+        if lg in ("python", "typescript", "javascript"):
+            for r in extract_routes(p, c):
+                nr = _normalize_api_path(r["route"])
+                code_routes.setdefault(nr, {"route": r["route"], "path": p, "line": r["line_start"]})
+
+    onboarding = build_onboarding_pack(files, symbols, deps, commit_sha, lang=lang)
+    code_env_names = {e["name"] for e in onboarding["env_vars"]}
+
+    doc_files = [
+        (p, c)
+        for p, _lg, c in files
+        if p.lower().startswith("readme") or (p.lower().startswith("docs/") and p.lower().endswith((".md", ".txt", ".rst")))
+    ]
+    doc_files.sort(key=lambda x: (not x[0].lower().startswith("readme"), len(x[0]), x[0]))
+
+    if not doc_files:
+        return {
+            "commit_sha": commit_sha,
+            "has_docs": False,
+            "consistency_score": 0,
+            "counts": {"total_claims_checked": 0, "matched": 0, "drifts": 0},
+            "doc_files": [],
+            "drifts": [],
+            "notice": (
+                "Kho mã chưa có README hoặc thư mục docs/ nên chưa thể đối chiếu tài liệu với mã nguồn."
+                if vi
+                else "No README or docs/ files found to compare against code."
+            ),
+        }
+
+    drifts: list[dict] = []
+    seen_drift: set[tuple[str, str, str]] = set()
+    total_checked = 0
+    matched = 0
+    documented_norm_routes: set[str] = set()
+
+    for d_path, d_content in doc_files[:10]:
+        for ln_no, line in enumerate(d_content.splitlines(), start=1):
+            # 1. API routes mentioned in docs
+            for m in _DOC_ROUTE_RE.finditer(line):
+                raw_rt = m.group(1).rstrip(".,);:`'\"")
+                if any(x in raw_rt for x in ("example.com", "your-app", "localhost", "owner/repo")):
+                    continue
+                norm_rt = _normalize_api_path(raw_rt)
+                documented_norm_routes.add(norm_rt)
+                total_checked += 1
+                if norm_rt in code_routes or any(cr.startswith(norm_rt) or norm_rt.startswith(cr) for cr in code_routes):
+                    matched += 1
+                else:
+                    key = ("route_missing_in_code", d_path, norm_rt)
+                    if key not in seen_drift:
+                        seen_drift.add(key)
+                        drifts.append({
+                            "id": f"drift-rt-{len(drifts)+1}",
+                            "kind": "route_missing_in_code",
+                            "severity": "high",
+                            "doc_path": d_path,
+                            "doc_line": ln_no,
+                            "claim": raw_rt,
+                            "detail": (
+                                f"Tài liệu `{d_path}:{ln_no}` nhắc tới route `{raw_rt}` nhưng không tìm thấy endpoint tương ứng trong mã nguồn."
+                                if vi
+                                else f"Docs `{d_path}:{ln_no}` mentions `{raw_rt}`, which was not found in extracted backend routes."
+                            ),
+                        })
+
+            # 2. File paths mentioned in docs
+            for m in _DOC_FILE_RE.finditer(line):
+                fp = m.group(1).strip().lstrip("./")
+                if any(x in fp for x in ("...", "*", "<", ">", "example", "your-", "path/to")):
+                    continue
+                total_checked += 1
+                fp_low = fp.lower()
+                if fp in all_paths or fp_low in all_paths_lower or any(ap.endswith("/" + fp_low) for ap in all_paths_lower):
+                    matched += 1
+                else:
+                    key = ("file_missing_in_code", d_path, fp_low)
+                    if key not in seen_drift:
+                        seen_drift.add(key)
+                        drifts.append({
+                            "id": f"drift-fp-{len(drifts)+1}",
+                            "kind": "file_missing_in_code",
+                            "severity": "medium",
+                            "doc_path": d_path,
+                            "doc_line": ln_no,
+                            "claim": fp,
+                            "detail": (
+                                f"Tài liệu `{d_path}:{ln_no}` dẫn tới tệp `{fp}` nhưng tệp này không còn tồn tại trong snapshot hiện tại."
+                                if vi
+                                else f"Docs `{d_path}:{ln_no}` references `{fp}`, which does not exist in this snapshot."
+                            ),
+                        })
+
+            # 3. Env variables mentioned in docs
+            for m in _DOC_ENV_RE.finditer(line):
+                env_name = m.group(1)
+                if env_name in {"HTTP", "HTTPS", "JSON", "REST", "CRUD", "UTF8", "HTML", "CORS", "QLORA", "README", "DOCKER"}:
+                    continue
+                if "_" not in env_name:
+                    continue
+                total_checked += 1
+                if env_name in code_env_names:
+                    matched += 1
+                else:
+                    key = ("env_not_in_code", d_path, env_name)
+                    if key not in seen_drift:
+                        seen_drift.add(key)
+                        drifts.append({
+                            "id": f"drift-env-{len(drifts)+1}",
+                            "kind": "env_not_in_code",
+                            "severity": "medium",
+                            "doc_path": d_path,
+                            "doc_line": ln_no,
+                            "claim": env_name,
+                            "detail": (
+                                f"Biến `{env_name}` được nêu trong `{d_path}:{ln_no}` nhưng không thấy mã nguồn đọc biến này."
+                                if vi
+                                else f"Environment variable `{env_name}` is documented in `{d_path}:{ln_no}` but not referenced in code."
+                            ),
+                        })
+
+    # 4. Undocumented public API routes existing in code
+    undoc_added = 0
+    for nr, info in sorted(code_routes.items()):
+        if nr not in documented_norm_routes and undoc_added < 8:
+            undoc_added += 1
+            total_checked += 1
+            drifts.append({
+                "id": f"drift-undoc-{undoc_added}",
+                "kind": "undocumented_in_docs",
+                "severity": "low",
+                "doc_path": doc_files[0][0],
+                "doc_line": 1,
+                "claim": info["route"],
+                "code_path": info["path"],
+                "code_line": info["line"],
+                "detail": (
+                    f"Endpoint `{info['route']}` ({info['path']}:{info['line']}) hoạt động trong code nhưng chưa được mô tả trong tài liệu."
+                    if vi
+                    else f"Code defines `{info['route']}` ({info['path']}:{info['line']}), which is not documented in README/docs."
+                ),
+            })
+
+    score = round((matched / total_checked) * 100) if total_checked > 0 else 100
+    sev_order = {"high": 0, "medium": 1, "low": 2}
+    drifts.sort(key=lambda d: (sev_order.get(d["severity"], 9), d["doc_path"], d["doc_line"]))
+
+    return {
+        "commit_sha": commit_sha,
+        "has_docs": True,
+        "consistency_score": score,
+        "counts": {
+            "total_claims_checked": total_checked,
+            "matched": matched,
+            "drifts": len(drifts),
+        },
+        "doc_files": [p for p, _ in doc_files[:10]],
+        "drifts": drifts[:40],
+        "notice": "",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Temporal Snapshot Diff (Compare 2 commits/snapshots of the same repo)
+# ---------------------------------------------------------------------------
+
+def compute_snapshot_diff(
+    *,
+    base_sha: str,
+    head_sha: str,
+    base_files: list[tuple[str, str, str]],
+    head_files: list[tuple[str, str, str]],
+    base_hashes: dict[str, str],
+    head_hashes: dict[str, str],
+    base_meta: dict,
+    head_meta: dict,
+    lang: str = "vi",
+) -> dict:
+    """Compute structural, API route, and security score evolution between two snapshots."""
+    vi = lang != "en"
+    base_paths = set(base_hashes)
+    head_paths = set(head_hashes)
+
+    added_files = sorted(head_paths - base_paths)
+    removed_files = sorted(base_paths - head_paths)
+    modified_files = sorted(p for p in (base_paths & head_paths) if base_hashes[p] != head_hashes[p])
+    unchanged_count = len(base_paths & head_paths) - len(modified_files)
+
+    def _routes_set(file_rows: list[tuple[str, str, str]]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for p, lg, c in file_rows:
+            if lg in ("python", "typescript", "javascript"):
+                for r in extract_routes(p, c):
+                    out[f"{','.join(r.get('methods') or ['API'])} {r['route']}"] = p
+        return out
+
+    base_routes = _routes_set(base_files)
+    head_routes = _routes_set(head_files)
+    added_routes = [{"route": k, "path": head_routes[k]} for k in sorted(set(head_routes) - set(base_routes))]
+    removed_routes = [{"route": k, "path": base_routes[k]} for k in sorted(set(base_routes) - set(head_routes))]
+
+    base_sec = scan_security_audit(base_files, base_sha, lang=lang)
+    head_sec = scan_security_audit(head_files, head_sha, lang=lang)
+    sec_delta = head_sec["security_score"] - base_sec["security_score"]
+
+    summary = (
+        f"So với `{base_sha[:7]}`, bản `{head_sha[:7]}` thêm {len(added_files)} tệp, sửa {len(modified_files)} tệp, xóa {len(removed_files)} tệp; "
+        f"điểm bảo mật thay đổi {sec_delta:+d} ({base_sec['security_score']} → {head_sec['security_score']})."
+        if vi
+        else f"Compared to `{base_sha[:7]}`, `{head_sha[:7]}` added {len(added_files)}, modified {len(modified_files)}, removed {len(removed_files)} files; security score changed by {sec_delta:+d}."
+    )
+
+    return {
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "summary": summary,
+        "metrics": {
+            "files_delta": len(head_paths) - len(base_paths),
+            "symbols_delta": head_meta.get("symbol_count", 0) - base_meta.get("symbol_count", 0),
+            "dependencies_delta": head_meta.get("dependency_count", 0) - base_meta.get("dependency_count", 0),
+            "base_security_score": base_sec["security_score"],
+            "head_security_score": head_sec["security_score"],
+            "security_score_delta": sec_delta,
+        },
+        "files": {
+            "added": added_files[:40],
+            "removed": removed_files[:40],
+            "modified": modified_files[:40],
+            "unchanged_count": unchanged_count,
+        },
+        "routes": {
+            "added": added_routes[:30],
+            "removed": removed_routes[:30],
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. Static Analysis Coverage Report (Explicit denominators & limitations)
+# ---------------------------------------------------------------------------
+
+_PY_IMP_RE = re.compile(r"^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w.]+))", re.M)
+_JS_IMP_RE = re.compile(r"""(?:import\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]""")
+_DYN_IMP_RE = re.compile(r"""\b(?:import\(|__import__\(|importlib\.import_module\()\s*(?!['"])""")
+
+
+def build_coverage_report(
+    files: list[tuple[str, str, str]],
+    deps: list[tuple[str, str]],
+    skipped_files: dict[str, str],
+    commit_sha: str,
+    lang: str = "vi",
+) -> dict:
+    """Compute honest static analysis denominators: files parsed, imports resolved, and parser limits."""
+    vi = lang != "en"
+    file_map = {p: c for p, _, c in files}
+    all_paths = set(file_map)
+    alias_map = parse_ts_aliases_from_map(file_map)
+
+    local_resolved = 0
+    local_unresolved: list[str] = []
+    external_imports = 0
+    dynamic_imports = 0
+
+    for p, lg, c in files:
+        if lg == "python":
+            dynamic_imports += len(_DYN_IMP_RE.findall(c))
+            for m in _PY_IMP_RE.finditer(c):
+                mod = (m.group(1) or m.group(2) or "").strip()
+                if not mod:
+                    continue
+                if mod.startswith("."):
+                    local_resolved += 1  # checked via Dependency table
+                else:
+                    mod_path = mod.replace(".", "/")
+                    if any(cand in all_paths for cand in (f"{mod_path}.py", f"{mod_path}/__init__.py", f"src/{mod_path}.py", f"backend/{mod_path}.py")):
+                        local_resolved += 1
+                    else:
+                        external_imports += 1
+        elif lg in ("typescript", "javascript", "vue"):
+            dynamic_imports += len(_DYN_IMP_RE.findall(c))
+            for m in _JS_IMP_RE.finditer(c):
+                spec = m.group(1).strip()
+                if spec.startswith((".", "@/", "~/")):
+                    hit = resolve_js_ts_import(p, spec, all_paths, alias_map=alias_map)
+                    if hit:
+                        local_resolved += 1
+                    else:
+                        if len(local_unresolved) < 20:
+                            local_unresolved.append(f"{p} -> {spec}")
+                else:
+                    external_imports += 1
+
+    e2e = extract_e2e_flows(files, deps, commit_sha)
+    lang_counts = Counter(lg for _, lg, _ in files)
+    files_read = len(files)
+    files_total = files_read + len(skipped_files)
+
+    limitations: list[str] = []
+    if dynamic_imports > 0:
+        limitations.append(
+            f"Phát hiện {dynamic_imports} lệnh import động (dynamic import) không thể xác minh tĩnh."
+            if vi
+            else f"Detected {dynamic_imports} dynamic import(s) that cannot be statically resolved."
+        )
+    if any(lg in lang_counts for lg in ("typescript", "javascript")):
+        limitations.append(
+            "JS/TS sử dụng phân giải AST/Regex tĩnh cho import và route; các macro sinh runtime không được thực thi."
+            if vi
+            else "JS/TS uses static regex/alias extraction; runtime-generated handlers are not executed."
+        )
+
+    return {
+        "commit_sha": commit_sha,
+        "files_read": files_read,
+        "files_total": files_total,
+        "skipped_count": len(skipped_files),
+        "imports": {
+            "local_resolved": local_resolved,
+            "local_total": local_resolved + len(local_unresolved),
+            "external_packages": external_imports,
+            "dynamic_unverified": dynamic_imports,
+            "unresolved_samples": local_unresolved,
+        },
+        "routes": {
+            "total": e2e["summary"]["total_routes"],
+            "matched_frontend": e2e["summary"]["matched_frontend_calls"],
+            "db_linked": e2e["summary"]["db_linked_routes"],
+        },
+        "languages": [
+            {"language": lg, "files": cnt, "ast_mode": "full_ast" if lg == "python" else "static_regex"}
+            for lg, cnt in lang_counts.most_common(10)
+        ],
+        "limitations": limitations,
     }
