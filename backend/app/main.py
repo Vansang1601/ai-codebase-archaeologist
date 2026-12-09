@@ -473,8 +473,8 @@ async def upload_zip_repository(
     check_archive(zf)
     skip_dirs = {
         "node_modules", ".git", "dist", "build", ".next", "__pycache__",
-        "venv", ".venv", ".idea", ".vscode", "target", "vendor", "coverage",
-        ".turbo", ".cache", "out", "__macosx",
+        "venv", ".venv", ".idea", ".vscode", ".vs", "target", "vendor", "coverage",
+        ".turbo", ".cache", "out", "__macosx", "obj", "bin", "packages",
     }
     skip_exts = {
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".mp4", ".mp3",
@@ -488,8 +488,10 @@ async def upload_zip_repository(
         ".jsx": "javascript", ".html": "html", ".htm": "html", ".css": "css",
         ".scss": "css", ".json": "json", ".md": "markdown", ".sql": "sql",
         ".yml": "yaml", ".yaml": "yaml", ".vue": "vue", ".go": "go",
-        ".rs": "rust", ".java": "java", ".php": "php", ".rb": "ruby",
-        ".sh": "shell", ".txt": "text", ".cs": "csharp", ".cpp": "cpp", ".c": "c",
+        ".rs": "rust", ".java": "java", ".jsp": "java", ".php": "php", ".rb": "ruby",
+        ".sh": "shell", ".ps1": "shell", ".txt": "text", ".cs": "csharp",
+        ".cshtml": "html", ".razor": "html", ".xml": "xml", ".csproj": "xml",
+        ".cpp": "cpp", ".c": "c",
     }
 
     candidates: list[tuple[str, bytes]] = []
@@ -577,6 +579,18 @@ async def upload_zip_repository(
         r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:(def|class|function|interface|type|func|struct)\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>)",
         _re.M,
     )
+    oo_type_re = _re.compile(
+        r"^\s*(?:public|private|protected|internal)?\s*(?:abstract|sealed|static|partial|final)?\s*(class|interface|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        _re.M,
+    )
+    oo_method_re = _re.compile(
+        r"^\s*(?:public|private|protected|internal)\s+(?:static\s+|async\s+|virtual\s+|override\s+|synchronized\s+)*(?:[A-Za-z0-9_<>\[\].,?]+\s+)+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+        _re.M,
+    )
+    sql_table_re = _re.compile(
+        r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?[\[\]`\"]?([A-Za-z_][A-Za-z0-9_]*)[\[\]`\"]?",
+        _re.I,
+    )
     py_import_re = _re.compile(r"^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w.]+))", _re.M)
     js_import_re = _re.compile(r"""(?:import\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]""")
 
@@ -605,24 +619,63 @@ async def upload_zip_repository(
         db.add(cf)
         db.flush()
 
-        for m in sym_re.finditer(text_content):
-            line_no = text_content[:m.start()].count("\n") + 1
-            sym_kind = (m.group(1) or "function").lower()
-            if sym_kind == "def" or sym_kind == "func":
-                sym_kind = "function"
-            sym_name = (m.group(2) or m.group(3) or "")[:500]
-            if not sym_name:
-                continue
-            db.add(Symbol(
-                file_id=cf.id,
-                snapshot_id=snapshot.id,
-                kind=sym_kind,
-                name=sym_name,
-                qualified_name=f"{path}:{sym_name}"[:1000],
-                line_start=line_no,
-                line_end=min(len(lines), line_no + 12),
-            ))
-            total_symbols += 1
+        seen_syms_in_file: set[tuple[str, int]] = set()
+        if lang in ("java", "csharp"):
+            for m in oo_type_re.finditer(text_content):
+                line_no = text_content[:m.start()].count("\n") + 1
+                sym_kind = (m.group(1) or "class").lower()
+                sym_name = (m.group(2) or "")[:500]
+                if sym_name and (sym_name, line_no) not in seen_syms_in_file:
+                    seen_syms_in_file.add((sym_name, line_no))
+                    db.add(Symbol(
+                        file_id=cf.id, snapshot_id=snapshot.id, kind=sym_kind, name=sym_name,
+                        qualified_name=f"{path}:{sym_name}"[:1000], line_start=line_no,
+                        line_end=min(len(lines), line_no + 20),
+                    ))
+                    total_symbols += 1
+            for m in oo_method_re.finditer(text_content):
+                line_no = text_content[:m.start()].count("\n") + 1
+                sym_name = (m.group(1) or "")[:500]
+                if sym_name and sym_name not in ("if", "for", "while", "switch", "catch", "using", "return") and (sym_name, line_no) not in seen_syms_in_file:
+                    seen_syms_in_file.add((sym_name, line_no))
+                    db.add(Symbol(
+                        file_id=cf.id, snapshot_id=snapshot.id, kind="function", name=sym_name,
+                        qualified_name=f"{path}:{sym_name}"[:1000], line_start=line_no,
+                        line_end=min(len(lines), line_no + 12),
+                    ))
+                    total_symbols += 1
+        elif lang == "sql":
+            for m in sql_table_re.finditer(text_content):
+                line_no = text_content[:m.start()].count("\n") + 1
+                sym_name = (m.group(1) or "")[:500]
+                if sym_name and (sym_name, line_no) not in seen_syms_in_file:
+                    seen_syms_in_file.add((sym_name, line_no))
+                    db.add(Symbol(
+                        file_id=cf.id, snapshot_id=snapshot.id, kind="table", name=sym_name,
+                        qualified_name=f"{path}:{sym_name}"[:1000], line_start=line_no,
+                        line_end=min(len(lines), line_no + 12),
+                    ))
+                    total_symbols += 1
+        else:
+            for m in sym_re.finditer(text_content):
+                line_no = text_content[:m.start()].count("\n") + 1
+                sym_kind = (m.group(1) or "function").lower()
+                if sym_kind == "def" or sym_kind == "func":
+                    sym_kind = "function"
+                sym_name = (m.group(2) or m.group(3) or "")[:500]
+                if not sym_name or (sym_name, line_no) in seen_syms_in_file:
+                    continue
+                seen_syms_in_file.add((sym_name, line_no))
+                db.add(Symbol(
+                    file_id=cf.id,
+                    snapshot_id=snapshot.id,
+                    kind=sym_kind,
+                    name=sym_name,
+                    qualified_name=f"{path}:{sym_name}"[:1000],
+                    line_start=line_no,
+                    line_end=min(len(lines), line_no + 12),
+                ))
+                total_symbols += 1
 
         step = 80
         for start_idx in range(0, max(1, len(lines)), step):
@@ -946,6 +999,7 @@ def repo_summary(
         if lower.endswith((
             "package.json", "requirements.txt", "pyproject.toml", "dockerfile",
             "docker-compose.yml", "go.mod", "cargo.toml", "pubspec.yaml", "androidmanifest.xml",
+            "pom.xml", "build.gradle", "appsettings.json", "web.xml", ".csproj", ".sln",
         )):
             key_files.append(f.path)
             content_low = (f.content or "").lower()
@@ -971,11 +1025,18 @@ def repo_summary(
                 ("nestjs", "NestJS", "backend"),
                 ("uvicorn", "Uvicorn", "backend"),
                 ("pydantic", "Pydantic", "backend"),
+                ("aspnetcore", "ASP.NET Core", "backend"),
+                ("microsoft.aspnetcore", "ASP.NET Core", "backend"),
+                ("spring", "Spring Boot", "backend"),
+                ("servlet", "Java Servlet", "backend"),
+                ("jsp", "JSP", "frontend"),
+                ("entityframework", "Entity Framework", "database"),
                 ("sqlalchemy", "SQLAlchemy", "database"),
                 ("prisma", "Prisma", "database"),
                 ("mongoose", "Mongoose", "database"),
                 ("postgres", "PostgreSQL", "database"),
                 ("mysql", "MySQL", "database"),
+                ("sqlserver", "SQL Server", "database"),
                 ("sqlite", "SQLite", "database"),
                 ("redis", "Redis", "database"),
                 ("pytest", "Pytest", "devops_testing"),
@@ -985,6 +1046,21 @@ def repo_summary(
             ):
                 if _re_kw.search(rf'(?:^|[^a-z0-9]){_re_kw.escape(kw)}(?:[^a-z0-9]|$)', content_low):
                     _add_cat(cat, label)
+            if lower.endswith("pom.xml"):
+                _add_cat("devops_testing", "Maven")
+                _add_cat("backend", "Java")
+            elif lower.endswith(".csproj"):
+                _add_cat("backend", "C# / .NET")
+                if "razor" in content_low or "mvc" in content_low or "web" in content_low:
+                    _add_cat("backend", "ASP.NET Core")
+        if lower.endswith(".jsp"):
+            _add_cat("frontend", "JSP")
+            _add_cat("backend", "Java")
+        elif lower.endswith((".cshtml", ".razor")):
+            _add_cat("frontend", "Razor / CSHTML")
+            _add_cat("backend", "ASP.NET Core")
+        elif lower.endswith(".cs"):
+            _add_cat("backend", "C#")
 
             if lower.endswith("package.json"):
                 try:
@@ -1055,11 +1131,27 @@ def repo_summary(
             if ep not in api_endpoints:
                 api_endpoints.append(ep)
             detected_features.append(f"API {ep}")
+        for m in _re.finditer(r'@(?:WebServlet|RequestMapping|GetMapping|PostMapping|PutMapping|DeleteMapping)\(\s*(?:value\s*=\s*)?["\']([^"\']+)["\']', content):
+            ep = f"ROUTE {m.group(1)}"
+            if ep not in api_endpoints:
+                api_endpoints.append(ep)
+            detected_features.append(f"Servlet/API {m.group(1)}")
+        for m in _re.finditer(r'\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\(\s*["\']([^"\']+)["\']\s*\)\]', content):
+            verb = "ROUTE" if m.group(1) == "Route" else m.group(1).replace("Http", "").upper()
+            ep = f"{verb} {m.group(2)}"
+            if ep not in api_endpoints:
+                api_endpoints.append(ep)
+            detected_features.append(f"API {ep}")
         if f.path.endswith(("page.tsx", "page.jsx", "page.ts", "page.js")):
             route = "/" + _re.sub(r"^(?:frontend/)?(?:src/)?app/", "", f.path)
             route = _re.sub(r"/?page\.(tsx|jsx|ts|js)$", "", route) or "/"
             if not route.startswith("/"):
                 route = "/" + route
+            ui_pages.append({"route": route, "file_path": f.path})
+            detected_features.append(f"Trang giao diện {route}" if lang != "en" else f"UI Page {route}")
+        elif f.path.endswith((".jsp", ".cshtml", ".razor")) and not f.path.split("/")[-1].startswith("_"):
+            has_html_pages = True
+            route = "/" + f.path.split("/")[-1]
             ui_pages.append({"route": route, "file_path": f.path})
             detected_features.append(f"Trang giao diện {route}" if lang != "en" else f"UI Page {route}")
         elif f.path.endswith(".html") and "node_modules" not in f.path:
@@ -1068,7 +1160,7 @@ def repo_summary(
             ui_pages.append({"route": route, "file_path": f.path})
             detected_features.append(f"Trang web {route}" if lang != "en" else f"Web Page {route}")
 
-    # Domain capability detection (specific business domains first; exclude migrations/*.sql from primary code chips)
+    # Domain capability detection (specific business domains require >= 2 distinct domain signals to avoid false positives like library/ or doctor.py)
     domain_capabilities: list[dict] = []
     cap_rules = [
         (
@@ -1078,22 +1170,34 @@ def repo_summary(
             "Quét kho GitHub/ZIP/thư mục, bóc tách AST, dựng đồ thị phụ thuộc, kiểm định bảo mật và hỏi đáp AI có dẫn chứng."
             if lang != "en"
             else "Scans repos/ZIPs/folders, parses AST, maps dependencies, audits security, and runs cited AI Q&A.",
+            1,
+        ),
+        (
+            "repair_warranty",
+            ("repair", "quotation", "stockmovement", "stock", "invoice", "warranty", "technician", "ticket"),
+            "Tiếp nhận Sửa chữa, Báo giá & Kho linh kiện" if lang != "en" else "Repair Tickets, Quotations & Inventory",
+            "Quản lý phiếu tiếp nhận sửa chữa, lập báo giá, điều chuyển kho linh kiện và xuất hóa đơn."
+            if lang != "en"
+            else "Manages repair tickets, quotations, spare-part stock movements, and invoice printing.",
+            2,
         ),
         (
             "library",
-            ("book", "borrow", "loan", "library", "isbn", "reader", "return_book", "catalog"),
+            ("book", "borrow", "loan", "isbn", "reader", "return_book", "librarian"),
             "Quản lý Thư viện & Mượn/Trả sách" if lang != "en" else "Library & Book Lending",
             "Quản lý đầu sách, tra cứu danh mục, đăng ký mượn/trả sách và theo dõi độc giả."
             if lang != "en"
             else "Manages books, catalog search, borrow/return workflows, and reader records.",
+            2,
         ),
         (
             "commerce",
-            ("product", "cart", "checkout", "shopping", "payment", "stripe", "paypal", "vnpay", "momo", "wishlist", "invoice", "storefront", "ecommerce", "add_to_cart", "order_item"),
-            "Sản phẩm, Giỏ hàng & Thanh toán" if lang != "en" else "Products, Cart & Payments",
-            "Quản lý danh mục sản phẩm, thêm vào giỏ hàng, đặt đơn hàng và thanh toán."
+            ("cake", "bakery", "product", "cart", "checkout", "shopping", "payment", "stripe", "paypal", "vnpay", "momo", "wishlist", "invoice", "storefront", "ecommerce", "add_to_cart", "order_item", "category"),
+            "Sản phẩm, Giỏ hàng & Đặt hàng" if lang != "en" else "Products, Cart & Orders",
+            "Quản lý danh mục sản phẩm, giỏ hàng, đặt đơn hàng và thanh toán."
             if lang != "en"
             else "Manages product catalogs, shopping cart, orders, and checkout.",
+            2,
         ),
         (
             "education",
@@ -1102,14 +1206,16 @@ def repo_summary(
             "Quản lý khóa học, bài giảng, học viên đăng ký và chấm điểm bài kiểm tra."
             if lang != "en"
             else "Manages courses, lessons, student enrollments, and quizzes/grading.",
+            2,
         ),
         (
             "healthcare",
-            ("patient", "doctor", "appointment", "clinic", "medical", "prescription", "diagnosis"),
+            ("patient", "clinic", "medical", "prescription", "diagnosis", "appointment"),
             "Phòng khám, Bệnh nhân & Đặt lịch" if lang != "en" else "Clinic, Patients & Appointments",
             "Quản lý hồ sơ bệnh nhân, bác sĩ, đơn thuốc và đặt lịch khám."
             if lang != "en"
             else "Manages patient records, doctors, prescriptions, and appointments.",
+            2,
         ),
         (
             "cms_blog",
@@ -1118,14 +1224,16 @@ def repo_summary(
             "Đăng tải bài viết/tin tức, phân loại chuyên mục và quản lý bình luận."
             if lang != "en"
             else "Publishes articles/posts, manages categories, and handles comments.",
+            2,
         ),
         (
             "booking",
-            ("booking", "reservation", "hotel", "flight", "ticket", "schedule", "room"),
+            ("booking", "reservation", "hotel", "flight", "schedule", "room"),
             "Đặt lịch, Đặt phòng & Vé" if lang != "en" else "Booking & Reservations",
             "Tìm kiếm lịch trống, đặt chỗ/vé và quản lý trạng thái đặt lịch."
             if lang != "en"
             else "Handles availability search, reservations, and booking management.",
+            2,
         ),
         (
             "auth",
@@ -1134,6 +1242,7 @@ def repo_summary(
             "Quản lý đăng nhập, đăng ký tài khoản, phiên làm việc và phân quyền truy cập."
             if lang != "en"
             else "Handles user login, sign-up, session tokens, and access control.",
+            1,
         ),
         (
             "ai_search",
@@ -1142,6 +1251,7 @@ def repo_summary(
             "Tìm kiếm dữ liệu/mã nguồn thông minh và hỏi đáp trực tiếp với trợ lý AI."
             if lang != "en"
             else "Smart search and interactive AI assistant workflows.",
+            1,
         ),
         (
             "admin_report",
@@ -1150,6 +1260,7 @@ def repo_summary(
             "Bảng điều khiển quản trị, tổng hợp số liệu và xuất báo cáo."
             if lang != "en"
             else "Admin dashboards, metrics tracking, and report generation.",
+            1,
         ),
         (
             "user_profile",
@@ -1158,6 +1269,7 @@ def repo_summary(
             "Quản lý thông tin người dùng, hồ sơ cá nhân và cấu hình hệ thống."
             if lang != "en"
             else "Manages user profiles, account details, and system settings.",
+            1,
         ),
         (
             "cli",
@@ -1166,6 +1278,7 @@ def repo_summary(
             "Cung cấp lệnh terminal, tham số dòng lệnh và công cụ chạy tự động."
             if lang != "en"
             else "Provides CLI commands, options, and terminal automation.",
+            1,
         ),
     ]
     symbols_by_file: dict[str, list[str]] = {}
@@ -1175,24 +1288,30 @@ def repo_summary(
             symbols_by_file.setdefault(sym_path, []).append(sym.name.lower())
 
     doc_skip_exts = (".md", ".rst", ".txt", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".sql")
-    for cid, kws, label, desc in cap_rules:
+    for cid, kws, label, desc, min_distinct_kws in cap_rules:
         matched: list[str] = []
+        matched_kws_repo: set[str] = set()
         for f in files:
             if is_example_path(f.path):
                 continue
             p_low = f.path.lower()
             if p_low.endswith(doc_skip_exts) or "/docs/" in f"/{p_low}" or "/tests/" in f"/{p_low}" or "/migrations/" in f"/{p_low}":
                 continue
+            if min_distinct_kws >= 2 and p_low.startswith("scripts/"):
+                continue
             path_tokens = set(_re.split(r"[/._\-]+", p_low))
             sym_text = " ".join(symbols_by_file.get(f.path, []))
-            if any(k in path_tokens or (len(k) >= 6 and k in p_low) for k in kws) or any(
-                _re.search(rf"\b{_re.escape(k)}\w*\b", sym_text) for k in kws
-            ):
+            file_hits = [
+                k for k in kws
+                if (k in path_tokens or (len(k) >= 6 and k in p_low) or _re.search(rf"\b{_re.escape(k)}\w*\b", sym_text))
+            ]
+            if file_hits:
                 matched.append(f.path)
-        if matched:
+                matched_kws_repo.update(file_hits)
+        if matched and len(matched_kws_repo) >= min_distinct_kws:
             # Prefer backend/logic files first so users see real code handlers, not just UI layouts
             matched.sort(key=lambda p: (
-                0 if any(k in p.lower() for k in ("backend/", "api/", "server/", "routes", "service", "worker/", "core/", "main.py")) else 1,
+                0 if any(k in p.lower() for k in ("backend/", "api/", "server/", "routes", "service", "controller", "servlet", "worker/", "core/", "main.py")) else 1,
                 p.endswith((".css", ".scss")),
                 p,
             ))
@@ -1288,7 +1407,17 @@ def repo_summary(
             "AI codebase intelligence platform for analyzing repositories, mapping features, auditing security, and running cited AI Q&A",
         ),
         (
-            ("book", "borrow", "loan", "library", "isbn", "reader"),
+            ("repair", "quotation", "stockmovement", "printinvoice", "warranty", "technician"),
+            "hệ thống quản lý sửa chữa, bảo hành, lập báo giá, xuất nhập kho linh kiện và in hóa đơn",
+            "repair and warranty management web app for handling tickets, quotations, spare-part stock movements, and invoices",
+        ),
+        (
+            ("cake", "bakery", "cakeshop", "cart", "checkout", "order_detail"),
+            "website bán hàng & quản lý tiệm bánh trực tuyến, hỗ trợ xem danh mục bánh, thêm vào giỏ hàng, đặt đơn và quản trị sản phẩm/đơn hàng",
+            "online bakery and e-commerce storefront for browsing cakes, managing shopping carts, placing orders, and admin catalog management",
+        ),
+        (
+            ("book", "borrow", "loan", "isbn", "reader", "librarian"),
             "hệ thống quản lý thư viện & mượn/trả sách, cho phép tra cứu đầu sách, quản lý độc giả và theo dõi phiếu mượn trả",
             "library and book lending management web app for cataloging books, reader accounts, and borrow/return tracking",
         ),
@@ -1303,12 +1432,12 @@ def repo_summary(
             "online learning management system (LMS) for managing courses, lessons, student enrollments, and quizzes",
         ),
         (
-            ("patient", "doctor", "appointment", "clinic", "medical", "prescription"),
+            ("patient", "clinic", "medical", "prescription", "diagnosis", "appointment"),
             "hệ thống quản lý phòng khám & đặt lịch khám bệnh, theo dõi hồ sơ bệnh nhân, bác sĩ và đơn thuốc",
             "healthcare/clinic web app for managing patient records, doctors, prescriptions, and appointments",
         ),
         (
-            ("booking", "reservation", "hotel", "flight", "ticket"),
+            ("booking", "reservation", "hotel", "flight", "schedule"),
             "hệ thống đặt phòng / đặt vé trực tuyến, hỗ trợ tra cứu lịch trống, đặt chỗ và quản lý đơn đặt",
             "online booking and reservation system for availability lookup and ticket/room management",
         ),
@@ -1318,7 +1447,7 @@ def repo_summary(
             "blog/news content management system (CMS) for publishing articles, categories, and comments",
         ),
         (
-            ("task", "kanban", "sprint", "ticket", "issue"),
+            ("task", "kanban", "sprint", "issue"),
             "ứng dụng quản lý công việc & theo dõi tiến độ dự án theo đầu việc và trạng thái xử lý",
             "project and task management web app for tracking issues, boards, and workflows",
         ),
@@ -1338,15 +1467,20 @@ def repo_summary(
             matched_domain_vi = desc_vi
             matched_domain_en = desc_en
 
-    # Extract concrete entity/model names from model/schema files for specificity
+    # Extract concrete entity/model names from model/schema files and SQL CREATE TABLE for specificity
     entity_names: list[str] = []
     for f in files:
         fl = f.path.lower()
         if any(k in fl for k in ("model", "schema", "entity", "prisma")):
-            for m in _re.finditer(r"^\s*(?:class|model)\s+([A-Z][A-Za-z0-9_]{2,30})\b", f.content or "", _re.M):
+            for m in _re.finditer(r"^\s*(?:public\s+|internal\s+)?(?:class|model)\s+([A-Z][A-Za-z0-9_]{2,30})\b", f.content or "", _re.M):
                 ename = m.group(1)
-                if ename not in ("Base", "BaseModel", "Config", "Meta") and ename not in entity_names:
+                if ename not in ("Base", "BaseModel", "Config", "Meta", "Program", "Startup") and ename not in entity_names:
                     entity_names.append(ename)
+        if fl.endswith(".sql"):
+            for m in _re.finditer(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?[\[\]`\"]?([A-Za-z_][A-Za-z0-9_]*)[\[\]`\"]?", f.content or "", _re.I):
+                tname = m.group(1)
+                if tname and tname not in entity_names:
+                    entity_names.append(tname)
     entity_note_vi = f" Dữ liệu chính quản lý gồm: {', '.join(entity_names[:6])}." if entity_names else ""
     entity_note_en = f" Primary managed entities: {', '.join(entity_names[:6])}." if entity_names else ""
 
@@ -1428,6 +1562,15 @@ def repo_summary(
         "docs": "Tài liệu thiết kế & hướng dẫn kỹ thuật",
         "config": "Tệp cấu hình môi trường & hệ thống",
         "public": "Tài nguyên tĩnh (ảnh, icon, font)",
+        "wwwroot": "Tài nguyên tĩnh web (CSS, JS, ảnh)",
+        "views": "Giao diện màn hình (Razor / HTML Templates)",
+        "controllers": "Bộ điều khiển tiếp nhận yêu cầu & điều phối",
+        "servlet": "Bộ xử lý HTTP Servlet (Java Web)",
+        "webapp": "Giao diện trang JSP & tài nguyên web",
+        "dao": "Truy xuất & thao tác dữ liệu (DAO)",
+        "properties": "Cấu hình dự án & thông số khởi chạy",
+        "data": "Ngữ cảnh dữ liệu (DbContext / Seed / Dữ liệu mẫu)",
+        "areas": "Phân vùng module giao diện & quản trị",
         "examples": "Mã ví dụ minh họa cách sử dụng",
     }
     dir_role_map_en = {
@@ -1438,24 +1581,50 @@ def repo_summary(
         "app": "Main app pages & routes",
         "models": "Data models & ORM definitions",
         "db": "Database access & queries",
+        "views": "UI templates & views",
+        "controllers": "Request controllers & routing",
+        "servlet": "Java HTTP Servlets",
+        "webapp": "JSP pages & web resources",
+        "wwwroot": "Static web assets",
         "tests": "Automated test suite",
         "scripts": "Automation & operations scripts",
         "docs": "Technical documentation",
         "public": "Static assets",
     }
+    # If >75% of files sit under a single wrapper root (e.g. RepairFlowAI/ or src/), expand one/two levels deeper
+    effective_dirs: dict[str, int] = dict(dir_counts)
+    if effective_dirs:
+        top_dir_name, top_dir_cnt = max(effective_dirs.items(), key=lambda x: x[1])
+        if len(effective_dirs) <= 2 or top_dir_cnt >= len(files) * 0.75:
+            nested_counts: dict[str, int] = {}
+            for f in files:
+                parts_p = f.path.split("/")
+                if len(parts_p) >= 3 and parts_p[0] == top_dir_name:
+                    key_d = f"{parts_p[0]}/{parts_p[1]}"
+                    if parts_p[1].lower() == "main" and len(parts_p) >= 4:
+                        key_d = f"{parts_p[0]}/{parts_p[1]}/{parts_p[2]}"
+                    nested_counts[key_d] = nested_counts.get(key_d, 0) + 1
+                elif len(parts_p) >= 2:
+                    nested_counts[parts_p[0]] = nested_counts.get(parts_p[0], 0) + 1
+            if len(nested_counts) >= 2:
+                effective_dirs = nested_counts
+    display_top_dirs = sorted(effective_dirs.items(), key=lambda x: x[1], reverse=True)[:8]
+
     dir_samples: dict[str, str] = {}
     dir_subdirs: dict[str, set[str]] = {}
     for f in files:
         if "/" in f.path:
             parts_p = f.path.split("/")
-            d0 = parts_p[0]
-            if d0 not in dir_samples or any(k in f.path.lower() for k in ("main.py", "page.tsx", "index.", "app.py")):
-                dir_samples[d0] = f.path
-            if len(parts_p) >= 3:
-                dir_subdirs.setdefault(d0, set()).add(parts_p[1])
+            for d_key, _ in display_top_dirs:
+                if f.path.startswith(d_key + "/"):
+                    if d_key not in dir_samples or any(k in f.path.lower() for k in ("main.py", "page.tsx", "index.", "app.py", "controller", "servlet")):
+                        dir_samples[d_key] = f.path
+                    rest = f.path[len(d_key) + 1:]
+                    if "/" in rest:
+                        dir_subdirs.setdefault(d_key, set()).add(rest.split("/")[0])
     directory_roles = []
-    for d_name, d_cnt in top_dirs[:8]:
-        dk = d_name.lower()
+    for d_name, d_cnt in display_top_dirs[:8]:
+        dk = d_name.split("/")[-1].lower()
         role_txt = (
             dir_role_map_vi.get(dk, f"Phân hệ {d_name} ({d_cnt} tệp mã nguồn)")
             if is_vi
@@ -1471,7 +1640,7 @@ def repo_summary(
 
     run_hints: list[dict] = []
     entrypoints: list[dict] = []
-    entry_names = {"main.py", "app.py", "server.py", "manage.py", "cli.py", "index.ts", "index.js", "server.ts", "server.js", "main.go", "main.rs", "page.tsx", "layout.tsx"}
+    entry_names = {"main.py", "app.py", "server.py", "manage.py", "cli.py", "index.ts", "index.js", "server.ts", "server.js", "main.go", "main.rs", "page.tsx", "layout.tsx", "program.cs", "startup.cs", "index.jsp", "home.jsp"}
     for f in files:
         base = f.path.split("/")[-1].lower()
         if base in entry_names and len(entrypoints) < 8:
@@ -1500,6 +1669,10 @@ def repo_summary(
             run_hints.append({"label": "Go build", "command": "go run .", "file": f.path})
         elif base == "cargo.toml":
             run_hints.append({"label": "Rust Cargo", "command": "cargo run", "file": f.path})
+        elif base == "pom.xml":
+            run_hints.append({"label": "Maven build", "command": "mvn clean package", "file": f.path})
+        elif base.endswith(".csproj"):
+            run_hints.append({"label": ".NET run", "command": f"dotnet run --project {f.path}", "file": f.path})
 
     # Key modules ranked by number of extracted symbols
     syms_by_path_detail: dict[str, list[str]] = {}
