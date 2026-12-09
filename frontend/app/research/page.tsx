@@ -49,6 +49,7 @@ export default function ResearchPage() {
 
   // Mode 3: QLoRA Dataset & Evaluation Workbench (preserved 100%)
   const [studyName, setStudyName] = useState("Archaeologist-AI-v1");
+  const [taskFocus, setTaskFocus] = useState<"multi_task" | "code_and_description">("multi_task");
   const [slots, setSlots] = useState<Array<{ mode: "git" | "existing"; id: string; url: string; name: string }>>([
     { mode: "existing", id: "", url: "", name: "" },
     { mode: "existing", id: "", url: "", name: "" },
@@ -230,7 +231,7 @@ export default function ResearchPage() {
       setRepos(await api.repos().then((r) => r.filter((x) => x.snapshot && !x.deleted_at)));
       setCollectStatus(t("Đang trích xuất cặp Mã nguồn + Tài liệu README…", "Extracting code + README pairs…"));
       const results = await Promise.all(
-        resolvedRepos.map((repo, idx) => api.researchCandidates(repo.id, repo.snapshot!.commit_sha, slots[idx].name.trim()))
+        resolvedRepos.map((repo, idx) => api.researchCandidates(repo.id, repo.snapshot!.commit_sha, slots[idx].name.trim(), taskFocus))
       );
       setData(results);
       setRows(results.flatMap((r) => r.candidates));
@@ -870,7 +871,22 @@ export default function ResearchPage() {
                 })}
               </div>
 
-              <div className="research-actions">
+              <div className="research-actions" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13.5 }}>
+                  <span>{t("Chế độ mẫu:", "Dataset focus:")}</span>
+                  <select
+                    value={taskFocus}
+                    onChange={(e) => setTaskFocus(e.target.value as "multi_task" | "code_and_description")}
+                    disabled={busy}
+                  >
+                    <option value="multi_task">
+                      {t("Đa tác vụ cho 1 Model toàn web (Hỏi đáp + Tiếp quản + Bảo mật + Luồng + Tác động)", "Multi-task Unified Model (Q&A + Onboarding + Security + Flow + Impact)")}
+                    </option>
+                    <option value="code_and_description">
+                      {t("Cơ bản (Mã nguồn + Tài liệu README)", "Classic (Code + README pairs)")}
+                    </option>
+                  </select>
+                </label>
                 <button
                   className="primary"
                   disabled={busy || slots.some((s) => !s.name.trim() || (s.mode === "git" ? !s.url.trim() : !s.id))}

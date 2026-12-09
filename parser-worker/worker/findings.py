@@ -150,7 +150,81 @@ def build_findings(files, symbols, dependencies) -> list[FindingDraft]:
                     },
                 ))
     findings.extend(_cycle_findings(dependencies))
+    findings.extend(_security_findings(files))
     return findings
+
+
+_SEC_PATTERNS: list[tuple[str, str, str, re.Pattern[str], str]] = [
+    (
+        "hardcoded_secret",
+        "critical",
+        "CWE-798",
+        re.compile(
+            r"(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AIza[0-9A-Za-z\-_]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,})\b|"
+            r"(?i:\b(?:password|passwd|api_key|apikey|client_secret|jwt_secret|auth_secret)\s*[:=]\s*['\"][^'\"\n]{10,}['\"]))"
+        ),
+        "Move credential to .env / secrets manager and rotate exposed token.",
+    ),
+    (
+        "sql_injection",
+        "critical",
+        "CWE-89",
+        re.compile(r"(?:\.execute\(\s*f['\"]|text\(\s*f['\"][^'\"]*(?:SELECT|INSERT|UPDATE|DELETE|WHERE))", re.IGNORECASE),
+        "Use parameterized SQL bindings instead of string interpolation.",
+    ),
+    (
+        "code_command_injection",
+        "high",
+        "CWE-78",
+        re.compile(r"(?:subprocess\.(?:run|Popen|call|check_output)\([^)]*shell\s*=\s*True|\bos\.system\(|\beval\(|\bpickle\.loads?\()"),
+        "Avoid shell=True, eval(), and unsafe pickle deserialization on untrusted input.",
+    ),
+    (
+        "xss_unsafe_dom",
+        "high",
+        "CWE-79",
+        re.compile(r"(?:dangerouslySetInnerHTML|\.innerHTML\s*=|\bv-html\s*=|document\.write\()"),
+        "Sanitize HTML content (e.g. DOMPurify) or render safe text.",
+    ),
+]
+
+
+def _security_findings(files) -> list[FindingDraft]:
+    out: list[FindingDraft] = []
+    for f in files:
+        path = getattr(f, "path", "") or ""
+        lower = path.lower()
+        if lower.endswith((".md", ".txt", ".rst", ".lock")) or lower.endswith("package-lock.json"):
+            continue
+        if any(seg in lower.split("/") for seg in ("test", "tests", "__tests__", "fixtures")) or "/test_" in "/" + lower:
+            continue
+        content = getattr(f, "content", "") or ""
+        for idx, line in enumerate(content.splitlines(), start=1):
+            if len(line) > 500:
+                continue
+            for kind, severity, cwe, pat, fix in _SEC_PATTERNS:
+                if pat.search(line):
+                    if kind == "hardcoded_secret" and any(ph in line.lower() for ph in ("change-me", "your-", "example", "placeholder", "getenv", "environ", "==")):
+                        continue
+                    out.append(
+                        FindingDraft(
+                            kind=kind,
+                            severity=severity,
+                            title=f"[{cwe}] Potential {kind.replace('_', ' ')} at {path}:{idx}",
+                            description=f"Static pattern matched `{kind}` at {path}:{idx}.",
+                            evidence_path=path,
+                            line_start=idx,
+                            line_end=idx,
+                            meta={
+                                "cwe": cwe,
+                                "priority": "P0" if severity == "critical" else "P1",
+                                "improvement_plan": fix,
+                            },
+                        )
+                    )
+                    if len(out) >= 40:
+                        return out
+    return out
 
 
 def _cycle_findings(edges: list[tuple[str, str]]) -> list[FindingDraft]:

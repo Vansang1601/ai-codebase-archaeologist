@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { api, getToken, type Repo, type SourceLocation, type ImpactResult, type FindingItem } from "../../lib/api";
+import { api, getToken, type AITaskResult, type Repo, type SourceLocation, type ImpactResult, type FindingItem } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { GroundedCitationText } from "./EssentialToolkitPanel";
 import { messageOf } from "./WorkspaceUI";
 
 type Note = { id: string; path: string; commit_sha: string; line_start: number; line_end: number; note: string; snippet?: string; url?: string; persisted?: boolean };
@@ -28,6 +29,8 @@ export default function DiscoveryStudio({ repo, onOpen }: { repo: Repo; onOpen?:
   const [findingError, setFindingError] = useState("");
   const [retry, setRetry] = useState(0);
   const [done, setDone] = useState<string[]>([]);
+  const [impactAi, setImpactAi] = useState<AITaskResult | null>(null);
+  const [impactAiBusy, setImpactAiBusy] = useState(false);
   const generation = useRef(0);
   const nextId = useRef(0);
 
@@ -36,6 +39,7 @@ export default function DiscoveryStudio({ repo, onOpen }: { repo: Repo; onOpen?:
     setPaths([]);
     setTarget("");
     setImpact(null);
+    setImpactAi(null);
     setNotes([]);
     setDone([]);
     setFindings([]);
@@ -106,6 +110,24 @@ export default function DiscoveryStudio({ repo, onOpen }: { repo: Repo; onOpen?:
       if (gen === generation.current) setError(messageOf(e, locale));
     } finally {
       if (gen === generation.current) setBusy(false);
+    }
+  }
+
+  async function runImpactAi() {
+    if (!target || !sha || impactAiBusy) return;
+    setImpactAiBusy(true);
+    try {
+      const res = await api.aiTask(repo.id, {
+        task: "impact_explain",
+        target_path: target,
+        lang: locale,
+        commit_sha: sha,
+      });
+      setImpactAi(res);
+    } catch (e) {
+      setError(messageOf(e, locale));
+    } finally {
+      setImpactAiBusy(false);
     }
   }
 
@@ -283,7 +305,28 @@ export default function DiscoveryStudio({ repo, onOpen }: { repo: Repo; onOpen?:
                   <strong>{impact.paths.filter((p) => p.depth > 1).length}</strong>
                   <span>{t("Gián tiếp", "Indirect")}</span>
                 </div>
+                <button
+                  type="button"
+                  className="jewel-cta-btn jewel-scan-cta"
+                  disabled={impactAiBusy}
+                  onClick={() => void runImpactAi()}
+                >
+                  {impactAiBusy ? t("AI đang đánh giá...", "Assessing...") : t("AI Đánh giá rủi ro [E#]", "AI Risk Assessment [E#]")}
+                </button>
               </div>
+              {impactAi && (
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    background: "var(--jewel-glass-soft)",
+                    border: "1px solid rgba(46, 229, 157, 0.35)",
+                    marginBottom: 12,
+                  }}
+                >
+                  <GroundedCitationText result={impactAi} onOpen={onOpen} />
+                </div>
+              )}
               {!impact.paths.length && <p>{t("Không có phụ thuộc ngược trong đồ thị đã lập chỉ mục.", "No reverse dependencies in the indexed graph.")}</p>}
               {impact.paths.map((p) => (
                 <article className="studio-item" key={p.affected_path}>

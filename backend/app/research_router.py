@@ -4,10 +4,11 @@ import hashlib
 import random
 import re
 from pathlib import PurePosixPath
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .auth import get_current_user
+from .auth import get_current_user, get_current_user_optional
 from .auth_models import User
 from .database import get_db
 from .hardening import repo_access
@@ -31,6 +32,7 @@ def candidates(
     project_name: str = Query(min_length=1, max_length=120),
     limit: int = Query(default=40, ge=1, le=200),
     include_adversarial: bool = Query(default=True),
+    task_focus: str = Query(default="code_and_description"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -92,6 +94,43 @@ def candidates(
     if include_adversarial and first_pair is not None:
         code0, doc0, sym0 = first_pair
         result.extend(make_adversarial_candidates(repo.canonical_url, snap.commit_sha, project_name, code0, doc0, sym0))
+
+    if task_focus == "multi_task" and result:
+        task_templates = [
+            (
+                "onboarding",
+                "Đóng vai kỹ sư hướng dẫn tiếp quản tệp mã nguồn này trong 5 phút. Giải thích vai trò của tệp trong kiến trúc chung và cách nó kết nối với tài liệu dự án. Trích dẫn [E1], [E2].",
+            ),
+            (
+                "flow",
+                "Phân tích luồng thực thi hoặc tương tác chính đi qua đoạn mã này dựa trên mã nguồn [E1] và ngữ cảnh dự án [E2]. Trích dẫn [E1], [E2].",
+            ),
+            (
+                "impact",
+                "Đánh giá rủi ro và các điểm cần kiểm thử hồi quy nếu chỉnh sửa đoạn mã trong [E1]. Đối chiếu với mô tả ở [E2] và trích dẫn [E1], [E2].",
+            ),
+            (
+                "security_review",
+                "Rà soát độ an toàn và chất lượng kỹ thuật của đoạn mã [E1] (xác thực, xử lý đầu vào, lỗi tiềm ẩn) dựa trên bằng chứng [E1] và [E2].",
+            ),
+        ]
+        base_samples = [r for r in result if r.get("task_type") == "code_and_description"][:4]
+        for idx, (t_type, t_instr) in enumerate(task_templates):
+            sample = base_samples[idx % len(base_samples)]
+            ev_list = sample.get("evidence") or []
+            if len(ev_list) >= 2:
+                result.append(
+                    make_candidate(
+                        repo.canonical_url,
+                        snap.commit_sha,
+                        project_name,
+                        ev_list[0],
+                        ev_list[1],
+                        sample.get("group", "module"),
+                        task_type=t_type,
+                        instruction=t_instr,
+                    )
+                )
 
     return {
         "repository": repo.canonical_url,
@@ -169,7 +208,7 @@ def deep_codebase_audit(
     repo_id: str,
     lang: str = Query(default="vi"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_current_user_optional),
 ):
     """Deep quantitative software architecture & risk research audit from real indexed snapshot data."""
     repo = db.get(Repository, repo_id)

@@ -386,6 +386,61 @@ export default function ProjectSummary({
               </section>
             )}
 
+            {/* 1.5 Quick Access: Smart Onboarding Runbook & Real-World Security Audit */}
+            {onSwitchTab && (
+              <section className="jewel-card" style={{ display: "grid", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+                  <button
+                    type="button"
+                    onClick={() => onSwitchTab("onboarding")}
+                    style={{
+                      textAlign: "left",
+                      padding: "14px 16px",
+                      borderRadius: 12,
+                      background: "var(--jewel-glass-soft)",
+                      border: "1px solid rgba(46, 229, 157, 0.3)",
+                      cursor: "pointer",
+                      display: "grid",
+                      gap: 5,
+                    }}
+                  >
+                    <strong style={{ color: "var(--jewel-mint)", fontSize: 15 }}>
+                      {vi ? "Lộ trình Tiếp quản & .env Runbook →" : "Onboarding Runbook & .env →"}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 13.5 }}>
+                      {vi
+                        ? "Xem thứ tự 5–8 tệp cần đọc đầu tiên, danh sách biến môi trường bắt buộc và lệnh chạy thật."
+                        : "Ordered must-read files, required .env keys, and verified setup/run commands."}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onSwitchTab("security")}
+                    style={{
+                      textAlign: "left",
+                      padding: "14px 16px",
+                      borderRadius: 12,
+                      background: "var(--jewel-glass-soft)",
+                      border: "1px solid rgba(252, 211, 77, 0.3)",
+                      cursor: "pointer",
+                      display: "grid",
+                      gap: 5,
+                    }}
+                  >
+                    <strong style={{ color: "var(--jewel-gold)", fontSize: 15 }}>
+                      {vi ? "Quét Bảo mật & Lộ Secret →" : "Security & Secret Audit →"}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 13.5 }}>
+                      {vi
+                        ? "Kiểm tra lộ API key/mật khẩu cứng, SQL Injection, XSS, CORS sai kèm cách vá và chẩn đoán AI."
+                        : "Scan for hardcoded secrets, SQLi, command injection, XSS, and CORS risks with AI fix hints."}
+                    </span>
+                  </button>
+                </div>
+              </section>
+            )}
+
             {/* 2. Interactive Discovered Features Table with Clickable Evidence Sources */}
             <section className="jewel-card">
               <div className="jewel-card-head">

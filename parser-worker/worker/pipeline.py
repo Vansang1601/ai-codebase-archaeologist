@@ -13,7 +13,7 @@ from .config import get_settings
 from .git_ops import clone_repository, fetch_and_checkout_branch, list_remote_branches, read_history
 from .scanner import scan_repository
 from .parser import parse_file
-from .dependencies import build_dependencies
+from .dependencies import build_dependencies, parse_ts_aliases
 from .chunking import make_chunks
 from .vectorizer import hash_vector
 from .semantic import embed_batch, model_name, pack
@@ -175,6 +175,7 @@ def run_job(db: Session, job: AnalysisJob):
         update_job(db, job, "parsing", 42, f"Parsing AST & imports for {len(scanned)} files")
         all_symbol_rows = []
         available = set(file_rows)
+        alias_map = parse_ts_aliases(scanned)
         dependency_edges: list[tuple[str, str]] = []
         for f in scanned:
             parsed = parse_file(f.path, f.language, f.content)
@@ -188,7 +189,7 @@ def run_job(db: Session, job: AnalysisJob):
                 row.path = f.path
                 db.add(row)
                 all_symbol_rows.append(row)
-            for target, kind in build_dependencies(f.path, parsed.imports, available):
+            for target, kind in build_dependencies(f.path, parsed.imports, available, alias_map=alias_map):
                 db.add(Dependency(
                     snapshot_id=snapshot.id, source_path=f.path, target_path=target,
                     kind=kind, evidence_type="static", confidence=1.0,
