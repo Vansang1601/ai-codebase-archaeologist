@@ -1,18 +1,29 @@
 "use client";
 
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { EvidenceItem, Repo, SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import Icon from "../Icon";
 import type { OrbState } from "./AIOrb";
-import ChatFace from "./ChatFace";
 import Composer from "./Composer";
 import EvidencePanel from "./EvidencePanel";
 import MessageBubble, { type ChatBubbleMsg } from "./MessageBubble";
 import QuickChips from "./QuickChips";
 
+export interface ChatSessionItem {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatBubbleMsg[];
+}
+
 export default function ChatWindow({
   messages,
+  sessions = [],
+  activeSessionId = "",
+  onSelectSession,
+  onNewSession,
+  onDeleteSession,
   orbState,
   statusText,
   fullscreen,
@@ -33,6 +44,11 @@ export default function ChatWindow({
 }: {
   repo?: Repo | null;
   messages: ChatBubbleMsg[];
+  sessions?: ChatSessionItem[];
+  activeSessionId?: string;
+  onSelectSession?: (id: string) => void;
+  onNewSession?: () => void;
+  onDeleteSession?: (id: string) => void;
   orbState: OrbState;
   statusText: string;
   fullscreen: boolean;
@@ -53,6 +69,7 @@ export default function ChatWindow({
 }) {
   const { locale } = useI18n();
   const vi = locale === "vi";
+  const [showHistory, setShowHistory] = useState(false);
   const subtitle = statusText || (vi ? "Sẵn sàng hỗ trợ" : "Ready to assist");
 
   return (
@@ -85,6 +102,39 @@ export default function ChatWindow({
           <button
             type="button"
             className="chat-icon-btn"
+            onClick={() => setShowHistory((v) => !v)}
+            title={vi ? "Lịch sử đoạn chat" : "Chat history"}
+            aria-label={vi ? "Lịch sử đoạn chat" : "Chat history"}
+            style={{
+              width: "auto",
+              padding: "0 8px",
+              gap: 4,
+              fontSize: 12,
+              background: showHistory ? "rgba(46, 229, 157, 0.18)" : undefined,
+              color: showHistory ? "#2EE59D" : undefined,
+            }}
+          >
+            <Icon name="clock" size={14} />
+            <span>{sessions.length > 0 ? sessions.length : ""}</span>
+          </button>
+          {onNewSession && (
+            <button
+              type="button"
+              className="chat-icon-btn"
+              onClick={() => {
+                onNewSession();
+                setShowHistory(false);
+              }}
+              title={vi ? "Đoạn chat mới" : "New chat"}
+              aria-label={vi ? "Đoạn chat mới" : "New chat"}
+              style={{ width: "auto", padding: "0 8px", fontSize: 12, fontWeight: 600 }}
+            >
+              + {vi ? "Mới" : "New"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="chat-icon-btn"
             onClick={onToggleFullscreen}
             title={fullscreen ? (vi ? "Thu gọn" : "Collapse") : (vi ? "Mở rộng" : "Expand")}
             aria-label={fullscreen ? (vi ? "Thu gọn" : "Collapse") : (vi ? "Mở rộng" : "Expand")}
@@ -111,6 +161,93 @@ export default function ChatWindow({
           </button>
         </div>
       </header>
+
+      {showHistory && (
+        <div
+          style={{
+            padding: "10px 12px",
+            borderBottom: "1px solid rgba(46, 229, 157, 0.18)",
+            background: "rgba(5, 19, 22, 0.92)",
+            maxHeight: 220,
+            overflowY: "auto",
+            display: "grid",
+            gap: 6,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong style={{ fontSize: 12.5, color: "#2EE59D" }}>
+              {vi ? `Lịch sử đoạn chat (${sessions.length})` : `Saved Chats (${sessions.length})`}
+            </strong>
+            <button
+              type="button"
+              className="chat-icon-btn"
+              style={{ width: "auto", padding: "2px 8px", fontSize: 11.5 }}
+              onClick={() => setShowHistory(false)}
+            >
+              {vi ? "Đóng" : "Close"}
+            </button>
+          </div>
+          {sessions.length === 0 ? (
+            <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+              {vi ? "Chưa có đoạn chat nào được lưu." : "No saved conversations yet."}
+            </p>
+          ) : (
+            sessions.map((s) => (
+              <div
+                key={s.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 6,
+                  padding: "6px 9px",
+                  borderRadius: 8,
+                  background: s.id === activeSessionId ? "rgba(46, 229, 157, 0.14)" : "rgba(255,255,255,0.04)",
+                  border: s.id === activeSessionId ? "1px solid rgba(46, 229, 157, 0.45)" : "1px solid rgba(255,255,255,0.07)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSession?.(s.id);
+                    setShowHistory(false);
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "left",
+                    background: "none",
+                    border: "none",
+                    color: "#EAFBF7",
+                    cursor: "pointer",
+                    padding: 0,
+                    display: "grid",
+                    gap: 2,
+                  }}
+                >
+                  <span style={{ fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {s.title}
+                  </span>
+                  <span style={{ fontSize: 11, color: "#8FB8AE" }}>
+                    {s.updatedAt} · {s.messages.length} {vi ? "tin nhắn" : "msgs"}
+                  </span>
+                </button>
+                {onDeleteSession && (
+                  <button
+                    type="button"
+                    className="chat-icon-btn"
+                    style={{ width: 24, height: 24, flexShrink: 0 }}
+                    onClick={() => onDeleteSession(s.id)}
+                    title={vi ? "Xóa đoạn chat này" : "Delete chat"}
+                  >
+                    <Icon name="trash" size={12} />
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       <div className="chat-body-split">
         <div className="chat-main-col">

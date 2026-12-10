@@ -6,7 +6,7 @@ import { useI18n } from "../../../lib/i18n";
 import { messageOf } from "../WorkspaceUI";
 import type { OrbState } from "./AIOrb";
 import ChatFace from "./ChatFace";
-import ChatWindow from "./ChatWindow";
+import ChatWindow, { type ChatSessionItem } from "./ChatWindow";
 import type { ChatBubbleMsg } from "./MessageBubble";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
@@ -33,6 +33,8 @@ export default function ChatWidget({
   const projectKey = repo?.id ?? "general";
 
   const [messages, setMessages] = useState<ChatBubbleMsg[]>([]);
+  const [sessions, setSessions] = useState<ChatSessionItem[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [orbState, setOrbState] = useState<OrbState>("idle");
@@ -43,19 +45,46 @@ export default function ChatWidget({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Tải lịch sử hội thoại từ PostgreSQL + fallback localStorage theo từng dự án
+  // Tải danh sách lịch sử các đoạn chat từ localStorage + PostgreSQL theo từng dự án
   useEffect(() => {
     let alive = true;
-    const storageKey = `archaeologist_chat_${projectKey}`;
+    const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
+    const legacyKey = `archaeologist_chat_${projectKey}`;
+    let loadedSessions: ChatSessionItem[] = [];
     try {
-      const cached = localStorage.getItem(storageKey);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
+      const raw = localStorage.getItem(sessionsKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) loadedSessions = parsed;
+      } else {
+        const legacy = localStorage.getItem(legacyKey);
+        if (legacy) {
+          const parsedLegacy = JSON.parse(legacy);
+          if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+            const firstUser = parsedLegacy.find((m: ChatBubbleMsg) => m.role === "user");
+            loadedSessions = [
+              {
+                id: `sess-${Date.now()}`,
+                title: (firstUser?.content || "Đoạn chat trước").slice(0, 60),
+                updatedAt: new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" }),
+                messages: parsedLegacy,
+              },
+            ];
+          }
         }
       }
     } catch {}
+
+    if (loadedSessions.length > 0) {
+      setSessions(loadedSessions);
+      setActiveSessionId(loadedSessions[0].id);
+      setMessages(loadedSessions[0].messages);
+    } else {
+      const freshId = `sess-${Date.now()}`;
+      setSessions([]);
+      setActiveSessionId(freshId);
+      setMessages([]);
+    }
 
     api
       .chatHistory(projectKey)
@@ -67,7 +96,16 @@ export default function ChatWidget({
           content: m.content,
           evidence: m.evidence || [],
         }));
-        if (dbMsgs.length > 0) {
+        if (dbMsgs.length > 0 && loadedSessions.length === 0) {
+          const firstUser = dbMsgs.find((m) => m.role === "user");
+          const sItem: ChatSessionItem = {
+            id: `db-${projectKey}`,
+            title: (firstUser?.content || "Lịch sử hội thoại").slice(0, 60),
+            updatedAt: new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" }),
+            messages: dbMsgs,
+          };
+          setSessions([sItem]);
+          setActiveSessionId(sItem.id);
           setMessages(dbMsgs);
         }
       })
@@ -75,16 +113,71 @@ export default function ChatWidget({
     return () => {
       alive = false;
     };
-  }, [projectKey]);
+  }, [projectKey, locale]);
 
   useEffect(() => {
-    const storageKey = `archaeologist_chat_${projectKey}`;
-    try {
-      if (messages.length > 0) {
-        localStorage.setItem(storageKey, JSON.stringify(messages.slice(-40)));
-      }
-    } catch {}
-  }, [messages, projectKey]);
+    if (!activeSessionId || messages.length === 0) return;
+    const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
+    const firstUser = messages.find((m) => m.role === "user");
+    const title = (firstUser?.content || (locale === "vi" ? "Đoạn chat mới" : "New chat")).slice(0, 64);
+    const nowStr = new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" });
+    setSessions((prev) => {
+      const idx = prev.findIndex((s) => s.id === activeSessionId);
+      const updatedItem: ChatSessionItem = {
+        id: activeSessionId,
+        title,
+        updatedAt: nowStr,
+        messages: messages.slice(-40),
+      };
+      const next = idx >= 0 ? [updatedItem, ...prev.filter((s) => s.id !== activeSessionId)] : [updatedItem, ...prev];
+      const trimmed = next.slice(0, 20);
+      try {
+        localStorage.setItem(sessionsKey, JSON.stringify(trimmed));
+      } catch {}
+      return trimmed;
+    });
+  }, [messages, activeSessionId, projectKey, locale]);
+
+  const handleNewSession = useCallback(() => {
+    if (busy) return;
+    const freshId = `sess-${Date.now()}`;
+    setActiveSessionId(freshId);
+    setMessages([]);
+    setQuestion("");
+  }, [busy]);
+
+  const handleSelectSession = useCallback(
+    (sid: string) => {
+      const found = sessions.find((s) => s.id === sid);
+      if (!found) return;
+      setActiveSessionId(found.id);
+      setMessages(found.messages);
+    },
+    [sessions]
+  );
+
+  const handleDeleteSession = useCallback(
+    (sid: string) => {
+      const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== sid);
+        try {
+          localStorage.setItem(sessionsKey, JSON.stringify(next));
+        } catch {}
+        if (sid === activeSessionId) {
+          if (next.length > 0) {
+            setActiveSessionId(next[0].id);
+            setMessages(next[0].messages);
+          } else {
+            setActiveSessionId(`sess-${Date.now()}`);
+            setMessages([]);
+          }
+        }
+        return next;
+      });
+    },
+    [activeSessionId, projectKey]
+  );
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
@@ -314,6 +407,11 @@ export default function ChatWidget({
     <ChatWindow
       repo={repo}
       messages={messages}
+      sessions={sessions}
+      activeSessionId={activeSessionId}
+      onSelectSession={handleSelectSession}
+      onNewSession={handleNewSession}
+      onDeleteSession={handleDeleteSession}
       orbState={orbState}
       statusText={statusText}
       fullscreen={fullscreen}

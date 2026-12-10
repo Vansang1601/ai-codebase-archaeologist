@@ -79,11 +79,10 @@ class OpenAICompatibleClient(LLMClient):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> str | Iterator[str]:
-        is_local_ollama = "11434" in self.base_url or "ollama" in self.base_url.lower()
         is_qwen3 = any(k in self.model.lower() for k in ("qwen3", "archaeologist"))
         prepared_messages = [dict(m) for m in messages]
         if is_qwen3 and prepared_messages:
-            # Disable Qwen3 internal <think> chain-of-thought for 3-5x faster direct answers
+            # Disable Qwen3 internal <think> chain-of-thought cleanly via /no_think (100% OpenAI-schema safe)
             last_user = next((m for m in reversed(prepared_messages) if m.get("role") == "user"), None)
             if last_user and "/no_think" not in (last_user.get("content") or ""):
                 last_user["content"] = f"{last_user['content']}\n/no_think"
@@ -95,9 +94,6 @@ class OpenAICompatibleClient(LLMClient):
             "max_tokens": self.max_tokens if max_tokens is None else max_tokens,
             "stream": stream,
         }
-        if is_local_ollama:
-            payload["think"] = False
-            payload["keep_alive"] = "30m"
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         sem = _get_semaphore()
 

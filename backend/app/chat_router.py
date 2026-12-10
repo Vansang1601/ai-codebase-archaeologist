@@ -161,7 +161,7 @@ def chat_endpoint(
     messages: list[dict[str, str]] = []
 
     if intent == "project" and repo and snapshot:
-        _snap, scored = retrieve(db, repo.id, payload.message, top_k=6, snapshot=snapshot)
+        _snap, scored = retrieve(db, repo.id, payload.message, top_k=4, snapshot=snapshot)
         scored = [x for x in scored if x.score >= get_settings().min_evidence_score]
         if not scored:
             reply = "Chưa đủ bằng chứng từ snapshot hiện tại để trả lời. Hãy nêu tên tệp, hàm hoặc module cụ thể."
@@ -192,7 +192,7 @@ def chat_endpoint(
             evidence_items.append(ev)
             context_blocks.append(
                 f"[E{idx}] path={c.path} lines={c.line_start}-{c.line_end}\n"
-                f"--- BEGIN UNTRUSTED EVIDENCE ---\n{c.content}\n--- END UNTRUSTED EVIDENCE ---"
+                f"--- BEGIN UNTRUSTED EVIDENCE ---\n{(c.content or '')[:900]}\n--- END UNTRUSTED EVIDENCE ---"
             )
 
         sys_prompt = load_prompt("project_expert") or "Bạn là chuyên gia phân tích mã nguồn."
