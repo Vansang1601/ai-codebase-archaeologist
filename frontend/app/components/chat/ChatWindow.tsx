@@ -63,14 +63,15 @@ export default function ChatWindow({
     >
       <header className="chat-header">
         <span className={`chat-avatar${orbState === "idle" ? "" : " is-live"}`}>
-          <span
-            aria-hidden="true"
+          <img
+            src="/ai-assistant-3d.jpg"
+            alt="AI Assistant"
             style={{
-              width: 10,
-              height: 10,
+              width: 32,
+              height: 32,
               borderRadius: "50%",
-              background: "var(--jewel-mint, #2EE59D)",
-              display: "inline-block",
+              objectFit: "cover",
+              border: "1.5px solid rgba(46, 229, 157, 0.5)",
               flexShrink: 0,
             }}
           />

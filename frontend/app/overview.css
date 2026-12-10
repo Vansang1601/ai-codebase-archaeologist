@@ -256,18 +256,18 @@
   padding: clamp(24px, 4vw, 42px);
   background-color: #F4FAF8;
   background-image:
-    linear-gradient(180deg, rgba(244, 250, 248, 0.08) 0%, rgba(244, 250, 248, 0.68) 46%, rgba(244, 250, 248, 0.96) 72%),
-    url("/archaeologist-ui/hero-light.webp?v=jewel1");
+    linear-gradient(180deg, rgba(244, 250, 248, 0.14) 0%, rgba(244, 250, 248, 0.72) 48%, rgba(244, 250, 248, 0.96) 74%),
+    url("/overview-hero-3d.jpg?v=1");
   background-size: cover;
-  background-position: 92% 16%;
+  background-position: right center;
   color: #0F172A;
   overflow: hidden;
 }
 :root.dark .login-tech-panel {
   background-color: #061418;
   background-image:
-    linear-gradient(180deg, rgba(6, 20, 24, 0.14) 0%, rgba(6, 20, 24, 0.72) 46%, rgba(6, 20, 24, 0.96) 72%),
-    url("/archaeologist-ui/hero-dark.webp?v=jewel1");
+    linear-gradient(180deg, rgba(6, 20, 24, 0.18) 0%, rgba(6, 20, 24, 0.74) 48%, rgba(6, 20, 24, 0.96) 74%),
+    url("/overview-hero-3d.jpg?v=1");
   color: #F2FDFB;
 }
 .login-tech-spacer { min-height: 180px; }

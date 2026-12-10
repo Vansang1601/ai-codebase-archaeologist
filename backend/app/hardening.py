@@ -10,9 +10,9 @@ from fastapi import HTTPException
 from .auth import require_repo_access, require_job_access, get_user_tenant_id
 
 from .access_policy import PUBLIC_TENANTS, guest_repo_allowed, owned
-MAX_ZIP_BYTES=25*1024*1024
-MAX_EXPANDED_BYTES=64*1024*1024
-MAX_ARCHIVE_ENTRIES=10000
+MAX_ZIP_BYTES=100*1024*1024
+MAX_EXPANDED_BYTES=250*1024*1024
+MAX_ARCHIVE_ENTRIES=25000
 
 CURRENT_SHARE_TOKEN: ContextVar[str] = ContextVar("current_share_token", default="")
 
@@ -63,7 +63,7 @@ def allowed_llm_config(user,base_url):
 async def read_upload(request):
     data=bytearray()
     async for part in request.stream():
-        if len(data)+len(part)>MAX_ZIP_BYTES: raise HTTPException(413,'ZIP upload exceeds 25 MiB')
+        if len(data)+len(part)>MAX_ZIP_BYTES: raise HTTPException(413,'ZIP upload exceeds 100 MiB')
         data.extend(part)
     return bytes(data)
 
@@ -85,7 +85,7 @@ def safe_zip_path(info):
 def check_archive(zf):
     infos=zf.infolist()
     if len(infos)>MAX_ARCHIVE_ENTRIES or sum(i.file_size for i in infos)>MAX_EXPANDED_BYTES:
-        raise HTTPException(413,'Expanded ZIP exceeds 64 MiB or 10,000 entries')
+        raise HTTPException(413,'Expanded ZIP exceeds 250 MiB or 25,000 entries')
     seen=set()
     for info in infos:
         path=safe_zip_path(info)

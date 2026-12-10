@@ -83,11 +83,11 @@ export default function HomeHero() {
         setError(vi ? "Vui lòng chọn tệp .zip trước khi phân tích." : "Please select a .zip archive first.");
         return;
       }
-      if (zipFile.size > 24 * 1024 * 1024) {
+      if (zipFile.size > 100 * 1024 * 1024) {
         setError(
           vi
-            ? "Tệp .zip vượt quá giới hạn 24 MB. Hãy xóa thư mục node_modules/.git/.venv trước khi nén."
-            : "Archive exceeds 24 MB limit. Remove node_modules/.git/.venv before zipping."
+            ? "Tệp .zip vượt quá giới hạn 100 MB. Hãy xóa thư mục node_modules/.git/.venv/bin/obj trước khi nén."
+            : "Archive exceeds 100 MB limit. Remove node_modules/.git/.venv/bin/obj before zipping."
         );
         return;
       }
@@ -126,8 +126,8 @@ export default function HomeHero() {
       try {
         const entries = [];
         let totalBytes = 0;
-        const maxPayloadBytes = 18 * 1024 * 1024;
-        for (const f of folderFiles.slice(0, 800)) {
+        const maxPayloadBytes = 80 * 1024 * 1024;
+        for (const f of folderFiles.slice(0, 2000)) {
           if (totalBytes + f.size > maxPayloadBytes) break;
           const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
           const buf = new Uint8Array(await f.arrayBuffer());

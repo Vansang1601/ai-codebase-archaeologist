@@ -267,20 +267,24 @@ export default function ChatWidget({
         type="button"
         className="chat-orb-trigger"
         onClick={() => onToggle(true)}
-        aria-label={locale === "vi" ? "Mở khung Hỏi đáp mã nguồn" : "Open Codebase Q&A"}
-        title={locale === "vi" ? "Hỏi đáp mã nguồn" : "Codebase Q&A"}
+        aria-label={locale === "vi" ? "Mở trợ lý AI Codebase" : "Open AI Codebase Assistant"}
+        title={locale === "vi" ? "Trợ lý AI Codebase" : "AI Codebase Assistant"}
         style={{
-          width: "auto",
-          height: 44,
-          padding: "0 18px",
-          borderRadius: 999,
-          fontSize: 14,
-          fontWeight: 600,
-          letterSpacing: "0.01em",
-          color: "#F2FDFB",
+          width: 60,
+          height: 60,
+          padding: 0,
+          borderRadius: "50%",
+          overflow: "hidden",
+          border: "2px solid rgba(46, 229, 157, 0.58)",
+          boxShadow: "0 10px 28px rgba(4, 18, 20, 0.65), 0 0 22px rgba(46, 229, 157, 0.34)",
+          background: "#061418",
         }}
       >
-        <span>{locale === "vi" ? "Hỏi đáp" : "Q&A"}</span>
+        <img
+          src="/ai-assistant-3d.jpg"
+          alt={locale === "vi" ? "Trợ lý AI" : "AI Assistant"}
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scale(1.12)" }}
+        />
       </button>
     );
   }
