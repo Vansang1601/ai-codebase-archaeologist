@@ -35,6 +35,13 @@ TASK_VI = {
     "insufficient_evidence": "Từ chối khi thiếu bằng chứng",
 }
 
+SOURCE_MODE_VI = {
+    "github_with_readme": "GitHub / Kho có README",
+    "zip_or_folder_no_readme": "ZIP / Thư mục KHÔNG có README",
+    "inline_snippet": "Đoạn mã dán trực tiếp (Inline)",
+    "code_and_dependency": "Liên kết mã nguồn & Phụ thuộc",
+}
+
 PROJ_STACK = {
     "AI-Codebase-Archaeologist": "Next.js (TS/React) + FastAPI (Python) + PostgreSQL + Docker",
     "Flask": "Python (WSGI Web Framework)",
@@ -244,24 +251,25 @@ def build_interactive_html(out_path: Path, items_for_ui: list[dict], stats: dict
 <body>
 <header>
   <h1>Bộ Dữ Liệu Huấn Luyện QLoRA — AI Codebase Archaeologist</h1>
-  <p>Toàn diện 9 chức năng Web · {stats['total_reviewed']} mẫu đã rà soát &amp; xác minh bằng chứng trên {len(stats['projects'])} kho mã thật · Chống rò rỉ dữ liệu 100% (Train {stats['splits']['train']} / Validation {stats['splits']['validation']} / Test {stats['splits']['test']})</p>
+  <p>Huấn luyện kỹ năng đọc-suy luận tổng quát cho <strong>MỌI nguồn đầu vào mới</strong> (GitHub URL, ZIP/thư mục không README, đoạn code dán trực tiếp) · {stats['total_reviewed']} mẫu trên {len(stats['projects'])} kho · <strong>Test = 100% kho lạ chưa từng thấy khi train ({", ".join(stats.get("test_unseen_projects", []))})</strong></p>
 </header>
 <div class="wrap">
   <div class="kpis">
-    <div class="kpi"><div class="num">{stats['total_reviewed']}</div><div class="lbl">Tổng mẫu đã duyệt (reviewed: true)</div></div>
-    <div class="kpi"><div class="num">{len(stats['projects'])}</div><div class="lbl">Kho mã nguồn thật đa ngôn ngữ</div></div>
-    <div class="kpi"><div class="num">{len(stats['task_types'])}</div><div class="lbl">Nhóm tác vụ phủ toàn bộ Web</div></div>
-    <div class="kpi"><div class="num">{stats['splits']['train']} / {stats['splits']['validation']} / {stats['splits']['test']}</div><div class="lbl">Chia tập Train / Val / Test</div></div>
+    <div class="kpi"><div class="num">{stats['total_reviewed']}</div><div class="lbl">Tổng mẫu đã duyệt (9 tác vụ Web)</div></div>
+    <div class="kpi"><div class="num">4 kiểu</div><div class="lbl">Nguồn vào: GitHub · ZIP không README · Inline · Luồng</div></div>
+    <div class="kpi"><div class="num">{stats['splits']['train']} / {stats['splits']['validation']}</div><div class="lbl">Train / Val (5 kho · 0% trùng file)</div></div>
+    <div class="kpi"><div class="num">{stats['splits']['test']}</div><div class="lbl">Test 100% kho lạ ({", ".join(stats.get("test_unseen_projects", []))})</div></div>
   </div>
 
   <div class="toolbar">
     <select id="fProj"><option value="">Tất cả dự án ({len(stats['projects'])})</option></select>
+    <select id="fMode"><option value="">Tất cả kiểu nguồn vào (4)</option></select>
     <select id="fTask"><option value="">Tất cả tác vụ Web ({len(stats['task_types'])})</option></select>
     <select id="fSplit">
       <option value="">Tất cả tập (Train/Val/Test)</option>
       <option value="train">Train ({stats['splits']['train']})</option>
       <option value="validation">Validation ({stats['splits']['validation']})</option>
-      <option value="test">Test ({stats['splits']['test']})</option>
+      <option value="test">Test kho lạ ({stats['splits']['test']})</option>
     </select>
     <select id="fLang"><option value="">Tất cả ngôn ngữ</option></select>
     <input id="fSearch" type="search" placeholder="Tìm theo từ khóa, tên tệp, câu hỏi, đáp án..." />
@@ -292,15 +300,17 @@ function initFilters() {{
     vals.forEach(v => {{ const o = document.createElement("option"); o.value = v; o.textContent = v; el.appendChild(o); }});
   }};
   addOpts("fProj", uniq(ITEMS.map(x => x.project)));
+  addOpts("fMode", uniq(ITEMS.map(x => x.mode_label)));
   addOpts("fTask", uniq(ITEMS.map(x => x.task_label)));
   addOpts("fLang", uniq(ITEMS.map(x => x.lang)));
-  ["fProj","fTask","fSplit","fLang","fSearch"].forEach(id => {{
+  ["fProj","fMode","fTask","fSplit","fLang","fSearch"].forEach(id => {{
     document.getElementById(id).addEventListener("input", () => {{ page = 1; render(); }});
   }});
 }}
 
 function render() {{
   const p = document.getElementById("fProj").value;
+  const md = document.getElementById("fMode").value;
   const t = document.getElementById("fTask").value;
   const sp = document.getElementById("fSplit").value;
   const lg = document.getElementById("fLang").value;
@@ -308,10 +318,11 @@ function render() {{
 
   const filtered = ITEMS.filter(x =>
     (!p || x.project === p) &&
+    (!md || x.mode_label === md) &&
     (!t || x.task_label === t) &&
     (!sp || x.split === sp) &&
     (!lg || x.lang === lg) &&
-    (!q || (x.q + " " + x.a + " " + x.e1_path + " " + x.e2_path + " " + x.project).toLowerCase().includes(q))
+    (!q || (x.q + " " + x.a + " " + x.e1_path + " " + x.e2_path + " " + x.project + " " + x.mode_label).toLowerCase().includes(q))
   );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -327,6 +338,7 @@ function render() {{
         <strong>#${{x.stt}}</strong>
         <span class="pill p-proj">${{esc(x.project)}}</span>
         <span class="pill p-task">${{esc(x.task_label)}}</span>
+        <span class="pill p-lang">${{esc(x.mode_label)}}</span>
         <span class="pill p-lang">${{esc(x.lang)}}</span>
         <span class="pill p-split">${{esc(x.split)}}</span>
         <span style="font-size:12px;color:#5a756f;margin-left:auto">SHA: <code>${{esc(x.sha)}}</code> · reviewed: true</span>
@@ -418,6 +430,7 @@ def main():
                 "project": proj,
                 "task": task,
                 "task_label": TASK_VI.get(task, task),
+                "mode_label": SOURCE_MODE_VI.get(r.get("source_mode", "github_with_readme"), r.get("source_mode", "")),
                 "lang": lang,
                 "sha": (r.get("commit_sha") or "")[:10],
                 "q": r["instruction"],
@@ -432,11 +445,16 @@ def main():
 
     # Summary sheet for native Excel workbook
     summary_rows: list[list[object]] = [
-        ["Hạng mục thống kê", "Chi tiết / Công nghệ", "Tổng mẫu", "Train", "Validation", "Test"],
-        ["TỔNG BỘ DỮ LIỆU HUẤN LUYỆN", "7 kho mã thật · 9 tác vụ toàn Web · 0% rò rỉ tệp", len(reviewed), len(train_rows), len(val_rows), len(test_rows)],
+        ["Hạng mục thống kê", "Chi tiết / Công nghệ", "Tổng mẫu", "Train", "Validation", "Test (100% kho lạ)"],
+        ["TỔNG BỘ DỮ LIỆU TỔNG QUÁT TOÀN WEB", "Leave-2-Repos-Out: Test = 2048 + RealWorld (chưa từng xuất hiện khi train)", len(reviewed), len(train_rows), len(val_rows), len(test_rows)],
         ["", "", "", "", "", ""],
-        ["PHÂN BỐ THEO DỰ ÁN", "Ngôn ngữ / Stack", "Tổng", "Train", "Validation", "Test"],
+        ["PHÂN BỐ THEO 4 KIỂU NGUỒN ĐẦU VÀO", "Mã nguồn vào (source_mode)", "Số mẫu", "", "", ""],
     ]
+    mode_counts = Counter(r.get("source_mode", "github_with_readme") for r in reviewed)
+    for mk, mc in mode_counts.most_common():
+        summary_rows.append([SOURCE_MODE_VI.get(mk, mk), mk, mc, "", "", ""])
+    summary_rows.append(["", "", "", "", "", ""])
+    summary_rows.append(["PHÂN BỐ THEO 7 KHO MÃ NGUỒN", "Ngôn ngữ / Stack", "Tổng", "Train", "Validation", "Test (Kho lạ)"])
     for p, c in proj_counts.most_common():
         summary_rows.append([p, PROJ_STACK.get(p, "—"), c, split_proj[(p, "train")], split_proj[(p, "validation")], split_proj[(p, "test")]])
     summary_rows.append(["", "", "", "", "", ""])
