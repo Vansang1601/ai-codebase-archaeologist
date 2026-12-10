@@ -1,37 +1,48 @@
 {
   "total_reviewed": 339,
+  "split_protocol": "Leave-2-Repositories-Out (Test = 100% Unseen Repos: 2048 + RealWorld; Train/Val = 0% file overlap across 5 repos)",
   "repositories": {
     "https://github.com/Vansang1601/ai-codebase-archaeologist": 103,
-    "https://github.com/gabrielecirulli/2048": 37,
-    "https://github.com/gothinkster/realworld": 21,
+    "https://github.com/gabrielecirulli/2048": 35,
+    "https://github.com/gothinkster/realworld": 23,
     "https://github.com/local-study/acnpm-repairflow": 26,
     "https://github.com/local-study/web-quan-li-tiem-banh": 18,
     "https://github.com/pallets/click": 65,
     "https://github.com/pallets/flask": 69
   },
   "projects": {
-    "2048": 37,
+    "2048": 35,
     "AI-Codebase-Archaeologist": 103,
     "Click": 65,
     "Flask": 69,
-    "RealWorld": 21,
+    "RealWorld": 23,
     "RepairFlowAI": 26,
     "WebQuanLiTiemBanh": 18
   },
   "task_types": {
     "code_and_description": 140,
-    "docs_drift": 13,
-    "flow_explain": 26,
-    "impact_analysis": 39,
-    "inline_code_explain": 25,
+    "docs_drift": 12,
+    "flow_explain": 25,
+    "impact_analysis": 44,
+    "inline_code_explain": 21,
     "insufficient_evidence": 19,
     "overview_summary": 20,
     "schema_erd": 40,
-    "security_audit": 17
+    "security_audit": 18
+  },
+  "source_modes": {
+    "code_and_dependency": 69,
+    "github_with_readme": 189,
+    "inline_snippet": 21,
+    "zip_or_folder_no_readme": 60
   },
   "splits": {
-    "train": 228,
-    "validation": 58,
-    "test": 53
-  }
+    "train": 229,
+    "validation": 52,
+    "test": 58
+  },
+  "test_unseen_projects": [
+    "2048",
+    "RealWorld"
+  ]
 }
