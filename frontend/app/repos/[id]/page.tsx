@@ -11,13 +11,13 @@ import ProjectSummary from "../../components/ProjectSummary";
 import Icon, { type IconName } from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
 import FeatureEvidencePanel from "../../components/FeatureEvidencePanel";
-import DiscoveryStudio from "../../components/DiscoveryStudio";
+import ErdStudio from "../../components/ErdStudio";
 import EssentialToolkitPanel from "../../components/EssentialToolkitPanel";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf } from "../../components/WorkspaceUI";
 
-type MainTab = "overview" | "toolkit" | "features" | "code" | "ai";
-type CodeSubTab = "ide" | "graph" | "contributors" | "discovery";
+type MainTab = "overview" | "features" | "erd" | "toolkit" | "code" | "ai";
+type CodeSubTab = "ide" | "graph" | "contributors";
 
 const ANALYSIS_STAGES = [
   { key: "cloning", en: "Clone & Fetch", vi: "Tải mã nguồn", tier: 0 },
@@ -63,8 +63,10 @@ function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab; to
     case "dependencies":
     case "graph":
       return { main: "code", sub: "graph" };
+    case "erd":
+    case "schema":
     case "discovery":
-      return { main: "code", sub: "discovery" };
+      return { main: "erd", sub: "ide" };
     case "ai":
     case "ask":
       return { main: "ai", sub: "ide" };
@@ -185,8 +187,9 @@ function Workspace({ id }: { id: string }) {
 
   const navItems: Array<{ id: MainTab; label: string; icon: IconName }> = [
     { id: "overview", label: vi ? "Tổng quan" : "Overview", icon: "overview" },
-    { id: "toolkit", label: vi ? "Tiếp quản & Bảo mật" : "Onboarding & Security", icon: "shield" },
     { id: "features", label: vi ? "Chức năng & Luồng" : "Features & Flows", icon: "layers" },
+    { id: "erd", label: vi ? "Lược đồ Dữ liệu (ERD)" : "Database ERD", icon: "graph" },
+    { id: "toolkit", label: vi ? "Tiếp quản & Bảo mật" : "Onboarding & Security", icon: "shield" },
     { id: "code", label: vi ? "Mã nguồn & lịch sử" : "Code & History", icon: "code" },
     { id: "ai", label: vi ? "Nghiên cứu & Giải mã" : "Comprehension Lab", icon: "inspect" },
   ];
@@ -781,6 +784,10 @@ function Workspace({ id }: { id: string }) {
                 <FeatureEvidencePanel key={repo.snapshot.id} repo={repo} onOpen={openSource} />
               )}
 
+              {tab === "erd" && (
+                <ErdStudio key={repo.snapshot.id} repo={repo} onOpen={openSource} />
+              )}
+
               {tab === "code" && (
                 <div>
                   <div className="jewel-subtabs" role="tablist" aria-label={vi ? "Chế độ mã nguồn" : "Code views"}>
@@ -807,14 +814,6 @@ function Workspace({ id }: { id: string }) {
                       onClick={() => setCodeSubtab("contributors")}
                     >
                       {vi ? "Đóng góp Tác giả" : "Contributors"}
-                    </button>
-                    <button
-                      type="button"
-                      className="jewel-subtab"
-                      aria-pressed={codeSubtab === "discovery"}
-                      onClick={() => setCodeSubtab("discovery")}
-                    >
-                      {vi ? "Kiểm định & Thử nghiệm" : "Change Lab & Quality"}
                     </button>
                   </div>
 
@@ -861,29 +860,12 @@ function Workspace({ id }: { id: string }) {
 
                   {codeSubtab === "graph" && <Graph key={repo.snapshot.id} repo={repo} onOpen={openSource} />}
                   {codeSubtab === "contributors" && <Contributors key={repo.snapshot.id} repo={repo} />}
-                  {codeSubtab === "discovery" && <DiscoveryStudio key={repo.snapshot.id} repo={repo} onOpen={openSource} />}
                 </div>
               )}
 
               {/* Keep AI Ask mounted so inspection answers & citations persist across tab jumps */}
               <div hidden={tab !== "ai"}>
                 <div className="jewel-overview-stack">
-                  <section className="jewel-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-                    <div>
-                      <strong style={{ fontSize: 16, display: "block", marginBottom: 3 }}>
-                        {vi ? "Muốn chấm điểm kiến trúc (0–100), soi điểm nóng hay so sánh nhiều dự án?" : "Want 0–100 Architecture Scoring, Hotspots & Cross-Repo Benchmarks?"}
-                      </strong>
-                      <span className="muted" style={{ fontSize: 14 }}>
-                        {vi
-                          ? "Mục này dùng để Hỏi đáp & Giám định trực tiếp trên dự án đang mở. Hãy sang Trung tâm Nghiên cứu AI để chạy kiểm toán định lượng và phòng thí nghiệm QLoRA."
-                          : "This tab runs grounded Q&A on the active repo. Visit the AI Research Center for deep scoring, cross-repo comparison, and QLoRA training."}
-                      </span>
-                    </div>
-                    <Link href="/research" className="jewel-cta-btn jewel-scan-cta">
-                      <Icon name="audit" size={15} />
-                      {vi ? "Mở Trung tâm Nghiên cứu AI →" : "Open AI Research Center →"}
-                    </Link>
-                  </section>
                   <Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} />
                 </div>
               </div>

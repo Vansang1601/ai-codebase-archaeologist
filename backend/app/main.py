@@ -3141,3 +3141,33 @@ def get_repo_coverage(
         except Exception:
             skipped = {}
     return build_coverage_report(files, deps, skipped, snap.commit_sha, lang=lang)
+
+
+@app.get("/api/repos/{repo_id}/erd")
+def get_repo_erd(
+    repo_id: str,
+    lang: str = Query(default="vi"),
+    commit_sha: str | None = None,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Extract database tables, columns, PK/FK relations, and Mermaid erDiagram directly from source files."""
+    from .erd_extractor import extract_erd_from_files
+
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snap = _read_snapshot(db, repo_id, commit_sha)
+    files = list(
+        db.scalars(
+            select(CodeFile)
+            .where(CodeFile.snapshot_id == snap.id)
+            .order_by(CodeFile.path)
+            .limit(1200)
+        ).all()
+    )
+    payload = extract_erd_from_files(files, lang=lang)
+    payload["commit_sha"] = snap.commit_sha
+    return payload
+

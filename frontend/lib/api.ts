@@ -965,6 +965,10 @@ export const api = {
     request<CoveragePack>(
       `/api/repos/${encodeURIComponent(id)}/coverage?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
     ),
+  erd: (id: string, lang = "vi", sha?: string) =>
+    request<ErdPack>(
+      `/api/repos/${encodeURIComponent(id)}/erd?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
+    ),
   featureEvidence: (id: string, sha: string) =>
     request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
   llmHealth: () =>
@@ -976,5 +980,52 @@ export const api = {
   deleteNote: (id: string, noteId: string) =>
     request<{ status: string; id: string }>(`/api/repos/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, { method: "DELETE" }),
 };
+
+export interface ErdColumn {
+  name: string;
+  type: string;
+  is_pk: boolean;
+  is_fk: boolean;
+  fk_target?: string;
+  nullable?: boolean;
+}
+
+export interface ErdTable {
+  id: string;
+  name: string;
+  group: "auth" | "core" | "transaction" | "system" | string;
+  group_label: string;
+  source_kind: string;
+  path: string;
+  line_start: number;
+  columns: ErdColumn[];
+  degree: number;
+}
+
+export interface ErdRelation {
+  id: string;
+  from_table: string;
+  from_column: string;
+  to_table: string;
+  to_column: string;
+  cardinality: string;
+  path: string;
+  line_start: number;
+}
+
+export interface ErdPack {
+  commit_sha: string;
+  has_schema: boolean;
+  tables: ErdTable[];
+  relations: ErdRelation[];
+  mermaid: string;
+  stats: {
+    table_count: number;
+    relation_count: number;
+    source_kinds: string[];
+    isolated_tables: number;
+  };
+  notice: string;
+}
 
 export type FeatureEvidence = Awaited<ReturnType<typeof api.featureEvidence>>;
