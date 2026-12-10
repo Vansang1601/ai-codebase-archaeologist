@@ -127,11 +127,12 @@ def main():
         ),
         device_map={"": 0},
     )
-    model = prepare_model_for_kbit_training(model)
+    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     model = get_peft_model(
         model,
         LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM"),
     )
+    model.enable_input_require_grads()
     model.config.use_cache = False
 
     def collate(rows):
@@ -157,6 +158,7 @@ def main():
         bf16=dtype == torch.bfloat16,
         fp16=dtype == torch.float16,
         gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
         report_to=[],
         seed=a.seed,
     )
