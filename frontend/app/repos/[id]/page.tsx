@@ -514,7 +514,7 @@ function Workspace({ id }: { id: string }) {
                 </button>
               ) : null}
 
-              {!repo.is_shared_view && (
+              {!repo.is_shared_view && repo.canonical_url?.startsWith("http") && (
                 <button type="button" className="jewel-ghost-btn" disabled={busy} onClick={sync}>
                   <Icon name="refresh" size={14} />
                   {busy ? t.btnResyncing : t.btnResync}

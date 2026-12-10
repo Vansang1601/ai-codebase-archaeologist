@@ -8,9 +8,9 @@ export default function ArchitectureFigure({ locale }: { locale: Locale }) {
     <figure className="architecture-figure architecture-figure-cropped">
       <div className="architecture-crop-box">
         <Image
-          src="/archaeologist-ui/hero-light.webp?v=4k2"
-          width={4096}
-          height={2304}
+          src="/analysis-pipeline-3d.jpg?v=1"
+          width={1200}
+          height={900}
           priority
           unoptimized
           className="arc-art-light"
@@ -18,9 +18,9 @@ export default function ArchitectureFigure({ locale }: { locale: Locale }) {
           sizes="(max-width: 850px) 94vw, 560px"
         />
         <Image
-          src="/archaeologist-ui/hero-dark.webp?v=4k2"
-          width={4096}
-          height={2304}
+          src="/analysis-pipeline-3d.jpg?v=1"
+          width={1200}
+          height={900}
           priority
           unoptimized
           className="arc-art-dark"
