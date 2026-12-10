@@ -1345,3 +1345,37 @@ h1, h2, h3, h4 {
 .lib-card .lib-meta {
   font-size: 14px !important;
 }
+
+/* Global Vietnamese typography polish & overflow protection across all pages */
+html,
+body,
+button,
+input,
+select,
+textarea,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+code,
+pre,
+kbd,
+samp {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+}
+.jewel-overview-stack,
+.jewel-card,
+.panel,
+.jewel-hero-card,
+.jewel-hero-main,
+.jewel-hero-copy {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+.jewel-card {
+  overflow-x: hidden;
+}

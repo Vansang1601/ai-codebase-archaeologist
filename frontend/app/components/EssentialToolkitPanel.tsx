@@ -358,7 +358,7 @@ export default function EssentialToolkitPanel({
                 disabled={onboardAiBusy}
                 onClick={runOnboardingAi}
               >
-                {onboardAiBusy ? <span className="spinner" /> : <Icon name="sparkles" size={15} />}
+                {onboardAiBusy ? <span className="spinner" /> : <Icon name="inspect" size={15} />}
                 {onboardAiBusy
                   ? vi
                     ? "AI đang tổng hợp..."
@@ -773,7 +773,7 @@ export default function EssentialToolkitPanel({
                           disabled={!!secAiBusyId}
                           onClick={() => void runSecurityAi(fd)}
                         >
-                          {aiLoading ? <span className="spinner" /> : <Icon name="sparkles" size={14} />}
+                          {aiLoading ? <span className="spinner" /> : <Icon name="inspect" size={14} />}
                           {aiLoading
                             ? vi
                               ? "Đang phân tích..."

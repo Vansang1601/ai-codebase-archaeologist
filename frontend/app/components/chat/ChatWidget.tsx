@@ -267,10 +267,20 @@ export default function ChatWidget({
         type="button"
         className="chat-orb-trigger"
         onClick={() => onToggle(true)}
-        aria-label="Mở AI Codebase Chatbox"
-        title="AI Codebase Chatbox"
+        aria-label={locale === "vi" ? "Mở khung Hỏi đáp mã nguồn" : "Open Codebase Q&A"}
+        title={locale === "vi" ? "Hỏi đáp mã nguồn" : "Codebase Q&A"}
+        style={{
+          width: "auto",
+          height: 44,
+          padding: "0 18px",
+          borderRadius: 999,
+          fontSize: 14,
+          fontWeight: 600,
+          letterSpacing: "0.01em",
+          color: "#F2FDFB",
+        }}
       >
-        <ChatFace size={38} />
+        <span>{locale === "vi" ? "Hỏi đáp" : "Q&A"}</span>
       </button>
     );
   }

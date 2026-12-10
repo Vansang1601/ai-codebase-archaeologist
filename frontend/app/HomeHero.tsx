@@ -252,7 +252,7 @@ export default function HomeHero() {
     },
     {
       num: "03",
-      icon: "sparkles" as const,
+      icon: "inspect" as const,
       title: vi ? "Giải thích chi tiết cả khi thiếu README" : "Deep Synthesis Even Without README",
       desc: vi
         ? "Tóm tắt mục tiêu dự án bằng tiếng Việt, liệt kê chức năng chính, luồng thực thi và lịch sử tác giả."

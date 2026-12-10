@@ -63,7 +63,17 @@ export default function ChatWindow({
     >
       <header className="chat-header">
         <span className={`chat-avatar${orbState === "idle" ? "" : " is-live"}`}>
-          <ChatFace size={26} />
+          <span
+            aria-hidden="true"
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: "50%",
+              background: "var(--jewel-mint, #2EE59D)",
+              display: "inline-block",
+              flexShrink: 0,
+            }}
+          />
         </span>
         <div className="chat-header-info">
           <h3 className="chat-header-title">{vi ? "Trợ lý Archaeologist" : "Archaeologist Assistant"}</h3>

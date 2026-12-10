@@ -188,7 +188,7 @@ function Workspace({ id }: { id: string }) {
     { id: "toolkit", label: vi ? "Tiếp quản & Bảo mật" : "Onboarding & Security", icon: "shield" },
     { id: "features", label: vi ? "Chức năng & Luồng" : "Features & Flows", icon: "layers" },
     { id: "code", label: vi ? "Mã nguồn & lịch sử" : "Code & History", icon: "code" },
-    { id: "ai", label: vi ? "Hỏi đáp & Giám định AI" : "AI Q&A Inspector", icon: "sparkles" },
+    { id: "ai", label: vi ? "Nghiên cứu & Giải mã" : "Comprehension Lab", icon: "inspect" },
   ];
 
   useEffect(() => {

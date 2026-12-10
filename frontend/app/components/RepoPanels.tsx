@@ -2,7 +2,7 @@
 
 import CardGrid from "./CardGrid";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type AskResult, type Contributor, type FileDetail, type SourceLocation, type Repo } from "../../lib/api";
+import { api, type AskResult, type Contributor, type CoveragePack, type DocsDriftPack, type FileDetail, type SourceLocation, type Repo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import FileTree from "./FileTree";
 import FileMap from "./FileMap";
@@ -246,7 +246,7 @@ function CodeReader({
             </button>
           )}
           <button type="button" className="quiet small" onClick={explainSelection}>
-            ✨ {vi ? "Giải thích đoạn đã chọn" : "Explain selection"}
+            {vi ? "Giải thích đoạn đã chọn" : "Explain selection"}
           </button>
         </div>
       </div>
@@ -521,42 +521,74 @@ export function Ask({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [driftData, setDriftData] = useState<DocsDriftPack | null>(null);
+  const [covData, setCovData] = useState<CoveragePack | null>(null);
+  const [labBusy, setLabBusy] = useState<"drift" | "coverage" | null>(null);
+  const [labErr, setLabErr] = useState("");
+
+  async function runDriftCheck() {
+    if (labBusy) return;
+    setLabBusy("drift");
+    setLabErr("");
+    try {
+      const res = await api.docsDrift(repo.id, vi ? "vi" : "en");
+      setDriftData(res);
+    } catch (err) {
+      setLabErr(messageOf(err));
+    } finally {
+      setLabBusy(null);
+    }
+  }
+
+  async function runCoverageCheck() {
+    if (labBusy) return;
+    setLabBusy("coverage");
+    setLabErr("");
+    try {
+      const res = await api.coverage(repo.id, vi ? "vi" : "en");
+      setCovData(res);
+    } catch (err) {
+      setLabErr(messageOf(err));
+    } finally {
+      setLabBusy(null);
+    }
+  }
 
   const presets = [
     {
-      id: "architecture",
-      label: vi ? "Giải phẫu Kiến trúc" : "Architecture Anatomy",
+      id: "blueprint",
+      label: vi ? "Giải mã Dự án (Làm gì & Cho ai)" : "Project Blueprint",
       prompt: vi
-        ? "Phân tích kiến trúc tổng thể của kho mã này: Luồng dữ liệu, entrypoint chính và cách các module kết nối với nhau."
-        : "Analyze the overall architecture of this codebase: core data flow, main entrypoints, and how modules interconnect.",
+        ? "Tôi là người mới lần đầu tiếp nhận dự án này. Hãy giải thích cụ thể: trang web/dự án này làm về lĩnh vực gì, dành cho đối tượng người dùng nào, có những nghiệp vụ cốt lõi nào và tệp mã nguồn nào chứng minh điều đó?"
+        : "I am onboarding to this codebase for the first time. Explain specifically what domain this project serves, who its users are, its core business workflows, and which source files prove it.",
+    },
+    {
+      id: "domain",
+      label: vi ? "Bản đồ Dữ liệu & Nghiệp vụ" : "Data & Domain Model",
+      prompt: vi
+        ? "Hệ thống này quản lý những bảng dữ liệu / đối tượng (entity/model) nào? Liệt kê các bảng/lớp dữ liệu chính và giải thích cách chúng liên kết với nhau qua mã nguồn."
+        : "What database tables and domain entities does this system manage? List primary models and explain how they relate in code.",
+    },
+    {
+      id: "reading",
+      label: vi ? "Lộ trình Đọc Code (5 tệp đầu)" : "5-File Reading Order",
+      prompt: vi
+        ? "Nếu tôi chỉ có 15 phút để hiểu 80% cách hoạt động của dự án này, tôi nên đọc 5 tệp mã nguồn nào theo thứ tự từ 1 đến 5 và mỗi tệp chịu trách nhiệm gì?"
+        : "If I have 15 minutes to understand 80% of this project, which 5 source files should I read in order and what does each do?",
     },
     {
       id: "security",
-      label: vi ? "Giám định An ninh" : "Security & Vulnerabilities",
+      label: vi ? "Rủi ro Sửa đổi & Bảo mật" : "Risks & Security Audit",
       prompt: vi
-        ? "Kiểm tra an ninh và các điểm rủi ro tiềm ẩn: Luồng xác thực, kiểm tra input, quản lý secret và phân quyền truy cập."
-        : "Audit security and potential vulnerabilities: authentication flows, input validation, secret handling, and access controls.",
-    },
-    {
-      id: "impact",
-      label: vi ? "Rủi ro khi Sửa đổi" : "Blast Radius & Risk",
-      prompt: vi
-        ? "Chỉ ra các module và hàm trọng yếu nhất có nguy cơ gây ảnh hưởng dây chuyền (Blast Radius) khi bị sửa đổi."
-        : "Identify high-risk core modules and functions with the largest blast radius when modified.",
-    },
-    {
-      id: "debt",
-      label: vi ? "Nợ kỹ thuật & Điểm nghẽn" : "Debt & Hotspots",
-      prompt: vi
-        ? "Xác định các tệp và hàm có độ phức tạp cao, quá nhiều phụ thuộc hoặc có dấu hiệu God Object cần refactor."
-        : "Spot high-complexity files, excessive coupling, or God object patterns that require refactoring.",
+        ? "Chỉ ra những tệp trọng yếu có nguy cơ gây lỗi dây chuyền khi sửa đổi và các điểm rủi ro bảo mật/xác thực cần lưu ý (kèm đường dẫn và dòng code cụ thể)."
+        : "Identify high-risk files with the largest blast radius when modified and any security or authentication risks with exact file/line citations.",
     },
     {
       id: "provenance",
-      label: vi ? "Lịch sử & Nguồn gốc" : "Provenance & History",
+      label: vi ? "Lịch sử & Quyết định Thiết kế" : "History & Design Rationale",
       prompt: vi
-        ? "Truy vết sự tiến hóa của kho mã: Những thay đổi và tính năng quan trọng nhất được phát triển qua các commit."
-        : "Trace repository evolution: key architectural changes and features added across historical commits.",
+        ? "Tóm tắt cấu trúc kiến trúc, công nghệ chính và quá trình phát triển qua các commit/tác giả của dự án này."
+        : "Summarize architectural decisions, core technologies, and evolution across commits/contributors.",
     },
   ];
 
@@ -591,24 +623,191 @@ export function Ask({
       <div className="inspector-head">
         <div className="inspector-title-row">
           <span className="inspector-badge">
-            <Icon name="sparkles" size={14} />
-            {vi ? "AI CODE INSPECTOR" : "AI CODE INSPECTOR"}
+            <Icon name="inspect" size={14} />
+            {vi ? "PHÒNG NGHIÊN CỨU & GIẢI MÃ MÃ NGUỒN" : "CODEBASE COMPREHENSION LAB"}
           </span>
-          <span className="inspector-tag">Evidence-First Grounded Engine</span>
+          <span className="inspector-tag">
+            {vi ? "Mọi kết luận đều đối chiếu bằng chứng mã nguồn" : "Evidence-Grounded Verification"}
+          </span>
         </div>
-        <h2>{vi ? "Phân tích Kiến trúc & Bảo mật Chuyên sâu" : "Deep Code & Architecture Inspection"}</h2>
+        <h2>{vi ? "Nghiên cứu & Hiểu sâu Dự án Chưa từng làm" : "Understand & Audit an Unfamiliar Codebase"}</h2>
         <p className="muted">
           {vi
-            ? "Phân tích cú pháp AST, bóc tách cấu trúc hàm/lớp, đánh giá bảo mật và đối chiếu bằng chứng mã nguồn tĩnh (kết luận cần được kiểm tra)."
-            : "Deep AST dissection, function/class decomposition, security auditing, and static evidence verification with reviewable citations."}
+            ? "Dùng để tìm hiểu nhanh một dự án mới từ con số 0: đặt câu hỏi có dẫn chứng dòng code, đối chiếu xem tài liệu README có khớp với code thật không (Docs Drift) và kiểm tra mức độ phủ của quá trình quét."
+            : "Built for researching an unfamiliar project from scratch: run cited code queries, detect discrepancies between README docs and real code (Docs Drift), and verify AST scan coverage."}
         </p>
       </div>
 
-      {/* Preset Inspection Modes */}
+      {/* Instant Research Verification Tools (No LLM wait required) */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <div
+          style={{
+            padding: "14px 16px",
+            borderRadius: 12,
+            background: "var(--jewel-glass-soft)",
+            border: "1px solid var(--jewel-border)",
+            display: "grid",
+            gap: 8,
+            alignContent: "space-between",
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: 14.5, color: "var(--jewel-mint)", display: "block", marginBottom: 4 }}>
+              {vi ? "1. Đối chiếu Tài liệu vs Mã nguồn (Docs Drift)" : "1. Code-vs-Docs Drift Check"}
+            </strong>
+            <span style={{ fontSize: 13, color: "var(--muted)" }}>
+              {vi
+                ? "Tự động kiểm tra xem README mô tả những đường dẫn/chức năng nào mà trong code thật bị thiếu, đổi tên hoặc khác phiên bản."
+                : "Checks whether README claims match actual routes and files in this snapshot."}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="jewel-ghost-btn"
+            style={{ justifySelf: "start" }}
+            onClick={runDriftCheck}
+            disabled={labBusy !== null}
+          >
+            {labBusy === "drift"
+              ? vi ? "Đang đối chiếu..." : "Checking..."
+              : vi ? "Chạy đối chiếu Docs vs Code" : "Run Docs-vs-Code Check"}
+          </button>
+        </div>
+
+        <div
+          style={{
+            padding: "14px 16px",
+            borderRadius: 12,
+            background: "var(--jewel-glass-soft)",
+            border: "1px solid var(--jewel-border)",
+            display: "grid",
+            gap: 8,
+            alignContent: "space-between",
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: 14.5, color: "var(--jewel-aqua)", display: "block", marginBottom: 4 }}>
+              {vi ? "2. Báo cáo Độ phủ Quét (Scan Coverage)" : "2. AST & Route Coverage Audit"}
+            </strong>
+            <span style={{ fontSize: 13, color: "var(--muted)" }}>
+              {vi
+                ? "Xem chính xác hệ thống đã đọc bao nhiêu tệp, phân giải được bao nhiêu import/route và vùng nào chưa thể xác minh."
+                : "Inspect exact files read, import/route resolution rates, and unverified regions."}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="jewel-ghost-btn"
+            style={{ justifySelf: "start" }}
+            onClick={runCoverageCheck}
+            disabled={labBusy !== null}
+          >
+            {labBusy === "coverage"
+              ? vi ? "Đang đo độ phủ..." : "Measuring..."
+              : vi ? "Xem báo cáo Độ phủ Quét" : "Run Coverage Report"}
+          </button>
+        </div>
+      </div>
+
+      {labErr && (
+        <div className="notice error" role="alert" style={{ marginBottom: 14 }}>
+          {labErr}
+        </div>
+      )}
+
+      {driftData && (
+        <div
+          style={{
+            padding: "14px 16px",
+            borderRadius: 12,
+            background: "var(--jewel-glass-soft)",
+            border: "1px solid var(--jewel-border)",
+            marginBottom: 16,
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <strong style={{ fontSize: 14.5 }}>
+              {vi ? "Kết quả đối chiếu Tài liệu vs Mã nguồn" : "Docs-vs-Code Drift Result"}
+            </strong>
+            <span className="jewel-status-pill">
+              {vi ? `Độ khớp: ${driftData.consistency_score}%` : `Consistency: ${driftData.consistency_score}%`} ·{" "}
+              {driftData.counts.drifts} {vi ? "điểm lệch" : "drifts"}
+            </span>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>{driftData.notice}</p>
+          {driftData.drifts.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: 13 }}>
+              {driftData.drifts.slice(0, 8).map((d, i) => (
+                <li key={i}>
+                  <strong>[{d.severity.toUpperCase()}]</strong> <code>{d.claim}</code> — {d.detail}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {covData && (
+        <div
+          style={{
+            padding: "14px 16px",
+            borderRadius: 12,
+            background: "var(--jewel-glass-soft)",
+            border: "1px solid var(--jewel-border)",
+            marginBottom: 16,
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <strong style={{ fontSize: 14.5 }}>
+              {vi ? "Báo cáo Độ phủ Quét & Phân giải AST" : "Scan & AST Coverage Report"}
+            </strong>
+            <span className="jewel-status-pill">
+              {covData.files_read}/{covData.files_total} {vi ? "tệp đã đọc" : "files read"} ·{" "}
+              {covData.routes.total} {vi ? "route" : "routes"}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 13, color: "var(--muted)" }}>
+            <span>
+              {vi ? "Import nội bộ đã nối:" : "Resolved local imports:"}{" "}
+              <strong>{covData.imports.local_resolved}/{covData.imports.local_total}</strong>
+            </span>
+            <span>
+              {vi ? "Route có Frontend gọi:" : "Frontend-linked routes:"}{" "}
+              <strong>{covData.routes.matched_frontend}/{covData.routes.total}</strong>
+            </span>
+            <span>
+              {vi ? "Route nối tới DB/Model:" : "DB-linked routes:"}{" "}
+              <strong>{covData.routes.db_linked}/{covData.routes.total}</strong>
+            </span>
+          </div>
+          {covData.languages.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {covData.languages.slice(0, 6).map((lg) => (
+                <span key={lg.language} className="jewel-tech-chip" style={{ fontSize: 12 }}>
+                  {lg.language}: {lg.files} ({lg.ast_mode})
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Preset Research Modes */}
       <div className="inspector-presets-wrap">
         <span className="presets-label">
-          <Icon name="zap" size={13} />
-          {vi ? "Chế độ giám định tức thì:" : "Instant Inspection Modes:"}
+          <Icon name="file" size={13} />
+          {vi ? "Câu hỏi nghiên cứu gợi ý (bấm để chọn):" : "Guided Research Questions:"}
         </span>
         <div className="inspector-presets">
           {presets.map((p) => (
@@ -619,7 +818,8 @@ export function Ask({
               onClick={() => handleSelectPreset(p)}
               disabled={busy}
             >
-              <Icon name={p.id === "architecture" ? "layers" : p.id === "security" ? "shieldAlert" : p.id === "impact" ? "graph" : p.id === "debt" ? "audit" : "clock"} size={16}/>{p.label}
+              <Icon name={p.id === "blueprint" ? "overview" : p.id === "domain" ? "layers" : p.id === "reading" ? "file" : p.id === "security" ? "shieldAlert" : "clock"} size={15} />
+              {p.label}
             </button>
           ))}
         </div>
@@ -629,7 +829,7 @@ export function Ask({
       <form onSubmit={handleSubmit} className="form-stack inspector-form">
         <label htmlFor="inspector-input" className="inspector-input-label">
           <Icon name="inspect" size={14} />
-          {vi ? "Nội dung giám định cụ thể:" : "Specific Code Inspection Query:"}
+          {vi ? "Đặt câu hỏi trực tiếp về dự án này:" : "Ask a question about this codebase:"}
         </label>
         <div className="inspector-input-box">
           <textarea
@@ -646,8 +846,8 @@ export function Ask({
             }}
             placeholder={
               vi
-                ? "Ví dụ: Module nào xử lý liên kết kho GitHub và lưu database? Chỉ ra các lỗ hổng tiềm ẩn..."
-                : "e.g., Which module handles GitHub connections and database persistence? Identify potential risks..."
+                ? "Ví dụ: Chức năng đặt hàng/giỏ hàng xử lý ở tệp nào và lưu vào những bảng nào trong CSDL?"
+                : "e.g., Which files handle checkout/orders and which database tables do they write to?"
             }
           />
           <button
@@ -662,7 +862,7 @@ export function Ask({
               </>
             ) : (
               <>
-                <Icon name="sparkles" size={15} />
+                <Icon name="search" size={15} />
                 {vi ? "Thực thi phân tích" : "Run Inspection"}
               </>
             )}

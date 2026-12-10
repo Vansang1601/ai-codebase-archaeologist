@@ -197,25 +197,7 @@ export default function FeatureEvidencePanel({
       });
     }
 
-    // 3. UI Pages + Core Symbol-Rich Modules (ensures libraries/CLI like click ALWAYS have rich inspectable items!)
-    for (const pg of summaryData?.ui_pages ?? []) {
-      const id = `ui-${pg.file_path}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      out.push({
-        id,
-        category: "module",
-        badge: vi ? "MÀN HÌNH UI" : "UI PAGE",
-        title: pg.route,
-        subtitle: pg.file_path,
-        verifiedLabel: vi ? "Giao diện" : "UI Route",
-        primaryPath: pg.file_path,
-        lineStart: 1,
-        lineEnd: 28,
-        relatedFiles: [{ label: pg.file_path, path: pg.file_path, line: 1 }],
-      });
-    }
-
+    // 3. Core Symbol-Rich Modules (only real logic modules; pure UI/JSP/HTML pages are excluded from business functions)
     for (const mod of summaryData?.code_insights?.key_modules ?? []) {
       const id = `mod-${mod.path}`;
       if (seen.has(id)) continue;
@@ -321,17 +303,51 @@ export default function FeatureEvidencePanel({
       <section className="jewel-card">
         <div className="jewel-card-head">
           <div>
-            <h2>{vi ? "Bản đồ Chức năng & Dẫn chứng mã nguồn" : "Feature Map & Code Evidence"}</h2>
+            <h2>{vi ? "Chức năng nghiệp vụ & Luồng xử lý mã nguồn" : "Business Features & Execution Flows"}</h2>
             <p>
               {vi
-                ? "Mục này ánh xạ từng chức năng nghiệp vụ, API và module lõi của dự án tới đúng tệp & dòng code — giúp bạn biết ngay mỗi tính năng nằm ở đâu và đóng góp gì cho hệ thống."
-                : "Maps business capabilities, API routes, UI pages, and core modules to their exact source files and lines."}
+                ? "Giải đáp 2 câu hỏi quan trọng nhất khi tiếp nhận code mới: (1) Hệ thống có chức năng xử lý thực sự nào (đã loại bỏ trang giao diện thuần) và (2) Luồng xử lý đi qua đúng những tệp nào từ Yêu cầu → Hàm xử lý → Dữ liệu để bạn biết cần sửa file nào mà không làm hỏng tính năng khác."
+                : "Answers two key onboarding questions: (1) What business capabilities actually exist (excluding pure UI views), and (2) which exact files a request traverses from Entry → Handler → Data so you know where to edit safely."}
             </p>
           </div>
           <span className="jewel-status-pill">
             <span className="jewel-dot" aria-hidden="true" />
             {filtered.length} {vi ? "mục có bằng chứng" : "evidenced items"}
           </span>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ padding: "10px 13px", borderRadius: 10, background: "var(--jewel-glass-soft)", border: "1px solid var(--jewel-border)" }}>
+            <strong style={{ fontSize: 13.5, color: "var(--jewel-mint)", display: "block", marginBottom: 3 }}>
+              {vi ? "1. Dùng để tìm đúng tệp cần sửa" : "1. Locate exact files to edit"}
+            </strong>
+            <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+              {vi ? "Bấm một chức năng hoặc API ở cột trái để mở ngay đoạn code xử lý ở cột phải." : "Select any capability or API on the left to inspect its exact handler code on the right."}
+            </span>
+          </div>
+          <div style={{ padding: "10px 13px", borderRadius: 10, background: "var(--jewel-glass-soft)", border: "1px solid var(--jewel-border)" }}>
+            <strong style={{ fontSize: 13.5, color: "var(--jewel-aqua)", display: "block", marginBottom: 3 }}>
+              {vi ? "2. Truy vết Luồng (UI → API → DB)" : "2. Trace End-to-End Flows"}
+            </strong>
+            <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+              {vi ? "Nhìn thấy chuỗi gọi liên tầng từ nơi gọi API đến hàm xử lý và bảng/model bị tác động." : "Follow cross-layer chains from frontend caller to backend handler and data model."}
+            </span>
+          </div>
+          <div style={{ padding: "10px 13px", borderRadius: 10, background: "var(--jewel-glass-soft)", border: "1px solid var(--jewel-border)" }}>
+            <strong style={{ fontSize: 13.5, color: "var(--jewel-gold)", display: "block", marginBottom: 3 }}>
+              {vi ? "3. Kiểm tra bằng chứng trực tiếp" : "3. Inspect verified evidence"}
+            </strong>
+            <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+              {vi ? "Mọi mục đều gắn đường dẫn tệp & số dòng thật trong snapshot, không đoán mò." : "Every item links directly to a real file path and line range in this snapshot."}
+            </span>
+          </div>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
@@ -358,7 +374,7 @@ export default function FeatureEvidencePanel({
                 ["e2e", vi ? "Luồng UI → API → DB" : "E2E Flows"],
                 ["capability", vi ? "Chức năng nghiệp vụ" : "Capabilities"],
                 ["route", vi ? "API / Route" : "API Routes"],
-                ["module", vi ? "Màn hình & Module lõi" : "UI & Core Modules"],
+                ["module", vi ? "Module xử lý lõi" : "Core Logic Modules"],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -521,7 +537,7 @@ export default function FeatureEvidencePanel({
                     disabled={flowAiBusy}
                     onClick={() => void runFlowAi()}
                   >
-                    {flowAiBusy ? <span className="spinner" /> : <Icon name="sparkles" size={13} />}
+                    {flowAiBusy ? <span className="spinner" /> : <Icon name="inspect" size={13} />}
                     {flowAiBusy
                       ? vi
                         ? "AI đang phân tích..."

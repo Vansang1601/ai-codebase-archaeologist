@@ -1338,10 +1338,10 @@ def repo_summary(
     elif ui_pages or has_html_pages or tech_categories["frontend"]:
         if api_endpoints or tech_categories["backend"]:
             app_kind = "web_fullstack"
-            app_kind_label = "Ứng dụng Web (Fullstack: Frontend + Backend)" if is_vi else "Fullstack Web Application"
+            app_kind_label = "Ứng dụng Web" if is_vi else "Web Application"
         else:
             app_kind = "web_frontend"
-            app_kind_label = "Ứng dụng Web (Frontend / Static)" if is_vi else "Frontend / Static Web Application"
+            app_kind_label = "Ứng dụng Web Giao diện" if is_vi else "Web Frontend"
     elif api_endpoints or tech_categories["backend"]:
         app_kind = "backend_api"
         app_kind_label = "Dịch vụ Backend API" if is_vi else "Backend API Service"
@@ -1405,67 +1405,90 @@ def repo_summary(
             ("archaeologist", "snapshot", "codefile", "dependency", "chunking", "qlora", "retrieval"),
             "nền tảng AI phân tích & khảo cổ mã nguồn, giúp đọc cấu trúc dự án từ GitHub/ZIP/thư mục, nhận diện chức năng, quét bảo mật, hỏi đáp kèm dẫn chứng dòng code và tinh chỉnh mô hình AI",
             "AI codebase intelligence platform for analyzing repositories, mapping features, auditing security, and running cited AI Q&A",
+            "Nền tảng Phân tích Mã nguồn",
+            "Codebase Intelligence Platform",
         ),
         (
             ("repair", "quotation", "stockmovement", "printinvoice", "warranty", "technician"),
             "hệ thống quản lý sửa chữa, bảo hành, lập báo giá, xuất nhập kho linh kiện và in hóa đơn",
             "repair and warranty management web app for handling tickets, quotations, spare-part stock movements, and invoices",
+            "Hệ thống Quản lý Sửa chữa & Kho",
+            "Repair & Inventory System",
         ),
         (
             ("cake", "bakery", "cakeshop", "cart", "checkout", "order_detail"),
             "website bán hàng & quản lý tiệm bánh trực tuyến, hỗ trợ xem danh mục bánh, thêm vào giỏ hàng, đặt đơn và quản trị sản phẩm/đơn hàng",
             "online bakery and e-commerce storefront for browsing cakes, managing shopping carts, placing orders, and admin catalog management",
+            "Website Bán hàng & Tiệm bánh",
+            "Online Bakery & Storefront",
         ),
         (
             ("book", "borrow", "loan", "isbn", "reader", "librarian"),
             "hệ thống quản lý thư viện & mượn/trả sách, cho phép tra cứu đầu sách, quản lý độc giả và theo dõi phiếu mượn trả",
             "library and book lending management web app for cataloging books, reader accounts, and borrow/return tracking",
+            "Hệ thống Quản lý Thư viện",
+            "Library Management System",
         ),
         (
             ("product", "cart", "checkout", "ecommerce", "storefront", "payment", "add_to_cart"),
             "website thương mại điện tử (mua bán sản phẩm), hỗ trợ duyệt danh mục hàng hóa, thêm vào giỏ hàng, đặt đơn và thanh toán trực tuyến",
             "e-commerce web application for browsing product catalogs, managing shopping carts, placing orders, and payments",
+            "Website Thương mại Điện tử",
+            "E-Commerce Storefront",
         ),
         (
             ("course", "lesson", "student", "quiz", "enrollment", "classroom"),
             "hệ thống học trực tuyến (LMS), cho phép quản lý khóa học, bài giảng, học viên đăng ký và làm bài kiểm tra",
             "online learning management system (LMS) for managing courses, lessons, student enrollments, and quizzes",
+            "Hệ thống Học trực tuyến (LMS)",
+            "Learning Management System",
         ),
         (
             ("patient", "clinic", "medical", "prescription", "diagnosis", "appointment"),
             "hệ thống quản lý phòng khám & đặt lịch khám bệnh, theo dõi hồ sơ bệnh nhân, bác sĩ và đơn thuốc",
             "healthcare/clinic web app for managing patient records, doctors, prescriptions, and appointments",
+            "Hệ thống Quản lý Phòng khám",
+            "Healthcare & Clinic System",
         ),
         (
             ("booking", "reservation", "hotel", "flight", "schedule"),
             "hệ thống đặt phòng / đặt vé trực tuyến, hỗ trợ tra cứu lịch trống, đặt chỗ và quản lý đơn đặt",
             "online booking and reservation system for availability lookup and ticket/room management",
+            "Hệ thống Đặt lịch & Đặt chỗ",
+            "Booking & Reservation System",
         ),
         (
             ("article", "blog", "post", "comment", "editorial", "cms"),
             "website tin tức / Blog & quản trị nội dung (CMS), cho phép xuất bản bài viết, phân loại chuyên mục và quản lý bình luận",
             "blog/news content management system (CMS) for publishing articles, categories, and comments",
+            "Website Tin tức & Blog (CMS)",
+            "Blog & Content Management",
         ),
         (
             ("task", "kanban", "sprint", "issue"),
             "ứng dụng quản lý công việc & theo dõi tiến độ dự án theo đầu việc và trạng thái xử lý",
             "project and task management web app for tracking issues, boards, and workflows",
+            "Ứng dụng Quản lý Công việc",
+            "Task & Project Manager",
         ),
         (
             ("expense", "budget", "wallet", "transaction", "invoice"),
             "ứng dụng quản lý tài chính cá nhân / thu chi và hóa đơn giao dịch",
             "personal finance and transaction/invoice management application",
+            "Ứng dụng Quản lý Tài chính",
+            "Personal Finance App",
         ),
     ]
     matched_domain_vi = ""
     matched_domain_en = ""
     best_hits = 0
-    for kws, desc_vi, desc_en in domain_profiles:
+    for kws, desc_vi, desc_en, badge_vi, badge_en in domain_profiles:
         hits = sum(1 for k in kws if k in domain_corpus)
         if hits >= 2 and hits > best_hits:
             best_hits = hits
             matched_domain_vi = desc_vi
             matched_domain_en = desc_en
+            app_kind_label = badge_vi if is_vi else badge_en
 
     # Extract concrete entity/model names from model/schema files and SQL CREATE TABLE for specificity
     entity_names: list[str] = []

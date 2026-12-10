@@ -30,7 +30,7 @@ export default function GuidePage() {
         },
         {
           num: "04",
-          icon: "sparkles",
+          icon: "inspect",
           title: "Giám định AI, Chấm điểm kiến trúc & Xuất báo cáo",
           body: "Dùng Hỏi đáp & Giám định AI ngay trong dự án để soi bảo mật và rủi ro sửa đổi, dùng Trung tâm Nghiên cứu AI để chấm điểm kiến trúc (0–100) / so sánh nhiều kho mã, và xuất báo cáo kỹ thuật .docx / PDF.",
         },
@@ -56,7 +56,7 @@ export default function GuidePage() {
         },
         {
           num: "04",
-          icon: "sparkles",
+          icon: "inspect",
           title: "Deep AI Audit, Architecture Score & Reports",
           body: "Ask evidence-cited AI questions inside a project, run deep 0–100 architecture scoring & cross-repo benchmarks in AI Research, and export .docx reports.",
         },

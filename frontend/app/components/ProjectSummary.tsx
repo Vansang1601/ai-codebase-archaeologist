@@ -7,7 +7,8 @@ import Icon, { type IconName } from "./Icon";
 import { ReadView, useRead } from "./WorkspaceUI";
 
 const CAP_ICONS: Record<string, IconName> = {
-  code_intel: "sparkles",
+  code_intel: "layers",
+  repair_warranty: "cpu",
   library: "file",
   commerce: "zap",
   education: "overview",
@@ -15,7 +16,7 @@ const CAP_ICONS: Record<string, IconName> = {
   cms_blog: "file",
   booking: "clock",
   auth: "key",
-  ai_search: "sparkles",
+  ai_search: "search",
   admin_report: "audit",
   user_profile: "user",
   database: "layers",
@@ -146,9 +147,27 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
   }
 
   const cards = data.feature_cards ?? [];
+  const isPureUiCard = (c: { title: string; path: string }) => {
+    const t = (c.title || "").trim().toLowerCase();
+    const p = (c.path || "").trim().toLowerCase();
+    if (
+      t.startsWith("giao diện ") ||
+      t.startsWith("trang ") ||
+      t.startsWith("ui page") ||
+      t.startsWith("web page") ||
+      t.startsWith("page ")
+    ) {
+      return true;
+    }
+    if (/\.(jsp|html|htm|cshtml|razor|css|scss)$/.test(p) || /\/(page|layout)\.(tsx|jsx|ts|js)$/.test(p)) {
+      return true;
+    }
+    return false;
+  };
   for (const card of cards) {
     if (rows.length >= 8) break;
     if (!card.path || card.path === "chưa xác định") continue;
+    if (isPureUiCard(card)) continue;
     if (rows.some((r) => r.files.includes(card.path) && r.title.toLowerCase() === card.title.toLowerCase())) {
       continue;
     }
@@ -706,43 +725,61 @@ export default function ProjectSummary({
 
                 {/* Tier A: Balanced multi-column Subsystem Grid */}
                 {insights.directory_roles.length > 0 && (
-                  <div style={{ display: "grid", gap: 10 }}>
+                  <div style={{ display: "grid", gap: 10, minWidth: 0 }}>
                     <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
                       {vi ? "Kiến trúc Phân hệ & Thư mục" : "Subsystems & Folder Architecture"}
                     </strong>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 10 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 12, minWidth: 0 }}>
                       {insights.directory_roles.map((d) => (
                         <div
                           key={d.name}
                           style={{
-                            padding: "13px 15px",
+                            padding: "14px 16px",
                             borderRadius: 12,
                             background: "var(--jewel-glass-soft)",
                             border: "1px solid var(--jewel-border)",
                             display: "grid",
                             gap: 8,
                             alignContent: "space-between",
+                            minWidth: 0,
+                            overflow: "hidden",
                           }}
                         >
-                          <div style={{ display: "grid", gap: 4 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                              <code style={{ color: "var(--jewel-mint)", fontWeight: 700, fontSize: 14.5 }}>{d.name}/</code>
-                              <span className="jewel-tech-chip" style={{ fontSize: 11.5 }}>
+                          <div style={{ display: "grid", gap: 5, minWidth: 0 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minWidth: 0 }}>
+                              <code
+                                title={`${d.name}/`}
+                                style={{
+                                  color: "var(--jewel-mint)",
+                                  fontWeight: 700,
+                                  fontSize: 14,
+                                  minWidth: 0,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {d.name}/
+                              </code>
+                              <span className="jewel-tech-chip" style={{ fontSize: 11.5, flexShrink: 0, whiteSpace: "nowrap" }}>
                                 {d.files} {vi ? "tệp" : "files"}
                               </span>
                             </div>
-                            <div style={{ fontSize: 13.5, color: "var(--text-soft)" }}>{d.role}</div>
+                            <div style={{ fontSize: 13.5, color: "var(--text-soft)", wordBreak: "break-word" }}>{d.role}</div>
                             {d.sub_dirs && d.sub_dirs.length > 0 && (
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 }}>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 2 }}>
                                 {d.sub_dirs.map((sd) => (
                                   <code
                                     key={sd}
                                     style={{
                                       fontSize: 11.5,
-                                      padding: "1px 6px",
+                                      padding: "2px 7px",
                                       borderRadius: 5,
-                                      background: "rgba(255,255,255,0.04)",
+                                      background: "rgba(255,255,255,0.05)",
                                       color: "var(--muted)",
+                                      maxWidth: "100%",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
                                     }}
                                   >
                                     {sd}/
@@ -752,14 +789,25 @@ export default function ProjectSummary({
                             )}
                           </div>
                           {d.sample && onOpen && (
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                              <code className="muted" style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minWidth: 0, paddingTop: 4, borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+                              <code
+                                title={d.sample}
+                                className="muted"
+                                style={{
+                                  fontSize: 11.5,
+                                  minWidth: 0,
+                                  flex: 1,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
                                 {d.sample}
                               </code>
                               <button
                                 type="button"
                                 className="jewel-ghost-btn"
-                                style={{ padding: "3px 9px", fontSize: 12, flexShrink: 0 }}
+                                style={{ padding: "3px 9px", fontSize: 12, flexShrink: 0, whiteSpace: "nowrap" }}
                                 onClick={() => openSource(d.sample)}
                               >
                                 {vi ? "Mở" : "Open"} ↗
@@ -773,13 +821,13 @@ export default function ProjectSummary({
                 )}
 
                 {/* Tier B: Balanced 2-Column Core Modules + Entrypoints & Run Commands */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 18, minWidth: 0 }}>
                   {insights.key_modules.length > 0 && (
-                    <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
+                    <div style={{ display: "grid", gap: 10, alignContent: "start", minWidth: 0 }}>
                       <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
                         {vi ? "Các tệp xử lý lõi (nên đọc trước tiên)" : "Core logic files (start reading here)"}
                       </strong>
-                      <div style={{ display: "grid", gap: 8 }}>
+                      <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
                         {insights.key_modules.map((m) => (
                           <button
                             key={m.path}
@@ -794,16 +842,18 @@ export default function ProjectSummary({
                               cursor: "pointer",
                               display: "grid",
                               gap: 4,
+                              minWidth: 0,
+                              overflow: "hidden",
                             }}
                           >
-                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                              <code style={{ color: "var(--jewel-gold)", fontSize: 13.5 }}>{m.path}</code>
-                              <small className="muted" style={{ whiteSpace: "nowrap" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", minWidth: 0 }}>
+                              <code style={{ color: "var(--jewel-gold)", fontSize: 13.5, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.path}</code>
+                              <small className="muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
                                 {m.symbols} {vi ? "hàm/lớp" : "symbols"} · {m.lines} {vi ? "dòng" : "lines"}
                               </small>
                             </div>
                             {m.top_symbols.length > 0 && (
-                              <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                              <div style={{ fontSize: 12.5, color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 {vi ? "Chứa:" : "Defines:"} {m.top_symbols.join(", ")}
                               </div>
                             )}
@@ -813,22 +863,23 @@ export default function ProjectSummary({
                     </div>
                   )}
 
-                  <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
+                  <div style={{ display: "grid", gap: 16, alignContent: "start", minWidth: 0 }}>
                     {insights.entrypoints.length > 0 && (
-                      <div style={{ display: "grid", gap: 8 }}>
+                      <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
                         <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
                           {vi ? "Điểm khởi chạy ứng dụng (Entrypoints)" : "Application Entrypoints"}
                         </strong>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, minWidth: 0 }}>
                           {insights.entrypoints.map((ep) => (
                             <button
                               key={ep.path}
                               type="button"
                               className="source-chip"
+                              style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}
                               onClick={() => openSource(ep.path, 1)}
                             >
                               <Icon name="code" size={12} />
-                              {ep.path}
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ep.path}</span>
                             </button>
                           ))}
                         </div>
@@ -836,11 +887,11 @@ export default function ProjectSummary({
                     )}
 
                     {insights.run_hints.length > 0 && (
-                      <div style={{ display: "grid", gap: 8 }}>
+                      <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
                         <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
                           {vi ? "Gợi ý lệnh cài đặt & chạy dự án" : "Detected setup & run commands"}
                         </strong>
-                        <div style={{ display: "grid", gap: 6 }}>
+                        <div style={{ display: "grid", gap: 6, minWidth: 0 }}>
                           {insights.run_hints.map((h, i) => (
                             <div
                               key={`${h.file}-${i}`}
@@ -854,10 +905,12 @@ export default function ProjectSummary({
                                 alignItems: "center",
                                 gap: 10,
                                 flexWrap: "wrap",
+                                minWidth: 0,
+                                overflow: "hidden",
                               }}
                             >
-                              <span style={{ fontSize: 13.5, fontWeight: 600 }}>{h.label}</span>
-                              <code style={{ color: "var(--jewel-aqua)", fontSize: 13 }}>{h.command}</code>
+                              <span style={{ fontSize: 13.5, fontWeight: 600, flexShrink: 0 }}>{h.label}</span>
+                              <code style={{ color: "var(--jewel-aqua)", fontSize: 13, wordBreak: "break-all" }}>{h.command}</code>
                             </div>
                           ))}
                         </div>
