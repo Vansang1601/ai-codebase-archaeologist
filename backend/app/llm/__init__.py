@@ -106,7 +106,7 @@ def synthesize(
     for idx, e in enumerate(evidence_blocks, start=1):
         context.append(
             f"[E{idx}] {e['path']}:{e['line_start']}-{e['line_end']}\n"
-            f"--- BEGIN UNTRUSTED EVIDENCE ---\n{e['content']}\n--- END UNTRUSTED EVIDENCE ---"
+            f"--- BEGIN UNTRUSTED EVIDENCE ---\n{(e.get('content') or '')[:900]}\n--- END UNTRUSTED EVIDENCE ---"
         )
     user_prompt = f"Question: {question}\n\n" + "\n\n".join(context)
     messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -115,7 +115,7 @@ def synthesize(
             messages.append({"role": turn["role"], "content": str(turn["content"])[:2000]})
     messages.append({"role": "user", "content": user_prompt})
 
-    ans = client.chat(messages, stream=False)
+    ans = client.chat(messages, stream=False, max_tokens=380)
     assert isinstance(ans, str)
     if not citation_ids_valid(ans, len(evidence_blocks)):
         return "Chưa đủ bằng chứng được trích dẫn hợp lệ để xác nhận câu trả lời.", ["Missing or invalid citation references."]
@@ -141,7 +141,7 @@ def run_evidence_ai_task(
         }
 
     ctx = "\n\n".join(
-        f"[E{idx}] {e['path']}:{e['line_start']}-{e['line_end']}\n{e['content']}"
+        f"[E{idx}] {e['path']}:{e['line_start']}-{e['line_end']}\n{(e.get('content') or '')[:900]}"
         for idx, e in enumerate(evidence_blocks, start=1)
     )
     lang_hint = "Trả lời ngắn gọn, thực tế bằng tiếng Việt." if lang != "en" else "Respond concisely and practically in English."
@@ -156,7 +156,7 @@ def run_evidence_ai_task(
         {"role": "user", "content": f"{instruction}\n\n{ctx}"},
     ]
     try:
-        ans = client.chat(messages, stream=False)
+        ans = client.chat(messages, stream=False, max_tokens=380)
         if isinstance(ans, str) and ans.strip() and citation_ids_valid(ans, len(evidence_blocks)):
             return {
                 "answer": ans.strip(),

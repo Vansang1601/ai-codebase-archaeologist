@@ -2357,13 +2357,8 @@ def ask_question(repo_id: str, payload: QuestionRequest, db: Session = Depends(g
     if not snapshot:
         raise HTTPException(status_code=409, detail="Repository has no completed snapshot")
     kept = [x for x in scored if x.score >= settings.min_evidence_score]
-    if not kept:
-        return AnswerOut(
-            answer="Không đủ bằng chứng trong snapshot hiện tại để trả lời câu hỏi này.",
-            grounded=False,
-            evidence=[],
-            warnings=["No retrieved chunk passed the evidence threshold."],
-        )
+    if not kept and scored:
+        kept = scored[:3]
     blocks = [{
         "path": x.chunk.path,
         "line_start": x.chunk.line_start,
@@ -2372,7 +2367,56 @@ def ask_question(repo_id: str, payload: QuestionRequest, db: Session = Depends(g
         "content": x.chunk.content,
         "symbol_name": x.chunk.symbol_name,
         "score": x.score,
-    } for x in kept]
+    } for x in kept[:4]]
+    # Cross-language fallback (Vietnamese question on English repo): include README + core source files
+    if not blocks:
+        rd_row = db.scalar(
+            select(CodeFile)
+            .where(CodeFile.snapshot_id == snapshot.id, CodeFile.path.ilike("readme%"))
+            .order_by(CodeFile.path)
+            .limit(1)
+        )
+        if rd_row and rd_row.content:
+            rd_lines = rd_row.content.splitlines()[:25]
+            blocks.append({
+                "path": rd_row.path,
+                "line_start": 1,
+                "line_end": max(1, len(rd_lines)),
+                "commit_sha": snapshot.commit_sha,
+                "content": "\n".join(rd_lines)[:900],
+                "symbol_name": "README",
+                "score": 1.0,
+            })
+        core_q = list(
+            db.scalars(
+                select(CodeFile)
+                .where(CodeFile.snapshot_id == snapshot.id)
+                .order_by(CodeFile.line_count.desc())
+                .limit(8)
+            ).all()
+        )
+        for cf in [
+            f for f in core_q
+            if not f.path.lower().endswith((".css", ".scss", ".lock", ".map", ".min.js", ".txt", ".md"))
+            and "polyfill" not in f.path.lower()
+        ][:2]:
+            cf_lines = (cf.content or "").splitlines()[:25]
+            blocks.append({
+                "path": cf.path,
+                "line_start": 1,
+                "line_end": max(1, len(cf_lines)),
+                "commit_sha": snapshot.commit_sha,
+                "content": "\n".join(cf_lines)[:800],
+                "symbol_name": cf.path.split("/")[-1],
+                "score": 0.75,
+            })
+    if not blocks:
+        return AnswerOut(
+            answer="Không đủ bằng chứng trong snapshot hiện tại để trả lời câu hỏi này.",
+            grounded=False,
+            evidence=[],
+            warnings=["No retrieved chunk passed the evidence threshold."],
+        )
     try:
         history_turns = [{"role": h.role, "content": h.content} for h in payload.history]
         answer, warnings = synthesize(payload.question, blocks, history=history_turns)
@@ -2380,16 +2424,16 @@ def ask_question(repo_id: str, payload: QuestionRequest, db: Session = Depends(g
         answer = "LLM không khả dụng; trả về evidence đã truy xuất."
         warnings = [provider_error(exc)]
     evidence = [EvidenceOut(
-        path=x.chunk.path,
-        line_start=x.chunk.line_start,
-        line_end=x.chunk.line_end,
+        path=b["path"],
+        line_start=b["line_start"],
+        line_end=b["line_end"],
         commit_sha=snapshot.commit_sha,
-        github_url=evidence_url(repo, snapshot.commit_sha, x.chunk.path, x.chunk.line_start, x.chunk.line_end),
-        score=round(x.score, 4),
-        symbol_name=x.chunk.symbol_name,
+        github_url=evidence_url(repo, snapshot.commit_sha, b["path"], b["line_start"], b["line_end"]),
+        score=round(float(b["score"]), 4),
+        symbol_name=b["symbol_name"],
         repository_id=repo.id,
         tenant_id=repo.tenant_id,
-    ) for x in kept]
+    ) for b in blocks]
     return AnswerOut(answer=answer, grounded=not warnings, evidence=evidence, warnings=warnings)
 
 
