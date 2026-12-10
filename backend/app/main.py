@@ -1724,53 +1724,117 @@ def repo_summary(
         "readme_original": readme_original,
     }
 
-    # Try Gemini / LLM synthesis if configured
+    # Try AI / LLM deep overview synthesis (works for ANY Git URL, even with NO README!)
     ai_used = False
     ai_text = ""
-    context_blocks = [
-        {
-            "path": "REPOSITORY_STRUCTURE",
-            "line_start": 1,
-            "line_end": max(1, len(files)),
-            "commit_sha": snapshot.commit_sha,
-            "content": (
-                f"Repo: {repo.owner}/{repo.name} (branch: {snapshot.branch or 'main'})\n"
-                f"Files: {snapshot.file_count}, Symbols: {snapshot.symbol_count}, Dependencies: {snapshot.dependency_count}\n"
-                f"Languages: {', '.join(f'{k} ({v})' for k, v in top_langs)}\n"
-                f"Top directories: {', '.join(f'{k}/ ({v} files)' for k, v in top_dirs)}\n"
-                f"Tech detected: {', '.join(sorted(tech_stack))}\n"
-                f"Detected features: {', '.join(detected_features[:8])}\n"
-                f"Previous contributors: {', '.join(p['name'] + ' (' + str(p['commits']) + ' commits)' for p in previous_work)}\n"
-                f"README excerpt:\n{readme_text[:800]}"
-            ),
-            "symbol_name": "overview",
-            "score": 1.0,
-        }
-    ]
-    prompt = (
-        "Hãy giải thích rõ ràng bằng tiếng Việt cho người tiếp nhận dự án: "
-        "(1) Dự án này làm về cái gì? (2) Dự án có những chức năng chính nào? (3) Người đi trước đã xây dựng những phần nào và công nghệ sử dụng là gì?"
-        if is_vi
-        else "Explain clearly for an onboarding engineer: (1) What does this project do? (2) What are its main features? (3) What did previous contributors build and what tech stack is used?"
-    )
-    try:
-        answer, _warnings = synthesize(prompt, context_blocks, history=[])
-        if answer and "chưa cấu hình llm" not in answer.lower() and "không khả dụng" not in answer.lower():
-            ai_text = answer
-            ai_used = True
-    except Exception:
-        ai_used = False
+    _summary_cache = globals().setdefault("_SUMMARY_AI_CACHE", {})
+    from .llm.registry import get_llm_status as _get_llm_status
 
-    # When UI is Vietnamese and README was in English, ensure what_it_does is in clear, specific Vietnamese!
-    if is_vi and readme_original:
-        vi_from_ai = ""
-        if ai_used and ai_text:
-            for ln in ai_text.splitlines():
-                cleaned = _re.sub(r"^[\s\-*#\d.)]+", "", ln).strip()
-                if len(cleaned) > 35 and not _looks_english(cleaned):
-                    vi_from_ai = cleaned[:360]
-                    break
-        what_it_does = vi_from_ai or inferred_summary
+    _llm_st = _get_llm_status()
+    _cache_key = (snapshot.id, lang, _llm_st.get("model") or "none")
+    if _cache_key in _summary_cache:
+        ai_text, ai_used = _summary_cache[_cache_key]
+    else:
+        subsystems_str = ", ".join(
+            f"{d['name']}/ ({d['files']} files - {d['role']})" for d in directory_roles[:6]
+        )
+        ui_routes_str = ", ".join(p["route"] for p in ui_pages[:10]) or "None detected"
+        caps_str = ", ".join(c["title"] for c in domain_capabilities[:6]) or "None detected"
+        context_blocks = [
+            {
+                "path": "REPOSITORY_STRUCTURE",
+                "line_start": 1,
+                "line_end": max(1, len(files)),
+                "commit_sha": snapshot.commit_sha,
+                "content": (
+                    f"Repo: {repo.owner}/{repo.name} (display: {repo.display_name or repo.name}, branch: {snapshot.branch or 'main'})\n"
+                    f"Files: {snapshot.file_count}, Symbols: {snapshot.symbol_count}, Dependencies: {snapshot.dependency_count}\n"
+                    f"Languages: {', '.join(f'{k} ({v})' for k, v in top_langs)}\n"
+                    f"Subsystems: {subsystems_str}\n"
+                    f"Tech detected: {', '.join(sorted(tech_stack)[:10])}\n"
+                    f"Database Entities/Tables: {', '.join(entity_names[:12]) or 'None detected'}\n"
+                    f"API / Servlet Routes: {', '.join(api_endpoints[:12]) or 'None detected'}\n"
+                    f"UI Pages: {ui_routes_str}\n"
+                    f"Capabilities: {caps_str}\n"
+                    + (
+                        f"README excerpt ({readme_path}):\n{readme_text[:900]}"
+                        if readme_text
+                        else "README: KHÔNG CÓ README — hãy đọc trực tiếp cấu trúc, bảng dữ liệu, routes và các tệp mã nguồn đính kèm để kết luận cụ thể dự án làm về lĩnh vực gì."
+                    )
+                ),
+                "symbol_name": "overview",
+                "score": 1.0,
+            }
+        ]
+        # Attach up to 4 real core source files (especially vital when README is absent or repo is unfamiliar)
+        sample_candidates: list[CodeFile] = []
+        picked_paths: set[str] = set()
+        priority_paths = [m["path"] for m in key_modules[:2]] + [ep["path"] for ep in entrypoints[:2]]
+        file_by_path = {f.path: f for f in files}
+        for pp in priority_paths:
+            if pp in file_by_path and pp not in picked_paths:
+                sample_candidates.append(file_by_path[pp])
+                picked_paths.add(pp)
+        for f in files:
+            if len(sample_candidates) >= 4:
+                break
+            fl = f.path.lower()
+            if f.path not in picked_paths and any(k in fl for k in ("schema.sql", "models.", "controller", "servlet", "router", "package.json", "pom.xml")):
+                sample_candidates.append(f)
+                picked_paths.add(f.path)
+        for sf in sample_candidates[:4]:
+            snippet_lines = (sf.content or "").splitlines()[:35]
+            if snippet_lines:
+                context_blocks.append({
+                    "path": sf.path,
+                    "line_start": 1,
+                    "line_end": len(snippet_lines),
+                    "commit_sha": snapshot.commit_sha,
+                    "content": "\n".join(snippet_lines)[:1200],
+                    "symbol_name": sf.path.split("/")[-1],
+                    "score": 0.9,
+                })
+
+        prompt = (
+            "Bạn là chuyên gia khảo cổ mã nguồn. Dựa CHỈ trên cấu trúc, bảng dữ liệu, route và các tệp mã nguồn thật được cung cấp (kể cả khi KHÔNG có README), "
+            "hãy viết một đoạn mô tả Tổng quan súc tích bằng tiếng Việt (2 đến 3 câu, KHÔNG mở đầu bằng tiêu đề thừa, KHÔNG nói chung chung 'là ứng dụng web fullstack'): "
+            "Nêu rõ (1) Dự án này làm về lĩnh vực/nghiệp vụ cụ thể gì và dành cho ai, (2) Các chức năng xử lý & dữ liệu chính có thật trong code, (3) Công nghệ lõi."
+            if is_vi
+            else "As a codebase archaeologist, based ONLY on the provided structure, tables, routes, and real source files (even if README is missing), "
+            "write a concise 2-3 sentence overview explaining specifically what domain/product this project is, its concrete capabilities and data entities, and its core stack."
+        )
+        try:
+            answer, _warnings = synthesize(prompt, context_blocks, history=[])
+            if (
+                answer
+                and "chưa cấu hình llm" not in answer.lower()
+                and "không khả dụng" not in answer.lower()
+                and "chưa đủ bằng chứng" not in answer.lower()[:40]
+            ):
+                ai_text = answer.strip()
+                ai_used = True
+                if len(_summary_cache) > 128:
+                    _summary_cache.clear()
+                _summary_cache[_cache_key] = (ai_text, True)
+        except Exception:
+            ai_used = False
+
+    # Use AI-synthesized overview directly when README is missing, English (under VI UI), or unfamiliar domain!
+    if ai_used and ai_text and (not readme_lead or (is_vi and readme_original) or not matched_domain_vi):
+        clean_ai_lines: list[str] = []
+        for ln in ai_text.splitlines():
+            cleaned = _re.sub(r"^[\s\-*#\d.)]+", "", ln).strip()
+            cleaned = _re.sub(r"\[E\d+\]", "", cleaned).strip()
+            cleaned = _re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+            if len(cleaned) > 25 and (not is_vi or not _looks_english(cleaned)):
+                clean_ai_lines.append(cleaned)
+            if len(" ".join(clean_ai_lines)) >= 340:
+                break
+        ai_lead = " ".join(clean_ai_lines)[:420].strip()
+        if len(ai_lead) >= 40:
+            what_it_does = ai_lead
+    elif is_vi and readme_original:
+        what_it_does = inferred_summary
 
     if not ai_text:
         lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"
