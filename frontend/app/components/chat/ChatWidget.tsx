@@ -43,27 +43,48 @@ export default function ChatWidget({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Tải lịch sử hội thoại từ PostgreSQL theo từng dự án
+  // Tải lịch sử hội thoại từ PostgreSQL + fallback localStorage theo từng dự án
   useEffect(() => {
     let alive = true;
+    const storageKey = `archaeologist_chat_${projectKey}`;
+    try {
+      const cached = localStorage.getItem(storageKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      }
+    } catch {}
+
     api
       .chatHistory(projectKey)
       .then((res) => {
         if (!alive) return;
-        setMessages(
-          (res.messages || []).map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            evidence: m.evidence || [],
-          }))
-        );
+        const dbMsgs = (res.messages || []).map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          evidence: m.evidence || [],
+        }));
+        if (dbMsgs.length > 0) {
+          setMessages(dbMsgs);
+        }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
   }, [projectKey]);
+
+  useEffect(() => {
+    const storageKey = `archaeologist_chat_${projectKey}`;
+    try {
+      if (messages.length > 0) {
+        localStorage.setItem(storageKey, JSON.stringify(messages.slice(-40)));
+      }
+    } catch {}
+  }, [messages, projectKey]);
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();

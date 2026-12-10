@@ -518,6 +518,7 @@ export function Ask({
   const vi = locale === "vi";
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState<AskResult | null>(null);
+  const [qaHistory, setQaHistory] = useState<Array<{ id: string; question: string; createdAt: string; result: AskResult }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [activePreset, setActivePreset] = useState<string | null>(null);
@@ -525,6 +526,25 @@ export function Ask({
   const [covData, setCovData] = useState<CoveragePack | null>(null);
   const [labBusy, setLabBusy] = useState<"drift" | "coverage" | null>(null);
   const [labErr, setLabErr] = useState("");
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`archaeologist_qa_history_${repo.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setQaHistory(parsed);
+          if (parsed[0]?.result) {
+            setResult(parsed[0].result);
+          }
+        }
+      } else {
+        setQaHistory([]);
+      }
+    } catch {
+      setQaHistory([]);
+    }
+  }, [repo.id]);
 
   async function runDriftCheck() {
     if (labBusy) return;
@@ -593,17 +613,40 @@ export function Ask({
   ];
 
   async function executeInspection(promptText: string) {
-    if (busy || promptText.trim().length < 2) return;
+    const cleanQ = promptText.trim();
+    if (busy || cleanQ.length < 2) return;
     setBusy(true);
     setError("");
     setResult(null);
     try {
-      setResult(await api.ask(repo.id, promptText.trim()));
+      const res = await api.ask(repo.id, cleanQ);
+      setResult(res);
+      const entry = {
+        id: `${Date.now()}`,
+        question: cleanQ,
+        createdAt: new Date().toLocaleTimeString(vi ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" }),
+        result: res,
+      };
+      setQaHistory((prev) => {
+        const next = [entry, ...prev].slice(0, 25);
+        try {
+          localStorage.setItem(`archaeologist_qa_history_${repo.id}`, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
     } catch (err) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function clearQaHistory() {
+    setQaHistory([]);
+    setResult(null);
+    try {
+      localStorage.removeItem(`archaeologist_qa_history_${repo.id}`);
+    } catch {}
   }
 
   function handleSelectPreset(preset: (typeof presets)[0]) {
@@ -873,6 +916,55 @@ export function Ask({
       {error && (
         <div className="notice error" role="alert">
           {error}
+        </div>
+      )}
+
+      {/* Persistent Q&A History for this Repository */}
+      {qaHistory.length > 0 && (
+        <div
+          style={{
+            marginTop: 12,
+            marginBottom: 14,
+            padding: "12px 14px",
+            borderRadius: 12,
+            background: "var(--jewel-glass-soft)",
+            border: "1px solid var(--jewel-border)",
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <strong style={{ fontSize: 13.5, color: "var(--jewel-mint)" }}>
+              {vi ? `Lịch sử hỏi đáp (${qaHistory.length})` : `Q&A History (${qaHistory.length})`}
+            </strong>
+            <button
+              type="button"
+              className="jewel-ghost-btn"
+              style={{ padding: "3px 9px", fontSize: 12 }}
+              onClick={clearQaHistory}
+            >
+              {vi ? "Xóa lịch sử" : "Clear history"}
+            </button>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {qaHistory.slice(0, 8).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="jewel-subtab"
+                aria-pressed={result === item.result}
+                style={{ fontSize: 12.5, padding: "5px 10px", maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                onClick={() => {
+                  setQuestion(item.question);
+                  setResult(item.result);
+                }}
+                title={item.question}
+              >
+                <span className="muted" style={{ marginRight: 6 }}>{item.createdAt}</span>
+                {item.question}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
