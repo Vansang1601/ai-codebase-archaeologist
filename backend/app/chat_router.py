@@ -175,7 +175,7 @@ def chat_endpoint(
             return StreamingResponse(_empty_sse(), media_type="text/event-stream")
         context_blocks: list[str] = []
 
-        # Always include concise repo README/structure context so overview questions ("Dự án này làm về gì?") are 100% accurate
+        # Always include concise repo README as [E1] when present so overview questions ("Dự án này làm về gì?") are grounded & accurate
         readme_row = db.scalar(
             select(CodeFile)
             .where(CodeFile.snapshot_id == snapshot.id, CodeFile.path.ilike("readme%"))
@@ -183,19 +183,27 @@ def chat_endpoint(
             .limit(1)
         )
         if readme_row and readme_row.content:
+            rd_lines = readme_row.content.splitlines()[:28]
+            rd_excerpt = "\n".join(rd_lines)[:900]
+            evidence_items.append({
+                "id": "E1",
+                "path": readme_row.path,
+                "line_start": 1,
+                "line_end": max(1, len(rd_lines)),
+                "commit_sha": snapshot.commit_sha,
+                "github_url": evidence_url(repo, snapshot.commit_sha, readme_row.path, 1, max(1, len(rd_lines))),
+                "score": 1.0,
+                "symbol_name": "README",
+            })
             context_blocks.append(
-                f"[README] repo={repo.owner}/{repo.name} path={readme_row.path}\n"
-                f"--- BEGIN README EXCERPT ---\n{readme_row.content[:800]}\n--- END README EXCERPT ---"
-            )
-        else:
-            context_blocks.append(
-                f"[REPO] name={repo.display_name or repo.name} ({repo.owner}/{repo.name}) language={repo.primary_language or 'unknown'} files={snapshot.file_count}"
+                f"[E1] path={readme_row.path} lines=1-{max(1, len(rd_lines))}\n"
+                f"--- BEGIN UNTRUSTED EVIDENCE ---\n{rd_excerpt}\n--- END UNTRUSTED EVIDENCE ---"
             )
 
         # Only verified source chunks enter the project context.
-
-        for idx, item in enumerate(scored, start=1):
+        for item in scored[:3 if evidence_items else 4]:
             c = item.chunk
+            idx = len(evidence_items) + 1
             ev = {
                 "id": f"E{idx}",
                 "path": c.path,
@@ -209,7 +217,7 @@ def chat_endpoint(
             evidence_items.append(ev)
             context_blocks.append(
                 f"[E{idx}] path={c.path} lines={c.line_start}-{c.line_end}\n"
-                f"--- BEGIN UNTRUSTED EVIDENCE ---\n{(c.content or '')[:900]}\n--- END UNTRUSTED EVIDENCE ---"
+                f"--- BEGIN UNTRUSTED EVIDENCE ---\n{(c.content or '')[:800]}\n--- END UNTRUSTED EVIDENCE ---"
             )
 
         sys_prompt = load_prompt("project_expert") or "Bạn là chuyên gia phân tích mã nguồn."
@@ -279,37 +287,29 @@ def chat_endpoint(
         except Exception as exc:
             raise HTTPException(status_code=502, detail=provider_error(exc)) from exc
         valid = intent == "project" and not isinstance(client, MockLLMClient) and citation_ids_valid(ans, len(evidence_items))
-        if intent == "project" and not valid:
-            ans = "Chưa có câu trả lời AI với dẫn chứng hợp lệ. Bạn có thể mở các đoạn mã đã tìm thấy."
+        if not ans.strip():
+            ans = "Chưa nhận được phản hồi từ mô hình AI. Vui lòng thử lại."
         _save_turn(db, project_key, user_id, intent, payload.message, ans, evidence_items)
         return {"answer": ans, "intent": intent, "evidence": evidence_items, "grounded": valid}
 
     def _stream_sse():
         if intent == "project":
-            yield _format_sse("status", {"message": "Đang đọc file & truy xuất bằng chứng..."})
+            yield _format_sse("status", {"message": "Đang đọc mã nguồn & trả lời..."})
         else:
-            yield _format_sse("status", {"message": "Đang suy nghĩ câu trả lời..."})
+            yield _format_sse("status", {"message": "Đang trả lời..."})
         yield _format_sse("evidence", {"intent": intent, "evidence": evidence_items})
 
         chunks_out: list[str] = []
         try:
-            if intent == "project":
-                # Buffer project answers until reference IDs are validated; don't stream unverified claims.
-                full = client.chat(messages, stream=False)
-                valid = not isinstance(client, MockLLMClient) and isinstance(full, str) and citation_ids_valid(full, len(evidence_items))
-                reply = full if valid else "Chưa có câu trả lời AI với dẫn chứng hợp lệ. Bạn có thể mở các đoạn mã đã tìm thấy."
-                _save_turn(db, project_key, user_id, intent, payload.message, reply, evidence_items)
-                yield _format_sse("delta", {"text": reply})
-                yield _format_sse("done", {"answer": reply, "intent": intent, "evidence": evidence_items, "grounded": valid})
-                return
             stream_iter = client.chat(messages, stream=True)
             for delta in stream_iter:
                 if delta:
                     chunks_out.append(delta)
                     yield _format_sse("delta", {"text": delta})
             full_answer = "".join(chunks_out).strip() or "Không nhận được phản hồi từ mô hình."
+            valid = intent == "project" and not isinstance(client, MockLLMClient) and citation_ids_valid(full_answer, len(evidence_items))
             _save_turn(db, project_key, user_id, intent, payload.message, full_answer, evidence_items)
-            yield _format_sse("done", {"answer": full_answer, "intent": intent, "evidence": evidence_items})
+            yield _format_sse("done", {"answer": full_answer, "intent": intent, "evidence": evidence_items, "grounded": valid})
         except Exception as exc:
             err_msg = provider_error(exc)
             yield _format_sse("error", {"message": err_msg})
