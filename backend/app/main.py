@@ -1165,11 +1165,20 @@ def repo_summary(
     cap_rules = [
         (
             "code_intel",
-            ("repository", "snapshot", "archaeologist", "parser", "retrieval", "qlora", "chunking", "dependency", "security_audit"),
+            ("archaeologist", "codefile", "qlora", "chunking", "security_audit", "erd_extractor"),
             "Phân tích & Khảo cổ Mã nguồn AI" if lang != "en" else "AI Codebase Intelligence",
             "Quét kho GitHub/ZIP/thư mục, bóc tách AST, dựng đồ thị phụ thuộc, kiểm định bảo mật và hỏi đáp AI có dẫn chứng."
             if lang != "en"
             else "Scans repos/ZIPs/folders, parses AST, maps dependencies, audits security, and runs cited AI Q&A.",
+            2,
+        ),
+        (
+            "todo_task",
+            ("todo", "todomvc", "task", "checklist", "kanban", "sprint"),
+            "Quản lý Công việc & Danh sách Việc cần làm (Todo)" if lang != "en" else "Task & Todo Management",
+            "Tạo mới, đánh dấu hoàn thành, lọc trạng thái và quản lý danh sách công việc cần làm."
+            if lang != "en"
+            else "Create, toggle completion, filter, and manage todo/task items.",
             1,
         ),
         (
@@ -1465,11 +1474,11 @@ def repo_summary(
             "Blog & Content Management",
         ),
         (
-            ("task", "kanban", "sprint", "issue"),
-            "ứng dụng quản lý công việc & theo dõi tiến độ dự án theo đầu việc và trạng thái xử lý",
-            "project and task management web app for tracking issues, boards, and workflows",
-            "Ứng dụng Quản lý Công việc",
-            "Task & Project Manager",
+            ("todo", "todomvc", "todomodel", "task", "kanban", "sprint"),
+            "ứng dụng quản lý công việc & danh sách việc cần làm (Todo / Task), hỗ trợ thêm, lọc, đánh dấu hoàn thành và so sánh triển khai trên các framework",
+            "todo and task management web application for creating, filtering, and completing task items",
+            "Ứng dụng Quản lý Công việc (Todo)",
+            "Todo & Task Application",
         ),
         (
             ("expense", "budget", "wallet", "transaction", "invoice"),

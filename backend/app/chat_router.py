@@ -18,7 +18,7 @@ from .auth_models import User
 from .database import get_db
 from .llm import get_llm_client, load_prompt, provider_error
 from .llm.chat_provider import get_chat_client, get_chat_status
-from .models import ChatMessage, Repository, CommitRecord, PullRequest
+from .models import ChatMessage, CodeFile, Repository, CommitRecord, PullRequest
 from .rate_limit import check_daily_quota
 from .retrieval import evidence_url, latest_snapshot, retrieve
 
@@ -174,6 +174,23 @@ def chat_endpoint(
                 yield _format_sse("done", {"answer": reply, "intent": intent, "evidence": [], "grounded": False})
             return StreamingResponse(_empty_sse(), media_type="text/event-stream")
         context_blocks: list[str] = []
+
+        # Always include concise repo README/structure context so overview questions ("Dự án này làm về gì?") are 100% accurate
+        readme_row = db.scalar(
+            select(CodeFile)
+            .where(CodeFile.snapshot_id == snapshot.id, CodeFile.path.ilike("readme%"))
+            .order_by(CodeFile.path)
+            .limit(1)
+        )
+        if readme_row and readme_row.content:
+            context_blocks.append(
+                f"[README] repo={repo.owner}/{repo.name} path={readme_row.path}\n"
+                f"--- BEGIN README EXCERPT ---\n{readme_row.content[:800]}\n--- END README EXCERPT ---"
+            )
+        else:
+            context_blocks.append(
+                f"[REPO] name={repo.display_name or repo.name} ({repo.owner}/{repo.name}) language={repo.primary_language or 'unknown'} files={snapshot.file_count}"
+            )
 
         # Only verified source chunks enter the project context.
 
