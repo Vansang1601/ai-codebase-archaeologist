@@ -1,70 +1,14 @@
 {
-  "splits": {
-    "train": {
-      "total_examples": 17,
-      "reviewed_examples": 17,
-      "valid_citation_examples": 17,
-      "unique_source_files": 12,
-      "by_repository": {
-        "https://github.com/pallets/flask.git": 8,
-        "https://github.com/pallets/click.git": 9
-      },
-      "by_task_type": {
-        "code_and_description": 16,
-        "insufficient_evidence": 1
-      },
-      "licenses": {
-        "BSD-3-Clause": 17
-      }
-    },
-    "validation": {
-      "total_examples": 3,
-      "reviewed_examples": 3,
-      "valid_citation_examples": 3,
-      "unique_source_files": 3,
-      "by_repository": {
-        "https://github.com/pallets/flask.git": 1,
-        "https://github.com/pallets/click.git": 2
-      },
-      "by_task_type": {
-        "code_and_description": 3
-      },
-      "licenses": {
-        "BSD-3-Clause": 3
-      }
-    },
-    "test": {
-      "total_examples": 3,
-      "reviewed_examples": 3,
-      "valid_citation_examples": 3,
-      "unique_source_files": 3,
-      "by_repository": {
-        "https://github.com/pallets/flask.git": 1,
-        "https://github.com/pallets/click.git": 2
-      },
-      "by_task_type": {
-        "code_and_description": 3
-      },
-      "licenses": {
-        "BSD-3-Clause": 3
-      }
-    }
+  "total_reviewed": 94,
+  "repositories": {
+    "https://github.com/local-study/acnpm-repairflow": 26,
+    "https://github.com/local-study/web-quan-li-tiem-banh": 18,
+    "https://github.com/pallets/click": 25,
+    "https://github.com/pallets/flask": 25
   },
-  "total": {
-    "total_examples": 23,
-    "reviewed_examples": 23,
-    "valid_citation_examples": 23,
-    "unique_source_files": 18,
-    "by_repository": {
-      "https://github.com/pallets/flask.git": 10,
-      "https://github.com/pallets/click.git": 13
-    },
-    "by_task_type": {
-      "code_and_description": 22,
-      "insufficient_evidence": 1
-    },
-    "licenses": {
-      "BSD-3-Clause": 23
-    }
+  "splits": {
+    "train": 63,
+    "validation": 16,
+    "test": 15
   }
 }

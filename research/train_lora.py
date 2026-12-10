@@ -52,8 +52,8 @@ def main():
     keys = [{(r["repository"].lower().removesuffix(".git"), r["evidence"][0]["path"]) for r in sets[k]} for k in sets]
     if any(keys[i] & keys[j] for i in range(3) for j in range(i + 1, 3)):
         raise ValueError("Source-file leakage across splits")
-    if any(len({r["repository"] for r in rows}) != 2 for rows in sets.values()):
-        raise ValueError("Each split must include both repositories")
+    if any(len({r["repository"] for r in rows}) < 2 for rows in sets.values()):
+        raise ValueError("Each split must include at least two repositories")
 
     if a.dry_run:
         summary = {
