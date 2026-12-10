@@ -57,7 +57,11 @@ def latest_snapshot(db: Session, repo_id: str) -> Snapshot | None:
 def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot: Snapshot|None=None) -> tuple[Snapshot|None,list[ScoredChunk]]:
     snapshot = snapshot if snapshot is not None else latest_snapshot(db,repo_id)
     if snapshot is None or snapshot.repository_id != repo_id or snapshot.status!='ready': return None,[]
-    rows=db.scalars(select(Chunk).where(Chunk.snapshot_id==snapshot.id).order_by(Chunk.id)).all()
+    _junk_suffixes = (".cache.js", ".min.js", ".min.css", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", ".map", ".bundle.js")
+    raw_rows=db.scalars(select(Chunk).where(Chunk.snapshot_id==snapshot.id).order_by(Chunk.id).limit(1800)).all()
+    rows=[ch for ch in raw_rows if not ch.path.lower().endswith(_junk_suffixes) and len(ch.content or '') <= 12000]
+    if not rows:
+        rows = raw_rows[:400]
     qvec=hash_vector(question); docs=[]; by_id={}; model=model_name(); parsed=[]
     for ch in rows:
         try: h,sem=unpack(ch.vector_json,model)
