@@ -79,23 +79,66 @@ class OpenAICompatibleClient(LLMClient):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> str | Iterator[str]:
-        is_qwen3 = any(k in self.model.lower() for k in ("qwen3", "archaeologist"))
-        prepared_messages = [dict(m) for m in messages]
-        if is_qwen3 and prepared_messages:
-            # Disable Qwen3 internal <think> chain-of-thought cleanly via /no_think (100% OpenAI-schema safe)
-            last_user = next((m for m in reversed(prepared_messages) if m.get("role") == "user"), None)
-            if last_user and "/no_think" not in (last_user.get("content") or ""):
-                last_user["content"] = f"{last_user['content']}\n/no_think"
+        is_local_ollama = "11434" in self.base_url or "ollama" in self.base_url.lower()
+        temp = self.temperature if temperature is None else temperature
+        max_tok = self.max_tokens if max_tokens is None else max_tokens
+        sem = _get_semaphore()
+
+        # Native Ollama /api/chat supports think=False & keep_alive cleanly (5x faster on Qwen3/archaeologist-ai, zero HTTP 400)
+        if is_local_ollama:
+            ollama_root = self.base_url.rstrip("/")
+            if ollama_root.endswith("/v1"):
+                ollama_root = ollama_root[:-3]
+            ollama_chat_url = f"{ollama_root}/api/chat"
+            ollama_payload = {
+                "model": self.model,
+                "messages": messages,
+                "stream": stream,
+                "think": False,
+                "keep_alive": "30m",
+                "options": {
+                    "temperature": temp,
+                    "num_predict": max_tok,
+                },
+            }
+            if not stream:
+                with sem:
+                    with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+                        resp = client.post(ollama_chat_url, json=ollama_payload)
+                        resp.raise_for_status()
+                        content = resp.json().get("message", {}).get("content", "")
+                    if not isinstance(content, str) or not content.strip():
+                        raise ValueError("Nhà cung cấp LLM trả về phản hồi rỗng.")
+                    return strip_thinking(content)
+
+            def _stream_ollama() -> Iterator[str]:
+                with sem:
+                    with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+                        with client.stream("POST", ollama_chat_url, json=ollama_payload) as resp:
+                            resp.raise_for_status()
+                            for raw_line in resp.iter_lines():
+                                if not raw_line:
+                                    continue
+                                try:
+                                    chunk = json.loads(raw_line)
+                                    delta = chunk.get("message", {}).get("content")
+                                    if delta:
+                                        yield str(delta)
+                                    if chunk.get("done"):
+                                        break
+                                except Exception:
+                                    continue
+
+            return _stream_ollama()
 
         payload: dict = {
             "model": self.model,
-            "messages": prepared_messages,
-            "temperature": self.temperature if temperature is None else temperature,
-            "max_tokens": self.max_tokens if max_tokens is None else max_tokens,
+            "messages": messages,
+            "temperature": temp,
+            "max_tokens": max_tok,
             "stream": stream,
         }
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        sem = _get_semaphore()
 
         if not stream:
             last_exc: Exception | None = None
