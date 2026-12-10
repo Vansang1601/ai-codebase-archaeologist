@@ -1733,117 +1733,186 @@ def repo_summary(
         "readme_original": readme_original,
     }
 
-    # Try AI / LLM deep overview synthesis (works for ANY Git URL, even with NO README!)
+    # Try AI / LLM deep overview & feature synthesis (directly calls archaeologist-ai:v1 / configured LLM, works on ANY repo even with NO README!)
     ai_used = False
     ai_text = ""
+    ai_badge = ""
+    ai_summary = ""
+    ai_features: list[dict] = []
     _summary_cache = globals().setdefault("_SUMMARY_AI_CACHE", {})
-    from .llm.registry import get_llm_status as _get_llm_status
+    from .llm.registry import get_llm_status as _get_llm_status, get_llm_client as _get_llm_client
+    from .llm.mock import MockLLMClient as _MockLLMClient
 
     _llm_st = _get_llm_status()
-    _cache_key = (snapshot.id, lang, _llm_st.get("model") or "none")
-    if _cache_key in _summary_cache:
-        ai_text, ai_used = _summary_cache[_cache_key]
-    else:
-        subsystems_str = ", ".join(
-            f"{d['name']}/ ({d['files']} files - {d['role']})" for d in directory_roles[:6]
-        )
-        ui_routes_str = ", ".join(p["route"] for p in ui_pages[:10]) or "None detected"
-        caps_str = ", ".join(c["title"] for c in domain_capabilities[:6]) or "None detected"
-        context_blocks = [
-            {
-                "path": "REPOSITORY_STRUCTURE",
-                "line_start": 1,
-                "line_end": max(1, len(files)),
-                "commit_sha": snapshot.commit_sha,
-                "content": (
-                    f"Repo: {repo.owner}/{repo.name} (display: {repo.display_name or repo.name}, branch: {snapshot.branch or 'main'})\n"
-                    f"Files: {snapshot.file_count}, Symbols: {snapshot.symbol_count}, Dependencies: {snapshot.dependency_count}\n"
-                    f"Languages: {', '.join(f'{k} ({v})' for k, v in top_langs)}\n"
-                    f"Subsystems: {subsystems_str}\n"
-                    f"Tech detected: {', '.join(sorted(tech_stack)[:10])}\n"
-                    f"Database Entities/Tables: {', '.join(entity_names[:12]) or 'None detected'}\n"
-                    f"API / Servlet Routes: {', '.join(api_endpoints[:12]) or 'None detected'}\n"
-                    f"UI Pages: {ui_routes_str}\n"
-                    f"Capabilities: {caps_str}\n"
-                    + (
-                        f"README excerpt ({readme_path}):\n{readme_text[:900]}"
-                        if readme_text
-                        else "README: KHÔNG CÓ README — hãy đọc trực tiếp cấu trúc, bảng dữ liệu, routes và các tệp mã nguồn đính kèm để kết luận cụ thể dự án làm về lĩnh vực gì."
-                    )
-                ),
-                "symbol_name": "overview",
-                "score": 1.0,
-            }
-        ]
-        # Attach up to 4 real core source files (especially vital when README is absent or repo is unfamiliar)
-        sample_candidates: list[CodeFile] = []
-        picked_paths: set[str] = set()
-        priority_paths = [m["path"] for m in key_modules[:2]] + [ep["path"] for ep in entrypoints[:2]]
-        file_by_path = {f.path: f for f in files}
-        for pp in priority_paths:
-            if pp in file_by_path and pp not in picked_paths:
-                sample_candidates.append(file_by_path[pp])
-                picked_paths.add(pp)
-        for f in files:
-            if len(sample_candidates) >= 4:
-                break
-            fl = f.path.lower()
-            if f.path not in picked_paths and any(k in fl for k in ("schema.sql", "models.", "controller", "servlet", "router", "package.json", "pom.xml")):
-                sample_candidates.append(f)
-                picked_paths.add(f.path)
-        for sf in sample_candidates[:4]:
-            snippet_lines = (sf.content or "").splitlines()[:35]
-            if snippet_lines:
-                context_blocks.append({
-                    "path": sf.path,
-                    "line_start": 1,
-                    "line_end": len(snippet_lines),
-                    "commit_sha": snapshot.commit_sha,
-                    "content": "\n".join(snippet_lines)[:1200],
-                    "symbol_name": sf.path.split("/")[-1],
-                    "score": 0.9,
-                })
-
-        prompt = (
-            "Bạn là chuyên gia khảo cổ mã nguồn. Dựa CHỈ trên cấu trúc, bảng dữ liệu, route và các tệp mã nguồn thật được cung cấp (kể cả khi KHÔNG có README), "
-            "hãy viết một đoạn mô tả Tổng quan súc tích bằng tiếng Việt (2 đến 3 câu, KHÔNG mở đầu bằng tiêu đề thừa, KHÔNG nói chung chung 'là ứng dụng web fullstack'): "
-            "Nêu rõ (1) Dự án này làm về lĩnh vực/nghiệp vụ cụ thể gì và dành cho ai, (2) Các chức năng xử lý & dữ liệu chính có thật trong code, (3) Công nghệ lõi."
-            if is_vi
-            else "As a codebase archaeologist, based ONLY on the provided structure, tables, routes, and real source files (even if README is missing), "
-            "write a concise 2-3 sentence overview explaining specifically what domain/product this project is, its concrete capabilities and data entities, and its core stack."
-        )
+    _llm_client = _get_llm_client()
+    _cur_model = _llm_st.get("model") or "none"
+    file_by_path = {f.path: f for f in files}
+    _cache_key = (snapshot.id, lang, _cur_model)
+    # Restore persistent AI summary from PostgreSQL if server restarted so cached repos load in <0.2s
+    if _cache_key not in _summary_cache and snapshot.summary_json:
         try:
-            answer, _warnings = synthesize(prompt, context_blocks, history=[])
+            _saved = json.loads(snapshot.summary_json)
             if (
-                answer
-                and "chưa cấu hình llm" not in answer.lower()
-                and "không khả dụng" not in answer.lower()
-                and "chưa đủ bằng chứng" not in answer.lower()[:40]
+                isinstance(_saved, dict)
+                and _saved.get("ai_generated") is True
+                and _saved.get("lang") == lang
+                and _saved.get("ai_model") == _cur_model
+                and _saved.get("what_it_does")
             ):
-                ai_text = answer.strip()
-                ai_used = True
-                if len(_summary_cache) > 128:
-                    _summary_cache.clear()
-                _summary_cache[_cache_key] = (ai_text, True)
+                _saved_feats = [
+                    c for c in (_saved.get("domain_capabilities") or [])
+                    if isinstance(c, dict) and str(c.get("id", "")).startswith("ai-cap-")
+                ]
+                _summary_cache[_cache_key] = (
+                    str(_saved.get("summary") or _saved.get("what_it_does")),
+                    True,
+                    str(_saved.get("app_kind_label") or ""),
+                    str(_saved.get("what_it_does") or ""),
+                    _saved_feats,
+                )
+        except Exception:
+            pass
+    if _cache_key in _summary_cache:
+        ai_text, ai_used, ai_badge, ai_summary, ai_features = _summary_cache[_cache_key]
+    elif not isinstance(_llm_client, _MockLLMClient):
+        subsystems_str = ", ".join(
+            f"{d['name']}/ ({d['files']} files)" for d in directory_roles[:6]
+        )
+        source_file_list = [
+            f.path for f in files
+            if not f.path.lower().endswith((".css", ".scss", ".png", ".jpg", ".svg", ".ico", ".lock", ".map", ".min.js", ".txt"))
+            and "polyfill" not in f.path.lower()
+        ][:30]
+        # Attach up to 2 concise core source snippets (keeps cold latency fast on 4GB GPUs)
+        snippet_parts: list[str] = []
+        picked_paths: set[str] = set()
+        for pp in ([m["path"] for m in key_modules[:2]] + [ep["path"] for ep in entrypoints[:2]] + source_file_list[:4]):
+            if len(snippet_parts) >= 2:
+                break
+            if pp in file_by_path and pp not in picked_paths and not pp.lower().endswith((".md", ".html", ".json")):
+                cf = file_by_path[pp]
+                slines = (cf.content or "").splitlines()[:16]
+                if slines:
+                    snippet_parts.append(f"--- {pp} ---\n" + "\n".join(slines)[:420])
+                    picked_paths.add(pp)
+
+        repo_brief = (
+            f"Repo: {repo.owner}/{repo.name} (tên hiển thị: {repo.display_name or repo.name})\n"
+            f"Công nghệ: {', '.join(sorted(tech_stack)[:10]) or 'N/A'}\n"
+            f"Phân hệ: {subsystems_str or 'root'}\n"
+            f"Danh sách tệp mã nguồn thật: {', '.join(source_file_list)}\n"
+            f"Bảng CSDL / Entities: {', '.join(entity_names[:10]) or 'Không có'}\n"
+            f"API/Routes: {', '.join(api_endpoints[:10]) or 'Không có'}\n"
+            + (
+                f"README ({readme_path}):\n{readme_text[:550]}\n"
+                if readme_text
+                else "README: Không có README — suy luận trực tiếp từ danh sách tệp và đoạn code thật bên dưới.\n"
+            )
+            + ("\nTrích đoạn code thật:\n" + "\n\n".join(snippet_parts) if snippet_parts else "")
+        )
+        need_ai_features = len(domain_capabilities) < 3
+        if is_vi:
+            sys_msg = (
+                "Bạn là chuyên gia phân tích mã nguồn. Chỉ dựa trên dữ liệu tệp thật được cung cấp, tuyệt đối không bịa tên tệp. "
+                "Trả về DUY NHẤT một đối tượng JSON hợp lệ (không bọc markdown ```) theo mẫu:\n"
+                '{"domain_badge": "nhãn ngắn 2-5 từ đúng thể loại dự án (VD: Trò chơi Giải đố Web, Website Bán hàng, Thư viện CLI)", '
+                '"summary": "2-3 câu tiếng Việt rõ ràng mô tả cụ thể dự án làm về gì, đối tượng dùng và tính năng chính", '
+                '"features": [{"title": "Tên chức năng nghiệp vụ/xử lý (không ghi tên giao diện)", "desc": "1 câu ngắn chức năng này làm gì", "files": ["duong/dan/tep/that.js"]}]}'
+            )
+            user_msg = (
+                f"Phân tích dự án sau và trả về JSON (liệt kê {'3 đến 5' if need_ai_features else '2 đến 4'} chức năng xử lý chính chỉ dùng đường dẫn có trong Danh sách tệp mã nguồn thật):\n\n{repo_brief}"
+            )
+        else:
+            sys_msg = (
+                "You are a codebase intelligence expert. Rely ONLY on the provided files; never invent paths. "
+                "Return ONLY a valid JSON object (no markdown fences):\n"
+                '{"domain_badge": "short 2-5 word domain label", "summary": "2-3 clear sentences explaining specifically what this project does", '
+                '"features": [{"title": "Business/core capability name", "desc": "1 sentence explaining what it does", "files": ["exact/existing/path"]}]}'
+            )
+            user_msg = f"Analyze this repository and return JSON using ONLY real file paths from the list:\n\n{repo_brief}"
+
+        try:
+            raw_ai = _llm_client.chat(
+                [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                stream=False,
+                temperature=0.1,
+                max_tokens=380,
+            )
+            if isinstance(raw_ai, str) and raw_ai.strip():
+                cleaned_raw = raw_ai.strip()
+                if cleaned_raw.startswith("```"):
+                    cleaned_raw = _re.sub(r"^```(?:json)?\s*", "", cleaned_raw)
+                    cleaned_raw = _re.sub(r"\s*```$", "", cleaned_raw)
+                parsed_obj = None
+                m_json = _re.search(r"\{[\s\S]*\}", cleaned_raw)
+                if m_json:
+                    try:
+                        parsed_obj = json.loads(m_json.group(0))
+                    except Exception:
+                        parsed_obj = None
+                if isinstance(parsed_obj, dict):
+                    ai_badge = str(parsed_obj.get("domain_badge") or "").strip()[:60]
+                    ai_summary = str(parsed_obj.get("summary") or "").strip()[:480]
+                    raw_feats = parsed_obj.get("features") or []
+                    if isinstance(raw_feats, list):
+                        for fi, rf in enumerate(raw_feats[:6]):
+                            if not isinstance(rf, dict):
+                                continue
+                            ftitle = str(rf.get("title") or "").strip()[:90]
+                            fdesc = str(rf.get("desc") or "").strip()[:220]
+                            rfiles = rf.get("files") if isinstance(rf.get("files"), list) else []
+                            # Strictly verify every cited file path exists in this snapshot!
+                            verified_files: list[str] = []
+                            for p_cand in rfiles:
+                                p_str = str(p_cand).strip().lstrip("/")
+                                if p_str in file_by_path:
+                                    verified_files.append(p_str)
+                                else:
+                                    # Try suffix match for short basenames like "game_manager.js"
+                                    hit = next((fp for fp in file_by_path if fp.endswith("/" + p_str) or fp == p_str), None)
+                                    if hit and hit not in verified_files:
+                                        verified_files.append(hit)
+                            if ftitle and verified_files:
+                                ai_features.append({
+                                    "id": f"ai-cap-{fi}",
+                                    "title": ftitle,
+                                    "desc": fdesc or ftitle,
+                                    "files": verified_files[:6],
+                                    "count": len(verified_files),
+                                })
+                    if ai_summary:
+                        ai_text = ai_summary
+                        ai_used = True
+                else:
+                    # Plain-text fallback if model answered directly without JSON
+                    plain = _re.sub(r"\[E\d+\]", "", cleaned_raw).strip()
+                    if len(plain) >= 35:
+                        ai_summary = plain[:420]
+                        ai_text = ai_summary
+                        ai_used = True
+                if ai_used:
+                    if len(_summary_cache) > 128:
+                        _summary_cache.clear()
+                    _summary_cache[_cache_key] = (ai_text, True, ai_badge, ai_summary, ai_features)
         except Exception:
             ai_used = False
 
-    # Use AI-synthesized overview directly when README is missing, English (under VI UI), or unfamiliar domain!
-    if ai_used and ai_text and (not readme_lead or (is_vi and readme_original) or not matched_domain_vi):
-        clean_ai_lines: list[str] = []
-        for ln in ai_text.splitlines():
-            cleaned = _re.sub(r"^[\s\-*#\d.)]+", "", ln).strip()
-            cleaned = _re.sub(r"\[E\d+\]", "", cleaned).strip()
-            cleaned = _re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
-            if len(cleaned) > 25 and (not is_vi or not _looks_english(cleaned)):
-                clean_ai_lines.append(cleaned)
-            if len(" ".join(clean_ai_lines)) >= 340:
-                break
-        ai_lead = " ".join(clean_ai_lines)[:420].strip()
-        if len(ai_lead) >= 40:
-            what_it_does = ai_lead
+    # Apply AI-synthesized overview, badge, and verified features whenever static heuristics are missing/generic!
+    if ai_used and ai_summary:
+        if not readme_lead or (is_vi and readme_original) or not matched_domain_vi:
+            what_it_does = ai_summary
     elif is_vi and readme_original:
         what_it_does = inferred_summary
+
+    if ai_used and ai_badge and not matched_domain_vi:
+        app_kind_label = ai_badge
+
+    if len(domain_capabilities) < 3 and ai_features:
+        existing_titles = {c["title"].lower() for c in domain_capabilities}
+        for af in ai_features:
+            if af["title"].lower() not in existing_titles:
+                domain_capabilities.append(af)
+                existing_titles.add(af["title"].lower())
 
     if not ai_text:
         lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"
@@ -1993,6 +2062,8 @@ def repo_summary(
         "api_endpoints": api_endpoints[:20],
         "previous_work": previous_work,
         "ai_generated": ai_used,
+        "lang": lang,
+        "ai_model": _cur_model,
         "technologies": sorted(tech_stack),
         "tech_categories": tech_categories,
         "package_deps": package_deps[:30],
