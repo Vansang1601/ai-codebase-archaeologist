@@ -1,0 +1,19 @@
+{
+  "candidates": 20000,
+  "unique_blocks": 15812,
+  "task_counts": {
+    "calls": 3492,
+    "limits": 3126,
+    "signature": 4850,
+    "return": 3353,
+    "branch": 1234,
+    "no_return": 1462,
+    "assignment": 1578,
+    "exception": 447,
+    "loop": 232,
+    "await": 108,
+    "assert": 118
+  },
+  "overlaps_with_held_out": 0,
+  "approved": 0
+}

@@ -1,0 +1,44 @@
+identity|POST /users/login LoginController
+identity|Gửi liên kết đặt lại mật khẩu
+products|GET /store/products/123
+products|Tìm kiếm sản phẩm theo giá
+cart|POST /v1/cart/remove
+cart|Cập nhật số lượng trong giỏ hàng
+orders|GET /store/orders/active
+orders|Tra cứu đơn hàng của tôi
+pay|POST /api/payment/verify
+pay|Tải hóa đơn mua hàng
+stock|PATCH /api/inventory/items
+stock|Kiểm tra tồn kho cửa hàng
+lessons|GET /admin/courses
+lessons|Xem lộ trình và các bài giảng
+vocab|POST /study/flashcards/revise
+vocab|Lưu từ vựng tiếng Hàn
+exams|GET /class/quiz/attempts
+exams|Xem điểm bài kiểm tra
+roster|GET /api/students/32
+roster|Xuất danh sách lớp 12
+schedule|GET /teacher/timetable/today
+schedule|Tra cứu giáo viên phụ trách
+booking|POST /hotel/reservations/cancel
+booking|Tra cứu số phòng còn trống
+appointments|GET /hospitals/appointments/today
+appointments|Lịch hẹn khám ngày mai
+patients|GET /clinic/patients/4
+patients|Đọc hồ sơ khám bệnh
+posts|POST /blog/posts/42/comments
+posts|Xóa bình luận của tôi
+staff|GET /api/staff/changes
+staff|Duyệt đơn nghỉ phép
+messages|POST /notifications/read
+messages|Cuộc trò chuyện gần nhất
+reports|GET /admin/analytics/summary
+reports|Thống kê doanh thu theo ngày
+?|GET /health
+?|GET /api/v1/ping
+?|POST /sync-data
+?|Cài đặt màu nền
+?|Bản đồ vị trí
+?|GET /api/sensors
+?|Quản lý văn bản nội bộ
+?|GET /weather

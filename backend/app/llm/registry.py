@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+from urllib.parse import urlsplit
 from ..config import get_settings
 from .base import LLMClient
 from .custom_model import CustomLocalModelClient
@@ -11,9 +12,7 @@ _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 def set_runtime_llm_config(base_url: str, api_key: str, model: str) -> None:
-    _RUNTIME_LLM["base_url"] = base_url.strip()
-    _RUNTIME_LLM["api_key"] = api_key.strip()
-    _RUNTIME_LLM["model"] = model.strip()
+    _RUNTIME_LLM.update(base_url=base_url.strip(), api_key=api_key.strip(), model=model.strip())
 
 
 def get_effective_llm_config() -> tuple[str, str, str]:
@@ -24,17 +23,24 @@ def get_effective_llm_config() -> tuple[str, str, str]:
     return base_url.strip(), api_key.strip(), model.strip()
 
 
-def get_llm_status() -> dict:
+def local_endpoint(url):
+    return get_settings().environment == "development" and urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+def get_llm_status(task: str | None = None) -> dict:
     settings = get_settings()
     base_url, api_key, model = get_effective_llm_config()
-    configured = bool(base_url and api_key and model)
+    profile = settings.llm_profiles.get(settings.llm_task_profiles.get(task or "", ""))
+    if profile:
+        base_url, api_key, model = profile.base_url, profile.api_key.get_secret_value(), profile.model
+    configured = bool(base_url and model and (api_key or local_endpoint(base_url) or profile is not None))
     masked = ""
     if api_key:
-        masked = api_key[:4] + "••••" + api_key[-4:] if len(api_key) > 8 else "••••"
+        masked = "••••"
     return {
         "provider": settings.llm_provider,
         "configured": configured,
-        "base_url": base_url,
+        "base_url": "" if settings.environment == "production" else base_url,
         "model": model,
         "masked_key": masked,
     }
@@ -48,21 +54,29 @@ def load_prompt(name: str) -> str:
     return ""
 
 
-def get_llm_client(force_mock: bool = False) -> LLMClient:
+def get_llm_client(force_mock: bool = False, *, task: str | None = None) -> LLMClient:
     """Chọn nhà cung cấp LLM theo LLM_PROVIDER; tự động fallback sang Mock nếu thiếu key."""
     settings = get_settings()
-    if force_mock or settings.llm_provider == "mock":
+    if force_mock:
+        return MockLLMClient()
+    profile = settings.llm_profiles.get(settings.llm_task_profiles.get(task or "", ""))
+    if profile:
+        if task in {"overview", "code"} and not (profile.local or profile.allow_source_data):
+            return MockLLMClient()
+        return OpenAICompatibleClient(
+            base_url=profile.base_url, api_key=profile.api_key.get_secret_value(), model=profile.model,
+            temperature=profile.temperature, max_tokens=profile.max_tokens, timeout=profile.timeout,
+        )
+    if settings.llm_provider == "mock":
         if not _RUNTIME_LLM.get("api_key"):
             return MockLLMClient()
 
-    if settings.llm_provider == "custom":
-        return CustomLocalModelClient(checkpoint_path=settings.llm_model or "./checkpoints/archaeologist-lora")
-
     base_url, api_key, model = get_effective_llm_config()
-    if not base_url or not api_key or not model:
+    if not base_url or not (api_key or local_endpoint(base_url)) or not model:
         return MockLLMClient()
 
-    return OpenAICompatibleClient(
+    client_class = CustomLocalModelClient if settings.llm_provider == "custom" else OpenAICompatibleClient
+    return client_class(
         base_url=base_url,
         api_key=api_key,
         model=model,

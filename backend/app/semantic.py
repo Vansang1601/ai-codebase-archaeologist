@@ -9,9 +9,9 @@ def embed_batch(texts,model=None):
     if not model or not texts:return []
     if len(texts)>32:raise ValueError('Batch too large')
     base=os.getenv('EMBEDDING_BASE_URL','http://host.docker.internal:11434').rstrip('/')
-    payload=json.dumps({'model':model,'input':texts,'truncate':True}).encode('utf-8')
+    payload=json.dumps({'model':model,'input':texts,'truncate':True,'keep_alive':os.getenv('EMBEDDING_KEEP_ALIVE','15m')}).encode('utf-8')
     req=urllib.request.Request(base+'/api/embed',payload,{'Content-Type':'application/json'})
-    with urllib.request.urlopen(req,timeout=60) as response:
+    with urllib.request.urlopen(req,timeout=max(1,min(90,float(os.getenv("EMBEDDING_TIMEOUT","5"))))) as response:
         raw=response.read(4*1024*1024+1)
     if len(raw)>4*1024*1024:raise ValueError('Embedding response too large')
     vectors=json.loads(raw)['embeddings']

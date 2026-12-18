@@ -1,3 +1,4 @@
+@layer sheet13 {
 /* ============================================================================
    DESIGN TOKENS — CHATBOX ĐỒNG BỘ MÀU XANH LÁ CÔNG NGHỆ TOÀN TRANG
    ============================================================================ */
@@ -22,8 +23,8 @@
 
 :root.dark,
 html.dark {
-  --chat-glass-bg: rgba(11, 34, 32, 0.88);
-  --chat-glass-panel: rgba(14, 44, 41, 0.85);
+  --chat-glass-bg: #0b2220;
+  --chat-glass-panel: #0e2c29;
   --chat-glass-border: rgba(46, 229, 157, 0.24);
   --chat-glow: 0 18px 42px rgba(2, 10, 12, 0.6), 0 0 26px rgba(46, 229, 157, 0.16);
   --chat-text: #F2FDFB;
@@ -170,6 +171,11 @@ html.dark {
   height: auto;
   max-width: 1380px;
   margin: 0 auto;
+}
+
+html.dark .chat-window-shell {
+  background: var(--chat-glass-bg);
+  backdrop-filter: none;
 }
 
 .chat-header {
@@ -569,8 +575,8 @@ html.dark .chat-header .chat-header-actions .chat-icon-btn:hover {
   .chat-wave-typing span,
   .chat-window-shell,
   .chat-bubble {
-    animation: none !important;
-    transition: none !important;
+    animation: none;
+    transition: none;
   }
 }
 
@@ -584,4 +590,5 @@ html.dark .chat-header .chat-header-actions .chat-icon-btn:hover {
     bottom: 52px;
     width: auto;
   }
+}
 }

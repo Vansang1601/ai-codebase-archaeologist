@@ -1,0 +1,795 @@
+{
+  "next_pages": [
+    {
+      "route": "/about",
+      "path": "frontend/app/about/page.tsx"
+    },
+    {
+      "route": "/ai-research",
+      "path": "frontend/app/ai-research/page.tsx"
+    },
+    {
+      "route": "/docs",
+      "path": "frontend/app/docs/page.tsx"
+    },
+    {
+      "route": "/guide",
+      "path": "frontend/app/guide/page.tsx"
+    },
+    {
+      "route": "/library",
+      "path": "frontend/app/library/page.tsx"
+    },
+    {
+      "route": "/login",
+      "path": "frontend/app/login/page.tsx"
+    },
+    {
+      "route": "/",
+      "path": "frontend/app/page.tsx"
+    },
+    {
+      "route": "/profile",
+      "path": "frontend/app/profile/page.tsx"
+    },
+    {
+      "route": "/projects/[id]/ai",
+      "path": "frontend/app/projects/[id]/ai/page.tsx"
+    },
+    {
+      "route": "/projects/[id]/code",
+      "path": "frontend/app/projects/[id]/code/page.tsx"
+    },
+    {
+      "route": "/projects/[id]/features",
+      "path": "frontend/app/projects/[id]/features/page.tsx"
+    },
+    {
+      "route": "/projects/[id]/overview",
+      "path": "frontend/app/projects/[id]/overview/page.tsx"
+    },
+    {
+      "route": "/repos/[id]",
+      "path": "frontend/app/repos/[id]/page.tsx"
+    },
+    {
+      "route": "/research",
+      "path": "frontend/app/research/page.tsx"
+    },
+    {
+      "route": "/support",
+      "path": "frontend/app/support/page.tsx"
+    }
+  ],
+  "fastapi_declarations": [
+    {
+      "method": "GET",
+      "declared_path": "/status",
+      "handler": "auth_status",
+      "path": "backend/app/auth_routes.py",
+      "line": 163
+    },
+    {
+      "method": "GET",
+      "declared_path": "/oauth/{provider}/url",
+      "handler": "get_oauth_url",
+      "path": "backend/app/auth_routes.py",
+      "line": 384
+    },
+    {
+      "method": "POST",
+      "declared_path": "/oauth/{provider}/callback",
+      "handler": "oauth_callback",
+      "path": "backend/app/auth_routes.py",
+      "line": 654
+    },
+    {
+      "method": "GET",
+      "declared_path": "/oauth/{provider}/callback",
+      "handler": "oauth_browser_callback",
+      "path": "backend/app/auth_routes.py",
+      "line": 700
+    },
+    {
+      "method": "POST",
+      "declared_path": "/magic-link",
+      "handler": "create_magic_link",
+      "path": "backend/app/auth_routes.py",
+      "line": 779
+    },
+    {
+      "method": "GET",
+      "declared_path": "/magic-link/verify",
+      "handler": "verify_magic_link",
+      "path": "backend/app/auth_routes.py",
+      "line": 819
+    },
+    {
+      "method": "POST",
+      "declared_path": "/register",
+      "handler": "register",
+      "path": "backend/app/auth_routes.py",
+      "line": 850
+    },
+    {
+      "method": "POST",
+      "declared_path": "/login",
+      "handler": "login",
+      "path": "backend/app/auth_routes.py",
+      "line": 894
+    },
+    {
+      "method": "POST",
+      "declared_path": "/logout",
+      "handler": "logout",
+      "path": "backend/app/auth_routes.py",
+      "line": 935
+    },
+    {
+      "method": "GET",
+      "declared_path": "/me",
+      "handler": "me",
+      "path": "backend/app/auth_routes.py",
+      "line": 956
+    },
+    {
+      "method": "PATCH",
+      "declared_path": "/me",
+      "handler": "update_profile",
+      "path": "backend/app/auth_routes.py",
+      "line": 1001
+    },
+    {
+      "method": "GET",
+      "declared_path": "/sessions",
+      "handler": "list_sessions",
+      "path": "backend/app/auth_routes.py",
+      "line": 1030
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/sessions/{session_id}",
+      "handler": "revoke_session",
+      "path": "backend/app/auth_routes.py",
+      "line": 1062
+    },
+    {
+      "method": "GET",
+      "declared_path": "/audit-log",
+      "handler": "audit_log",
+      "path": "backend/app/auth_routes.py",
+      "line": 1088
+    },
+    {
+      "method": "GET",
+      "declared_path": "/github/installations",
+      "handler": "list_installations",
+      "path": "backend/app/auth_routes.py",
+      "line": 1115
+    },
+    {
+      "method": "POST",
+      "declared_path": "/github/installations",
+      "handler": "register_installation",
+      "path": "backend/app/auth_routes.py",
+      "line": 1145
+    },
+    {
+      "method": "GET",
+      "declared_path": "/github/repositories",
+      "handler": "list_github_repos",
+      "path": "backend/app/auth_routes.py",
+      "line": 1173
+    },
+    {
+      "method": "GET",
+      "declared_path": "/status",
+      "handler": "chat_status",
+      "path": "backend/app/chat_router.py",
+      "line": 153
+    },
+    {
+      "method": "POST",
+      "declared_path": "",
+      "handler": "chat_endpoint",
+      "path": "backend/app/chat_router.py",
+      "line": 158
+    },
+    {
+      "method": "GET",
+      "declared_path": "/history/{project_id}",
+      "handler": "get_chat_history",
+      "path": "backend/app/chat_router.py",
+      "line": 522
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/history/{project_id}",
+      "handler": "clear_chat_history",
+      "path": "backend/app/chat_router.py",
+      "line": 558
+    },
+    {
+      "method": "GET",
+      "declared_path": "/health",
+      "handler": "health",
+      "path": "backend/app/main.py",
+      "line": 141
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/llm/status",
+      "handler": "llm_status",
+      "path": "backend/app/main.py",
+      "line": 146
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/llm/health",
+      "handler": "llm_health",
+      "path": "backend/app/main.py",
+      "line": 151
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/llm/config",
+      "handler": "configure_llm",
+      "path": "backend/app/main.py",
+      "line": 163
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos",
+      "handler": "list_repositories",
+      "path": "backend/app/main.py",
+      "line": 189
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos",
+      "handler": "create_repository",
+      "path": "backend/app/main.py",
+      "line": 251
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/api/repos/{repo_id}",
+      "handler": "delete_repository",
+      "path": "backend/app/main.py",
+      "line": 292
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/restore",
+      "handler": "restore_repository",
+      "path": "backend/app/main.py",
+      "line": 324
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/api/repos/trash/empty",
+      "handler": "empty_trash",
+      "path": "backend/app/main.py",
+      "line": 337
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/api/repos/{repo_id}/permanent",
+      "handler": "permanent_delete_repository",
+      "path": "backend/app/main.py",
+      "line": 356
+    },
+    {
+      "method": "PATCH",
+      "declared_path": "/api/repos/{repo_id}",
+      "handler": "update_repository_meta",
+      "path": "backend/app/main.py",
+      "line": 367
+    },
+    {
+      "method": "PATCH",
+      "declared_path": "/api/repos/{repo_id}/tags",
+      "handler": "update_repository_tags",
+      "path": "backend/app/main.py",
+      "line": 386
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/resume",
+      "handler": "resume_repository",
+      "path": "backend/app/main.py",
+      "line": 405
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/upload-zip",
+      "handler": "upload_zip_repository",
+      "path": "backend/app/main.py",
+      "line": 444
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/sync",
+      "handler": "sync_repository",
+      "path": "backend/app/main.py",
+      "line": 791
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/jobs/{job_id}",
+      "handler": "get_job",
+      "path": "backend/app/main.py",
+      "line": 803
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/jobs/{job_id}/cancel",
+      "handler": "cancel_job",
+      "path": "backend/app/main.py",
+      "line": 812
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/jobs/{job_id}/stream",
+      "handler": "stream_job_progress",
+      "path": "backend/app/main.py",
+      "line": 843
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}",
+      "handler": "get_repository",
+      "path": "backend/app/main.py",
+      "line": 874
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/files",
+      "handler": "get_files",
+      "path": "backend/app/main.py",
+      "line": 916
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/file",
+      "handler": "get_file",
+      "path": "backend/app/main.py",
+      "line": 932
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/summary",
+      "handler": "repo_summary",
+      "path": "backend/app/main.py",
+      "line": 952
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/ui-preview",
+      "handler": "repo_ui_preview",
+      "path": "backend/app/main.py",
+      "line": 2083
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/export/edited.zip",
+      "handler": "export_edited_zip",
+      "path": "backend/app/main.py",
+      "line": 2301
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/questions",
+      "handler": "ask_question",
+      "path": "backend/app/main.py",
+      "line": 2350
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/inspect-selection",
+      "handler": "inspect_selection",
+      "path": "backend/app/main.py",
+      "line": 2440
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/code-edit",
+      "handler": "code_edit",
+      "path": "backend/app/main.py",
+      "line": 2465
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/timeline",
+      "handler": "timeline",
+      "path": "backend/app/main.py",
+      "line": 2493
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/contributors",
+      "handler": "contributors",
+      "path": "backend/app/main.py",
+      "line": 2510
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/branches",
+      "handler": "list_branches",
+      "path": "backend/app/main.py",
+      "line": 2540
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/export/report.docx",
+      "handler": "export_docx",
+      "path": "backend/app/main.py",
+      "line": 2553
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/importance",
+      "handler": "file_importance",
+      "path": "backend/app/main.py",
+      "line": 2640
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/graph",
+      "handler": "graph",
+      "path": "backend/app/main.py",
+      "line": 2653
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/impact",
+      "handler": "impact",
+      "path": "backend/app/main.py",
+      "line": 2680
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/findings",
+      "handler": "findings",
+      "path": "backend/app/main.py",
+      "line": 2704
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/webhooks/github",
+      "handler": "github_webhook",
+      "path": "backend/app/main.py",
+      "line": 2814
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/metrics",
+      "handler": "get_metrics",
+      "path": "backend/app/main.py",
+      "line": 2857
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/export/preview",
+      "handler": "export_report_preview",
+      "path": "backend/app/main.py",
+      "line": 2904
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/export/report",
+      "handler": "export_report_file",
+      "path": "backend/app/main.py",
+      "line": 2924
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/feature-evidence",
+      "handler": "feature_evidence",
+      "path": "backend/app/main.py",
+      "line": 2964
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/pulls",
+      "handler": "pull_requests",
+      "path": "backend/app/main.py",
+      "line": 2999
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/notes",
+      "handler": "list_evidence_notes",
+      "path": "backend/app/main.py",
+      "line": 3008
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/notes",
+      "handler": "create_evidence_note",
+      "path": "backend/app/main.py",
+      "line": 3036
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/api/repos/{repo_id}/notes/{note_id}",
+      "handler": "delete_evidence_note",
+      "path": "backend/app/main.py",
+      "line": 3078
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/share",
+      "handler": "enable_share_link",
+      "path": "backend/app/main.py",
+      "line": 3115
+    },
+    {
+      "method": "DELETE",
+      "declared_path": "/api/repos/{repo_id}/share",
+      "handler": "revoke_share_link",
+      "path": "backend/app/main.py",
+      "line": 3134
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/onboarding",
+      "handler": "get_repo_onboarding",
+      "path": "backend/app/main.py",
+      "line": 3150
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/security-audit",
+      "handler": "get_repo_security_audit",
+      "path": "backend/app/main.py",
+      "line": 3169
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/e2e-flows",
+      "handler": "get_repo_e2e_flows",
+      "path": "backend/app/main.py",
+      "line": 3188
+    },
+    {
+      "method": "POST",
+      "declared_path": "/api/repos/{repo_id}/ai-task",
+      "handler": "run_repo_ai_task",
+      "path": "backend/app/main.py",
+      "line": 3206
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/docs-drift",
+      "handler": "get_repo_docs_drift",
+      "path": "backend/app/main.py",
+      "line": 3238
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/snapshot-diff",
+      "handler": "get_repo_snapshot_diff",
+      "path": "backend/app/main.py",
+      "line": 3257
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/coverage",
+      "handler": "get_repo_coverage",
+      "path": "backend/app/main.py",
+      "line": 3314
+    },
+    {
+      "method": "GET",
+      "declared_path": "/api/repos/{repo_id}/erd",
+      "handler": "get_repo_erd",
+      "path": "backend/app/main.py",
+      "line": 3347
+    },
+    {
+      "method": "GET",
+      "declared_path": "/{repo_id}/candidates",
+      "handler": "candidates",
+      "path": "backend/app/research_router.py",
+      "line": 28
+    },
+    {
+      "method": "POST",
+      "declared_path": "/split-preview",
+      "handler": "split_preview",
+      "path": "backend/app/research_router.py",
+      "line": 147
+    },
+    {
+      "method": "GET",
+      "declared_path": "/deep-audit/{repo_id}",
+      "handler": "deep_codebase_audit",
+      "path": "backend/app/research_router.py",
+      "line": 206
+    }
+  ],
+  "components": [
+    "frontend/app/components/ApprovedHome.tsx",
+    "frontend/app/components/ArchitectureFigure.tsx",
+    "frontend/app/components/ArchitecturePreview.tsx",
+    "frontend/app/components/CardGrid.tsx",
+    "frontend/app/components/chat/AIOrb.tsx",
+    "frontend/app/components/chat/ChatFace.tsx",
+    "frontend/app/components/chat/ChatWidget.tsx",
+    "frontend/app/components/chat/ChatWindow.tsx",
+    "frontend/app/components/chat/Composer.tsx",
+    "frontend/app/components/chat/EvidencePanel.tsx",
+    "frontend/app/components/chat/MessageBubble.tsx",
+    "frontend/app/components/chat/QuickChips.tsx",
+    "frontend/app/components/ChatProvider.tsx",
+    "frontend/app/components/CodebaseVisual.tsx",
+    "frontend/app/components/CodeEdit.tsx",
+    "frontend/app/components/DependencyMap.tsx",
+    "frontend/app/components/DiscoveryStudio.tsx",
+    "frontend/app/components/ErdStudio.tsx",
+    "frontend/app/components/EssentialToolkitPanel.tsx",
+    "frontend/app/components/FeatureEvidencePanel.tsx",
+    "frontend/app/components/FileMap.tsx",
+    "frontend/app/components/FileTree.tsx",
+    "frontend/app/components/Flag.tsx",
+    "frontend/app/components/FloatingChat.tsx",
+    "frontend/app/components/Footer.tsx",
+    "frontend/app/components/Header.tsx",
+    "frontend/app/components/Icon.tsx",
+    "frontend/app/components/ProjectSummary.tsx",
+    "frontend/app/components/PyramidArchitecture.tsx",
+    "frontend/app/components/RepoPanels.tsx",
+    "frontend/app/components/ReportExportModal.tsx",
+    "frontend/app/components/SelectMenu.tsx",
+    "frontend/app/components/StrataFigure.tsx",
+    "frontend/app/components/SupportSection.tsx",
+    "frontend/app/components/TopoStrata.tsx",
+    "frontend/app/components/WorkspaceUI.tsx"
+  ],
+  "database_migrations": [
+    "backend/migrations/V001__auth_tenant.sql",
+    "backend/migrations/V002__pull_requests_and_job_metrics.sql",
+    "backend/migrations/V003__commit_change_stats.sql",
+    "backend/migrations/V004__auth_sessions.sql",
+    "backend/migrations/V005__display_name_and_evidence_notes.sql",
+    "backend/migrations/V006__repository_scope.sql"
+  ],
+  "worker_public_functions": [
+    {
+      "symbol": "make_chunks",
+      "path": "parser-worker/worker/chunking.py",
+      "line": 13
+    },
+    {
+      "symbol": "get_settings",
+      "path": "parser-worker/worker/config.py",
+      "line": 18
+    },
+    {
+      "symbol": "parse_ts_aliases",
+      "path": "parser-worker/worker/dependencies.py",
+      "line": 18
+    },
+    {
+      "symbol": "resolve_import",
+      "path": "parser-worker/worker/dependencies.py",
+      "line": 70
+    },
+    {
+      "symbol": "build_dependencies",
+      "path": "parser-worker/worker/dependencies.py",
+      "line": 133
+    },
+    {
+      "symbol": "build_findings",
+      "path": "parser-worker/worker/findings.py",
+      "line": 43
+    },
+    {
+      "symbol": "clone_repository",
+      "path": "parser-worker/worker/git_ops.py",
+      "line": 43
+    },
+    {
+      "symbol": "list_remote_branches",
+      "path": "parser-worker/worker/git_ops.py",
+      "line": 63
+    },
+    {
+      "symbol": "fetch_and_checkout_branch",
+      "path": "parser-worker/worker/git_ops.py",
+      "line": 77
+    },
+    {
+      "symbol": "read_history",
+      "path": "parser-worker/worker/git_ops.py",
+      "line": 90
+    },
+    {
+      "symbol": "claim_job",
+      "path": "parser-worker/worker/main.py",
+      "line": 16
+    },
+    {
+      "symbol": "main",
+      "path": "parser-worker/worker/main.py",
+      "line": 40
+    },
+    {
+      "symbol": "uid",
+      "path": "parser-worker/worker/models.py",
+      "line": 10
+    },
+    {
+      "symbol": "now",
+      "path": "parser-worker/worker/models.py",
+      "line": 14
+    },
+    {
+      "symbol": "parse_file",
+      "path": "parser-worker/worker/parser.py",
+      "line": 29
+    },
+    {
+      "symbol": "update_job",
+      "path": "parser-worker/worker/pipeline.py",
+      "line": 24
+    },
+    {
+      "symbol": "store_history",
+      "path": "parser-worker/worker/pipeline.py",
+      "line": 46
+    },
+    {
+      "symbol": "run_job",
+      "path": "parser-worker/worker/pipeline.py",
+      "line": 68
+    },
+    {
+      "symbol": "collect_prs",
+      "path": "parser-worker/worker/pr_metadata.py",
+      "line": 8
+    },
+    {
+      "symbol": "language_for",
+      "path": "parser-worker/worker/scanner.py",
+      "line": 35
+    },
+    {
+      "symbol": "scan_repository",
+      "path": "parser-worker/worker/scanner.py",
+      "line": 45
+    },
+    {
+      "symbol": "validate_canonical_github_url",
+      "path": "parser-worker/worker/security.py",
+      "line": 8
+    },
+    {
+      "symbol": "model_name",
+      "path": "parser-worker/worker/semantic.py",
+      "line": 5
+    },
+    {
+      "symbol": "embed_batch",
+      "path": "parser-worker/worker/semantic.py",
+      "line": 7
+    },
+    {
+      "symbol": "pack",
+      "path": "parser-worker/worker/semantic.py",
+      "line": 29
+    },
+    {
+      "symbol": "unpack",
+      "path": "parser-worker/worker/semantic.py",
+      "line": 32
+    },
+    {
+      "symbol": "hash_vector",
+      "path": "parser-worker/worker/vectorizer.py",
+      "line": 11
+    }
+  ]
+}

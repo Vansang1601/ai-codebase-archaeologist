@@ -1,33 +1,31 @@
 "use client";
 
-import CardGrid from "./components/CardGrid";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, getToken, type Repo } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { buildZipBlob, shouldIncludeLocalFile } from "../lib/zipBuilder";
+import { buildZipBlob } from "../lib/zipBuilder";
 import Icon from "./components/Icon";
 import { messageOf } from "./components/WorkspaceUI";
 
-type ImportMode = "url" | "zip" | "folder" | "snippet";
+type ImportMode = "url" | "archive" | "snippet";
 
 export default function HomeHero() {
   const { t, locale } = useI18n();
   const vi = locale === "vi";
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
-  const zipInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<AbortController | null>(null);
 
   const [importMode, setImportMode] = useState<ImportMode>("url");
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [projectName, setProjectName] = useState("");
-  const [zipFile, setZipFile] = useState<File | null>(null);
-  const [folderFiles, setFolderFiles] = useState<File[]>([]);
-  const [folderLabel, setFolderLabel] = useState("");
-  const [snippetFilename, setSnippetFilename] = useState("app.py");
+  const [archiveFile, setArchiveFile] = useState<File | null>(null);
+  const [snippetFilename, setSnippetFilename] = useState("");
   const [snippetCode, setSnippetCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [busyMsg, setBusyMsg] = useState("");
@@ -36,6 +34,7 @@ export default function HomeHero() {
   const [recentRepos, setRecentRepos] = useState<Repo[]>([]);
 
   useEffect(() => {
+    fetch("/api/sample",{method:"HEAD"}).then(r=>setSample(r.ok)).catch(()=>setSample(false));
     let alive = true;
     if (!getToken()) return;
     api.repos(false).then(
@@ -49,107 +48,62 @@ export default function HomeHero() {
     };
   }, []);
 
-  // Enable directory picker attribute cleanly on folder input
-  useEffect(() => {
-    const el = folderInputRef.current;
-    if (el) {
-      el.setAttribute("webkitdirectory", "");
-      el.setAttribute("directory", "");
-    }
-  }, [importMode]);
-
   const trimmedUrl = url.trim();
   const urlValid =
     !trimmedUrl ||
     /^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/.test(trimmedUrl) ||
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmedUrl);
 
-  async function analyze(event: FormEvent) {
+  async function analyze(event: FormEvent, importMode:ImportMode) {
     event.preventDefault();
     if (busy) return;
     setError("");
     setCreatedId("");
 
-    if (importMode === "zip") {
+    if (importMode === "archive") {
       if (!getToken()) {
         setError(
           vi
-            ? "Bạn cần đăng nhập tài khoản trước khi tải tệp .zip lên phân tích."
-            : "Please sign in before uploading a .zip archive."
+            ? "Bạn cần đăng nhập tài khoản trước khi tải tệp ZIP/RAR lên phân tích."
+            : "Please sign in before uploading a ZIP or RAR archive."
         );
         return;
       }
-      if (!zipFile) {
-        setError(vi ? "Vui lòng chọn tệp .zip trước khi phân tích." : "Please select a .zip archive first.");
+      if (!archiveFile) {
+        setError(vi ? "Vui lòng chọn tệp ZIP/RAR trước khi phân tích." : "Please select a ZIP or RAR archive first.");
         return;
       }
-      if (zipFile.size > 100 * 1024 * 1024) {
+      if (archiveFile.size > 1024 * 1024 * 1024) {
         setError(
           vi
-            ? "Tệp .zip vượt quá giới hạn 100 MB. Hãy xóa thư mục node_modules/.git/.venv/bin/obj trước khi nén."
-            : "Archive exceeds 100 MB limit. Remove node_modules/.git/.venv/bin/obj before zipping."
+            ? "Tệp nén vượt quá giới hạn tối đa 1 GB. Hãy loại bỏ bớt thư mục media nặng (video/ảnh dung lượng lớn) hoặc dùng link GitHub."
+            : "Archive exceeds the 1 GB maximum limit. Remove heavy media assets or analyze via GitHub URL."
         );
         return;
       }
       setBusy(true);
-      setBusyMsg(vi ? "Đang tải lên & lập chỉ mục tệp .zip..." : "Uploading & indexing .zip...");
+      setBusyMsg(vi ? "Đang chuẩn bị tải tệp…" : "Preparing archive upload…");
+      const transfer = new AbortController();
+      uploadRef.current = transfer;
       try {
-        const res = await api.uploadZipRepo(zipFile, {
-          filename: zipFile.name,
+        const res = await api.uploadZipRepo(archiveFile, {
+          filename: archiveFile.name,
           projectName: projectName.trim() || undefined,
-          sourceMode: "zip",
+          sourceMode: /\.rar$/i.test(archiveFile.name) ? "rar" : "zip",
+          signal: transfer.signal,
+          onProgress: (percent) => setBusyMsg(percent === 100
+            ? (vi ? "Đã tải xong. Đang lưu tác vụ phân tích…" : "Upload complete. Saving analysis job…")
+            : (vi ? `Đang tải tệp · ${percent}%` : `Uploading archive · ${percent}%`)),
         });
         setCreatedId(res.repository_id);
         router.push("/repos/" + res.repository_id + "?job=" + encodeURIComponent(res.job_id));
       } catch (err) {
-        setError(messageOf(err, locale));
+        setError(transfer.signal.aborted
+          ? (vi ? "Đã tạm dừng. Chọn lại cùng tệp để tải tiếp." : "Upload paused. Select the same file to resume.")
+          : messageOf(err, locale));
         setBusy(false);
-      }
-      return;
-    }
-
-    if (importMode === "folder") {
-      if (!getToken()) {
-        setError(
-          vi
-            ? "Bạn cần đăng nhập tài khoản trước khi tải thư mục dự án lên phân tích."
-            : "Please sign in before uploading a local folder."
-        );
-        return;
-      }
-      if (!folderFiles.length) {
-        setError(vi ? "Vui lòng chọn thư mục dự án từ máy tính trước." : "Please pick a local project folder first.");
-        return;
-      }
-      setBusy(true);
-      setBusyMsg(vi ? `Đang đóng gói ${folderFiles.length} tệp mã nguồn...` : `Packaging ${folderFiles.length} source files...`);
-      try {
-        const entries = [];
-        let totalBytes = 0;
-        const maxPayloadBytes = 80 * 1024 * 1024;
-        for (const f of folderFiles.slice(0, 2000)) {
-          if (totalBytes + f.size > maxPayloadBytes) break;
-          const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-          const buf = new Uint8Array(await f.arrayBuffer());
-          entries.push({ path: rel, data: buf });
-          totalBytes += buf.byteLength;
-        }
-        if (!entries.length) {
-          throw new Error(vi ? "Không có tệp mã nguồn phù hợp để đóng gói." : "No eligible source files to package.");
-        }
-        const zipBlob = buildZipBlob(entries);
-        const name = projectName.trim() || folderLabel || "local-folder";
-        setBusyMsg(vi ? "Đang phân tích AST & dựng đồ thị phụ thuộc..." : "Running AST & dependency indexing...");
-        const res = await api.uploadZipRepo(zipBlob, {
-          filename: `${name}.zip`,
-          projectName: name,
-          sourceMode: "folder",
-        });
-        setCreatedId(res.repository_id);
-        router.push("/repos/" + res.repository_id + "?job=" + encodeURIComponent(res.job_id));
-      } catch (err) {
-        setError(messageOf(err, locale));
-        setBusy(false);
+      } finally {
+        uploadRef.current = null;
       }
       return;
     }
@@ -170,12 +124,12 @@ export default function HomeHero() {
       setBusy(true);
       setBusyMsg(vi ? "Đang lập chỉ mục đoạn mã nguồn..." : "Indexing code snippet...");
       try {
-        let fname = snippetFilename.trim() || "app.py";
+        let fname = snippetFilename.trim() || "app";
         if (!fname.includes(".")) {
           const codeLow = snippetCode.toLowerCase();
           if (codeLow.includes("import react") || codeLow.includes("export default") || codeLow.includes("function ")) {
             fname += ".tsx";
-          } else if (codeLow.includes("select ") && codeLow.includes(" from ")) {
+          } else if (/\b(create table|select|alter table|insert into)\b/.test(codeLow)) {
             fname += ".sql";
           } else {
             fname += ".py";
@@ -198,14 +152,13 @@ export default function HomeHero() {
       return;
     }
 
-    if (!url.trim()) return;
+    if (!trimmedUrl || !urlValid) return;
     setBusy(true);
     setBusyMsg(vi ? "Đang khởi tạo phân tích kho GitHub..." : t.btnAnalyzing);
     try {
       const targetBranch = branch.trim() || undefined;
-      const repo = await api.createRepo(url.trim(), targetBranch);
+      const {repo,job} = await api.importRepo(/^https?:/i.test(trimmedUrl) ? trimmedUrl : "https://github.com/" + trimmedUrl, targetBranch);
       setCreatedId(repo.id);
-      const job = await api.sync(repo.id, targetBranch);
       router.push("/repos/" + repo.id + "?job=" + encodeURIComponent(job.id));
     } catch (err) {
       setError(messageOf(err, locale));
@@ -213,348 +166,71 @@ export default function HomeHero() {
     }
   }
 
-  function handleFolderSelect(fileList: FileList | null) {
-    if (!fileList || !fileList.length) return;
-    const raw = Array.from(fileList);
-    const firstRel = (raw[0] as File & { webkitRelativePath?: string }).webkitRelativePath || "";
-    const rootName = firstRel.includes("/") ? firstRel.split("/")[0] : "local-folder";
-    const valid = raw.filter((f) => {
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-      return shouldIncludeLocalFile(rel, f.size);
-    });
-    if (!valid.length) {
-      setError(vi ? "Không tìm thấy tệp mã nguồn hợp lệ trong thư mục này." : "No readable source files found in this folder.");
-      setFolderFiles([]);
-      return;
-    }
-    setFolderLabel(rootName);
-    if (!projectName) setProjectName(rootName);
-    setFolderFiles(valid);
-    setError("");
+
+  const [expanded,setExpanded]=useState(false);
+  const [sample,setSample]=useState(false);
+  async function trySample(){
+    if(busy)return;
+    if(!getToken()){setError(vi?"Đăng nhập để lưu dự án mẫu trong thư viện của bạn.":"Sign in to save the sample in your library.");return;}
+    setBusy(true);setError("");setBusyMsg(vi?"Đang đọc dự án mẫu…":"Reading sample…");
+    try {
+      const res=await fetch("/api/sample");
+      if(!res.ok)throw new Error(vi?"Máy chủ chưa cấu hình dự án mẫu.":"Sample unavailable.");
+      const upload=await api.uploadZipRepo(await res.blob(),{filename:"Lop-hoc.zip",projectName:"Lớp học",sourceMode:"zip"});
+      router.push("/repos/"+upload.repository_id+"?job="+encodeURIComponent(upload.job_id));
+    }catch(err){setError(messageOf(err,locale));setBusy(false)}
   }
-
-  const steps = [
-    {
-      num: "01",
-      icon: "repository" as const,
-      title: vi ? "Nhập từ 4 nguồn mã linh hoạt" : "4 Flexible Code Inputs",
-      desc: vi
-        ? "Hỗ trợ đường dẫn GitHub, tải tệp .zip, chọn nguyên thư mục từ máy tính hoặc dán trực tiếp đoạn mã."
-        : "Analyze from GitHub URL, .zip archive, local project folder, or pasted source code.",
-    },
-    {
-      num: "02",
-      icon: "layers" as const,
-      title: vi ? "Quét AST & dựng đồ thị phụ thuộc" : "AST Parsing & Dependency Graph",
-      desc: vi
-        ? "Tự động đọc cấu trúc thư mục, trích xuất hàm/lớp, tìm màn hình/API và liên kết import giữa các tệp."
-        : "Reads folder structure, extracts symbols, discovers UI/API surfaces, and links file imports.",
-    },
-    {
-      num: "03",
-      icon: "inspect" as const,
-      title: vi ? "Giải thích chi tiết cả khi thiếu README" : "Deep Synthesis Even Without README",
-      desc: vi
-        ? "Tóm tắt mục tiêu dự án bằng tiếng Việt, liệt kê chức năng chính, luồng thực thi và lịch sử tác giả."
-        : "Synthesizes project purpose, core capabilities, execution flows, and contributor history.",
-    },
-    {
-      num: "04",
-      icon: "audit" as const,
-      title: vi ? "Kiểm toán AI, chỉnh sửa & xuất báo cáo" : "AI Audit, Edit & Export Reports",
-      desc: vi
-        ? "Chấm điểm sức khỏe kiến trúc, hỏi đáp kèm trích dẫn dòng, sửa trực tiếp và tải .zip / báo cáo .docx."
-        : "Score architecture health, ask cited AI questions, edit in-browser, and export .zip / .docx.",
-    },
-  ];
-
-  const modeTabs: Array<{ id: ImportMode; label: string; icon: "github" | "folder" | "layers" | "code" }> = [
-    { id: "url", label: vi ? "URL GitHub" : "GitHub URL", icon: "github" },
-    { id: "zip", label: vi ? "Tải tệp .zip" : "Upload .zip", icon: "layers" },
-    { id: "folder", label: vi ? "Chọn thư mục" : "Local Folder", icon: "folder" },
-    { id: "snippet", label: vi ? "Dán mã nguồn" : "Paste Code", icon: "code" },
-  ];
-
+  function runActive(){
+    if(archiveFile && importMode==="archive")archiveForm.current?.requestSubmit();
+    else if(snippetCode && importMode==="snippet")snippetForm.current?.requestSubmit();
+    else if(url)inputRef.current?.form?.requestSubmit();
+    else inputRef.current?.focus();
+  }
+  const archiveForm=useRef<HTMLFormElement>(null),snippetForm=useRef<HTMLFormElement>(null);
+  const arrow=(title:string)=><button type="submit" disabled={busy} aria-label={title} title={title}><Icon name="arrow" size={18}/></button>;
   return (
     <>
-      <section id="analyze" className="hero-band hero-band-illustrated">
-        <div className="wrap hero-layout hero-layout-illustrated">
-          <div className="hero-copy">
-            <h1>
-              {vi
-                ? "Giải mã dự án cũ theo cách trực quan và dễ hiểu hơn."
-                : "Decode legacy codebases visually and intuitively."}
-            </h1>
-            <p>
-              {vi
-                ? "Phân tích kho mã nguồn, bóc tách kiến trúc hệ thống và dẫn bạn đến đúng vị trí cần đọc, cần hiểu và cần chỉnh sửa."
-                : "Analyze repositories, map system architecture layers, and jump straight to the files you need to read, understand, and refactor."}
-            </p>
-
-            <div className="import-tabs" role="tablist" aria-label={vi ? "Nguồn mã nguồn" : "Source input mode"} style={{ flexWrap: "wrap", gap: 6 }}>
-              {modeTabs.map((mt) => (
-                <button
-                  key={mt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={importMode === mt.id}
-                  className={`import-tab${importMode === mt.id ? " active" : ""}`}
-                  onClick={() => {
-                    setImportMode(mt.id);
-                    setError("");
-                  }}
-                >
-                  <Icon name={mt.icon} size={15} />
-                  {mt.label}
-                </button>
-              ))}
+      <section className="stage" id="analyze">
+        <div className="splash wrap">
+          <div>
+            <h1>{vi?"Hiểu dự án":"Understand projects"}<br/><em>{vi?"từ mã nguồn.":"from source."}</em></h1>
+            <p>{vi?"Tìm hiểu dự án làm gì, nên đọc tệp nào trước và cần kiểm tra gì khi sửa mã.":"Learn what the project does, where to start reading and what to check after a change."}</p>
+            <div className="actions">
+              <button className="btn primary big" disabled={busy} onClick={runActive}>{vi?"Phân tích dự án":"Analyze project"} <Icon name="arrow" size={18}/></button>
+              {sample && <button disabled={busy} className="sample" onClick={trySample}><span>›</span> {vi?"Thử dự án mẫu":"Try sample"}</button>}
             </div>
-
-            <form onSubmit={analyze} className="import-form">
-              {importMode === "url" && (
-                <>
-                  <label htmlFor="repo-url" className="sr-only">
-                    {t.inputLabel}
-                  </label>
-                  <div className="url-field">
-                    <Icon name="github" size={19} />
-                    <input
-                      ref={inputRef}
-                      id="repo-url"
-                      type="url"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      required
-                      maxLength={1000}
-                      placeholder="https://github.com/owner/repo"
-                      value={url}
-                      readOnly={busy}
-                      onChange={(e) => {
-                        setUrl(e.target.value);
-                        setError("");
-                        setCreatedId("");
-                      }}
-                    />
-                  </div>
-                  <div className="branch-select-wrap" style={{ marginTop: 0 }}>
-                    <Icon name="branch" size={15} />
-                    <input
-                      type="text"
-                      aria-label={vi ? "Nhánh (tùy chọn)" : "Branch (optional)"}
-                      placeholder={vi ? "Nhánh (mặc định: main)" : "Branch (default: main)"}
-                      value={branch}
-                      readOnly={busy}
-                      maxLength={120}
-                      onChange={(e) => setBranch(e.target.value)}
-                      style={{
-                        border: "none",
-                        background: "transparent",
-                        outline: "none",
-                        boxShadow: "none",
-                        fontSize: "14.5px",
-                        padding: "6px 0",
-                        width: "100%",
-                        minWidth: 0,
-                        flex: 1,
-                        color: "inherit",
-                      }}
-                    />
-                  </div>
-                </>
-              )}
-
-              {importMode === "zip" && (
-                <>
-                  <input
-                    ref={zipInputRef}
-                    type="file"
-                    accept=".zip"
-                    hidden
-                    disabled={busy}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0] || null;
-                      setZipFile(file);
-                      if (file && !projectName) setProjectName(file.name.replace(/\.zip$/i, ""));
-                      setError("");
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="zip-upload-area"
-                    onClick={() => zipInputRef.current?.click()}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (busy) return;
-                      const file = e.dataTransfer.files?.[0];
-                      if (file && file.name.toLowerCase().endsWith(".zip")) {
-                        setZipFile(file);
-                        if (!projectName) setProjectName(file.name.replace(/\.zip$/i, ""));
-                        setError("");
-                      } else if (file) {
-                        setError(vi ? "Chỉ hỗ trợ tệp định dạng .zip" : "Only .zip files are supported.");
-                      }
-                    }}
-                  >
-                    <Icon name="layers" size={22} />
-                    <span>
-                      {zipFile
-                        ? `${zipFile.name} (${(zipFile.size / 1024 / 1024).toFixed(2)} MB)`
-                        : vi
-                          ? "Kéo thả tệp .zip vào đây hoặc nhấn để chọn tệp"
-                          : "Drop a .zip archive here or click to browse"}
-                    </span>
-                  </button>
-                  <div className="branch-select-wrap" style={{ marginTop: 0 }}>
-                    <Icon name="repository" size={15} />
-                    <input
-                      type="text"
-                      placeholder={vi ? "Tên dự án (tùy chọn)" : "Project name (optional)"}
-                      value={projectName}
-                      readOnly={busy}
-                      maxLength={120}
-                      onChange={(e) => setProjectName(e.target.value)}
-                      style={{ border: "none", background: "transparent", outline: "none", fontSize: "14.5px", padding: "6px 0", width: "100%", color: "inherit" }}
-                    />
-                  </div>
-                </>
-              )}
-
-              {importMode === "folder" && (
-                <>
-                  <input
-                    ref={folderInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    disabled={busy}
-                    onChange={(e) => handleFolderSelect(e.target.files)}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="zip-upload-area"
-                    onClick={() => folderInputRef.current?.click()}
-                  >
-                    <Icon name="folder" size={22} />
-                    <span>
-                      {folderFiles.length > 0
-                        ? vi
-                          ? `Thư mục "${folderLabel}" · ${folderFiles.length} tệp mã nguồn hợp lệ (đã lọc node_modules/.git/.env)`
-                          : `Folder "${folderLabel}" · ${folderFiles.length} eligible source files`
-                        : vi
-                          ? "Nhấn để chọn nguyên thư mục dự án trên máy tính (tự lọc node_modules, .git, .env)"
-                          : "Click to select a local project folder (auto-skips node_modules, .git, .env)"}
-                    </span>
-                  </button>
-                  <div className="branch-select-wrap" style={{ marginTop: 0 }}>
-                    <Icon name="repository" size={15} />
-                    <input
-                      type="text"
-                      placeholder={vi ? "Tên dự án (tùy chọn)" : "Project name (optional)"}
-                      value={projectName}
-                      readOnly={busy}
-                      maxLength={120}
-                      onChange={(e) => setProjectName(e.target.value)}
-                      style={{ border: "none", background: "transparent", outline: "none", fontSize: "14.5px", padding: "6px 0", width: "100%", color: "inherit" }}
-                    />
-                  </div>
-                </>
-              )}
-
-              {importMode === "snippet" && (
-                <div style={{ flex: "1 1 100%", display: "grid", gap: 8 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <input
-                      type="text"
-                      placeholder={vi ? "Tên dự án (vd: auth-service)" : "Project name"}
-                      value={projectName}
-                      readOnly={busy}
-                      onChange={(e) => setProjectName(e.target.value)}
-                      style={{ padding: "8px 10px", fontSize: 14 }}
-                    />
-                    <input
-                      type="text"
-                      placeholder={vi ? "Tên tệp (vd: app.py, index.ts)" : "Filename (e.g. app.py)"}
-                      value={snippetFilename}
-                      readOnly={busy}
-                      onChange={(e) => setSnippetFilename(e.target.value)}
-                      style={{ padding: "8px 10px", fontSize: 14 }}
-                    />
-                  </div>
-                  <textarea
-                    rows={4}
-                    readOnly={busy}
-                    value={snippetCode}
-                    onChange={(e) => setSnippetCode(e.target.value)}
-                    placeholder={
-                      vi
-                        ? "Dán mã nguồn Python / TypeScript / JavaScript / SQL / Go... vào đây để phân tích nhanh cấu trúc, chức năng và bảo mật..."
-                        : "Paste Python / TypeScript / JS / SQL / Go source code here for instant analysis..."
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      fontFamily: "var(--mono)",
-                      fontSize: 13,
-                      borderRadius: 10,
-                      resize: "vertical",
-                    }}
-                  />
-                </div>
-              )}
-
-              <button
-                className="primary"
-                type="submit"
-                disabled={busy || (importMode === "url" && !!trimmedUrl && !urlValid)}
-              >
-                {busy ? busyMsg || (vi ? "Đang phân tích..." : t.btnAnalyzing) : vi ? "Bắt đầu phân tích" : "Start Analysis"}
-                {busy ? <span className="spinner" /> : <Icon name="arrow" size={16} />}
-              </button>
-            </form>
-
-            {importMode === "url" && trimmedUrl && (
-              <div className={`url-validation-hint ${urlValid ? "ok" : "bad"}`} aria-live="polite">
-                {urlValid
-                  ? vi
-                    ? "✓ Đường dẫn GitHub hợp lệ, sẵn sàng phân tích."
-                    : "✓ Valid GitHub repository URL."
-                  : vi
-                    ? "Định dạng hợp lệ: https://github.com/owner/repo"
-                    : "Expected format: https://github.com/owner/repo"}
-              </div>
-            )}
-
-            <div style={{ marginTop: "14px", fontSize: "15px", color: "var(--muted)" }}>
-              {vi ? "Chưa có kho mã? " : "No repository handy? "}
-              <Link
-                href="/library"
-                style={{
-                  color: "var(--jewel-mint)",
-                  fontWeight: 650,
-                  textDecoration: "underline",
-                  textUnderlineOffset: "3px",
-                }}
-              >
-                {vi ? "Mở thư viện dự án →" : "Open project library →"}
-              </Link>
-            </div>
-
-            {error && (
-              <div className="notice error" role="alert">
-                {error}{" "}
-                {!getToken() && importMode !== "url" && (
-                  <Link href="/login" style={{ color: "var(--jewel-mint)", fontWeight: 700, marginLeft: 6 }}>
-                    {vi ? "Đăng nhập ngay →" : "Sign in now →"}
-                  </Link>
-                )}{" "}
-                {createdId && <Link href={"/repos/" + createdId}>{t.openToRetry}</Link>}
-              </div>
-            )}
           </div>
-          <div className="hero-art-spacer" aria-hidden="true" />
+          <div className="figure"><Image className="archie" src="/final/Archie.webp" priority unoptimized width={680} height={494} alt="Archie"/></div>
+        </div>
+        <div className="intake wrap" id="inputs">
+          <form data-source="git" onSubmit={e=>analyze(e,"url")} onFocus={()=>setImportMode("url")}>
+            <div className="sourceTitle"><label htmlFor="url"><Icon name="github" size={24}/>GitHub</label>{arrow(vi?"Phân tích GitHub":"Analyze GitHub")}</div>
+            <div className="inputStack">
+              <input id="url" required ref={inputRef} value={url} onChange={e=>setUrl(e.target.value)} autoComplete="off" placeholder="https://github.com/owner/repo"/>
+              <label className="branchField"><Icon name="graph" size={16}/><input aria-label="Branch" value={branch} onChange={e=>setBranch(e.target.value)} placeholder={vi?"Nhánh mặc định":"Default branch"}/></label>
+            </div>
+          </form>
+          <form ref={archiveForm} data-source="zip" onSubmit={e=>analyze(e,"archive")}>
+            <div className="sourceTitle"><label htmlFor="upload"><Icon name="layers" size={23}/>{vi?"Tệp ZIP / RAR":"ZIP / RAR"}</label>{arrow(vi?"Phân tích tệp":"Analyze archive")}</div>
+            <label className="drag" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();setArchiveFile(e.dataTransfer.files[0]||null);setImportMode("archive")}}>
+              <Icon name="folder" size={24}/>
+              <span>{archiveFile?.name || (vi?<>Kéo thả tệp hoặc <b>chọn tệp</b></>:"Drop or select archive")}</span>
+              <input id="upload" ref={archiveInputRef} type="file" accept=".rar,.zip" onChange={e=>{setArchiveFile(e.target.files?.[0]||null);setImportMode("archive")}}/>
+            </label>
+          </form>
+          <form ref={snippetForm} data-source="text" onSubmit={e=>analyze(e,"snippet")} onFocus={()=>setImportMode("snippet")}>
+            <div className="sourceTitle"><label htmlFor="snippet"><Icon name="code" size={24}/>{vi?"Dán mã nguồn":"Paste code"}</label>{arrow(vi?"Phân tích mã":"Analyze code")}</div>
+            <div className="sniparea"><textarea id="snippet" spellCheck={false} required value={snippetCode} placeholder={vi?"// Dán đoạn mã của bạn tại đây…":"// Paste code here…"} onChange={e=>setSnippetCode(e.target.value)}/>
+            <button type="button" className="tool" aria-expanded={expanded} aria-label={vi?"Mở rộng":"Expand"} onClick={()=>setExpanded(!expanded)}>⤢</button></div>
+          </form>
+        </div>
+        <div className="wrap intake-info">
+          {expanded && <textarea aria-label="Code" spellCheck={false} rows={14} value={snippetCode} onChange={e=>setSnippetCode(e.target.value)}/>}
+          {(archiveFile||snippetCode||expanded) && <input placeholder={vi?"Tên dự án":"Project name"} value={projectName} onChange={e=>setProjectName(e.target.value)}/>}
+          {(snippetCode||expanded) && <input aria-label="Filename" value={snippetFilename} placeholder={vi?"Tên tệp · tự nhận dạng":"Filename · auto"} onChange={e=>setSnippetFilename(e.target.value)}/>}
+          {busy && <p role="status">{busyMsg} {uploadRef.current && <button onClick={()=>uploadRef.current?.abort()}>{vi?"Dừng":"Stop"}</button>}</p>}
+          {!urlValid && <p role="alert">{vi?"Kiểm tra đường dẫn GitHub.":"Check GitHub URL."}</p>}
+          {error && <p role="alert">{error} {!getToken() && <Link href="/login">{vi?"Đăng nhập":"Sign in"}</Link>} {createdId && <Link href={"/repos/"+createdId}>{t.openToRetry}</Link>}</p>}
         </div>
       </section>
 
@@ -606,38 +282,7 @@ export default function HomeHero() {
         </section>
       )}
 
-      {/* 4-Step Visual Inspection Process Banner */}
-      <section className="workflow-band">
-        <div className="wrap">
-          <div className="workflow-header">
-            <span className="workflow-sub">
-              <Icon name="compass" size={14} />
-              {vi ? "QUY TRÌNH PHÂN TÍCH 4 GIAI ĐOẠN" : "4-STAGE ANALYSIS WORKFLOW"}
-            </span>
-            <h2>{vi ? "Chức năng & Quy trình hoạt động của hệ thống" : "Platform Capabilities & Workflow"}</h2>
-            <p className="muted">
-              {vi
-                ? "Từ tiếp nhận mã nguồn đa định dạng đến giải mã kiến trúc, kiểm toán AI và xuất báo cáo chuyên sâu."
-                : "From multi-source ingestion to architecture synthesis, deep AI auditing, and .docx reporting."}
-            </p>
-          </div>
 
-          <CardGrid className="workflow-grid">
-            {steps.map((s) => (
-              <div key={s.num} className="workflow-card">
-                <div className="workflow-card-top">
-                  <span className="workflow-num">{s.num}</span>
-                  <span className="workflow-icon">
-                    <Icon name={s.icon} size={20} />
-                  </span>
-                </div>
-                <h3>{s.title}</h3>
-                <p>{s.desc}</p>
-              </div>
-            ))}
-          </CardGrid>
-        </div>
-      </section>
     </>
   );
 }

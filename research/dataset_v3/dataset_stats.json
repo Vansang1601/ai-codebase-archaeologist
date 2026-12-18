@@ -1,0 +1,86 @@
+{
+  "frozen_v2": 105,
+  "total": 470,
+  "new_accepted": 365,
+  "target_train": 2000,
+  "near_duplicate_cross_split_pairs": 23511,
+  "splits": {
+    "train": {
+      "count": 417,
+      "sha256": "0197bf70981f690b0575ac3a6d8bdebf489d5dc21b4a3ca57c200fb2b274ee71",
+      "tasks": {
+        "code_and_description": 24,
+        "insufficient_evidence": 3,
+        "bug_localization": 2,
+        "multiturn": 1,
+        "technology": 2,
+        "overview_summary": 2,
+        "architecture": 2,
+        "feature_detection": 1,
+        "flow_explain": 1,
+        "docs_drift": 2,
+        "quality_assessment": 1,
+        "source_behavior": 6,
+        "api_endpoints": 1,
+        "exception_handling": 1,
+        "performance_assessment": 1,
+        "multitask": 1,
+        "tool_selection": 1,
+        "code_repair": 1,
+        "patch_validation": 1,
+        "git_pull_request": 1,
+        "failure_recovery": 1,
+        "runtime_limits": 1,
+        "architecture_inheritance": 82,
+        "source_return_expression": 120,
+        "exception_localization": 26,
+        "test_contract": 120,
+        "dependency_edge": 12
+      },
+      "repositories": [
+        "https://github.com/go-chi/chi.git",
+        "https://github.com/pallets/click.git",
+        "https://github.com/pallets/itsdangerous.git"
+      ]
+    },
+    "validation": {
+      "count": 7,
+      "sha256": "8b1ce3f0b0c20821cf3dc0e667af2f06809db7c4d4ac0d5a28671008d70bf194",
+      "tasks": {
+        "flow_explain": 1,
+        "insufficient_evidence": 3,
+        "feature_detection": 1,
+        "dependency_graph": 1,
+        "business_logic": 1
+      },
+      "repositories": [
+        "https://github.com/gabrielecirulli/2048.git"
+      ]
+    },
+    "test": {
+      "count": 46,
+      "sha256": "cdddddf5a8055957dbef5430d797540f641bde069f05a2d9f551ae68c77d0f15",
+      "tasks": {
+        "code_and_description": 25,
+        "impact_analysis": 5,
+        "insufficient_evidence": 4,
+        "schema_erd": 2,
+        "source_behavior": 1,
+        "feature_detection": 1,
+        "data_flow": 1,
+        "dependency_graph": 1,
+        "tool_selection": 1,
+        "multiturn": 1,
+        "bug_localization": 1,
+        "database_lifecycle": 1,
+        "security_assessment": 1,
+        "runtime_lifecycle": 1
+      },
+      "repositories": [
+        "https://github.com/expressjs/express.git",
+        "https://github.com/gothinkster/realworld.git",
+        "https://github.com/pallets/flask.git"
+      ]
+    }
+  }
+}

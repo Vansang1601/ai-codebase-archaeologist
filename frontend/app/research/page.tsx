@@ -190,9 +190,8 @@ export default function ResearchPage() {
     if (existing) return existing;
 
     setCollectStatus(t(`Đang clone & phân tích Kho mã 0${index + 1} (${s.name.trim()})…`, `Cloning & indexing Repository 0${index + 1}…`));
-    const created = await api.createRepo(rawUrl);
-    if (created.snapshot) return created;
-    const jobId = created.active_job?.id;
+    const {repo: created, job: queued} = await api.importRepo(rawUrl);
+    const jobId = queued.id;
     if (jobId) {
       for (let step = 0; step < 120; step++) {
         await new Promise((res) => setTimeout(res, 1500));
@@ -331,11 +330,11 @@ export default function ResearchPage() {
     <section className="wrap resource-page research-workspace" style={{ display: "grid", gap: 24 }}>
       {/* Clean Hero Explaining Exact Purpose of AI Research Center */}
       <header className="resource-head" style={{ marginBottom: 0 }}>
-        <h1>{t("Trung tâm Nghiên cứu & Kiểm toán Mã nguồn AI", "AI Codebase Research & Audit Center")}</h1>
+        <h1>{t("Nghiên cứu mã nguồn", "AI Codebase Research & Audit Center")}</h1>
         <p>
           {t(
-            "Không gian nghiên cứu chuyên sâu cấp hệ thống: chấm điểm sức khỏe kiến trúc (0–100), tính toán phạm vi ảnh hưởng (Blast Radius), phát hiện vòng lặp phụ thuộc / tệp phình to, so sánh định lượng đa dự án và chuẩn bị dữ liệu huấn luyện QLoRA.",
-            "System-level engineering research: 0–100 architecture health scoring, Blast Radius hotspot mapping, circular import & god-file detection, multi-repo benchmarks, and QLoRA dataset generation."
+            "Chọn một công cụ để đánh giá kiến trúc, so sánh các dự án hoặc chuẩn bị dữ liệu cho mô hình.",
+            "Review architecture, compare projects or prepare training data."
           )}
         </p>
 
@@ -346,20 +345,20 @@ export default function ResearchPage() {
               {
                 id: "audit" as const,
                 num: "01",
-                title: t("Kiểm toán & Chấm điểm Sâu", "Deep Architecture Audit"),
-                desc: t("Chấm điểm 0–100, soi điểm nóng rủi ro, vòng lặp phụ thuộc, God Files & Bus Factor.", "Score 0–100, Blast Radius hotspots, cycles, God Files & Bus Factor."),
+                title: t("Đánh giá kiến trúc", "Deep Architecture Audit"),
+                desc: t("Xem điểm kiến trúc, các tệp quá lớn và phụ thuộc vòng.", "Score 0–100, Blast Radius hotspots, cycles, God Files & Bus Factor."),
               },
               {
                 id: "benchmark" as const,
                 num: "02",
-                title: t("So sánh Định lượng Đa dự án", "Cross-Repo Benchmark"),
-                desc: t("Đặt 2–5 dự án cạnh nhau để so sánh chất lượng kiến trúc, mật độ phụ thuộc & kiểm thử.", "Compare 2–5 repos side-by-side on score, coupling, test coverage & risk."),
+                title: t("So sánh dự án", "Cross-Repo Benchmark"),
+                desc: t("Đối chiếu kiến trúc, phụ thuộc và kiểm thử của 2–5 dự án.", "Compare 2–5 repos side-by-side on score, coupling, test coverage & risk."),
               },
               {
                 id: "qlora" as const,
                 num: "03",
-                title: t("Huấn luyện LLM (QLoRA Lab)", "QLoRA Fine-Tuning Lab"),
-                desc: t("Tạo tập dữ liệu JSONL có dẫn chứng [E1]/[E2] để tinh chỉnh & đánh giá mô hình AI.", "Generate verified JSONL datasets and evaluate Base vs Fine-tuned LLMs."),
+                title: t("Dữ liệu huấn luyện QLoRA", "QLoRA Fine-Tuning Lab"),
+                desc: t("Tạo tập JSONL kèm dẫn chứng để tinh chỉnh và đánh giá mô hình.", "Generate verified JSONL datasets and evaluate Base vs Fine-tuned LLMs."),
               },
             ]
           ).map((tab) => {
@@ -384,7 +383,7 @@ export default function ResearchPage() {
                 }}
               >
                 <span style={{ fontSize: 12, fontWeight: 800, color: active ? "var(--jewel-mint)" : "var(--muted)" }}>
-                  CHẾ ĐỘ {tab.num}
+                  {t("Công cụ", "Tool")} {tab.num}
                 </span>
                 <strong style={{ fontSize: 16.5, color: "var(--text)" }}>{tab.title}</strong>
                 <span style={{ fontSize: 13.5, lineHeight: 1.5, color: "var(--muted)" }}>{tab.desc}</span>
@@ -400,14 +399,14 @@ export default function ResearchPage() {
         </section>
       ) : !signed ? (
         <section className="jewel-card">
-          <h2>{t("Đăng nhập để sử dụng Trung tâm Nghiên cứu AI", "Sign in to access the AI Research Center")}</h2>
+          <h2>{t("Đăng nhập để chọn dự án", "Sign in to access the AI Research Center")}</h2>
           <p className="muted" style={{ margin: "8px 0 18px" }}>
             {t(
-              "Đăng nhập để chạy kiểm toán kiến trúc chuyên sâu trên các dự án trong thư viện của bạn.",
+              "Các công cụ này sử dụng mã nguồn trong thư viện của bạn.",
               "Sign in to run deep architecture audits and cross-repo benchmarks on your analyzed repositories."
             )}
           </p>
-          <Link className="jewel-cta-btn jewel-scan-cta" href="/login">
+          <Link className="jewel-cta-btn jewel-scan-cta" href="/login?next=/research">
             {t("Đăng nhập ngay", "Sign in")}
           </Link>
         </section>
@@ -416,8 +415,8 @@ export default function ResearchPage() {
           <h2>{t("Chưa có dự án nào được phân tích", "No analyzed projects yet")}</h2>
           <p className="muted" style={{ margin: "8px 0 18px" }}>
             {t(
-              "Hãy quay lại Trang chủ quét một kho GitHub, tệp .zip, thư mục máy tính hoặc đoạn mã nguồn trước.",
-              "Go to Home to scan a GitHub repository, .zip archive, local folder, or code snippet first."
+              "Hãy quay lại Trang chủ quét một kho GitHub, tệp ZIP/RAR hoặc đoạn mã nguồn trước.",
+              "Go to Home to scan a GitHub repository, ZIP/RAR archive, or code snippet first."
             )}
           </p>
           <Link className="jewel-cta-btn jewel-scan-cta" href="/#analyze">

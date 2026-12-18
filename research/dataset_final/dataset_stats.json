@@ -1,0 +1,132 @@
+{
+  "frozen_v2": 105,
+  "total": 2060,
+  "new_accepted": 1955,
+  "target_train": 2000,
+  "near_duplicate_cross_split_pairs": 614906,
+  "splits": {
+    "train": {
+      "count": 1589,
+      "sha256": "119dc4b21e6157c0ca7c61dbc9d7dfd08cf5fe7ca7eb4ff88d2cc76c23da8fe8",
+      "tasks": {
+        "code_and_description": 24,
+        "insufficient_evidence": 3,
+        "bug_localization": 2,
+        "multiturn": 1,
+        "technology": 2,
+        "overview_summary": 2,
+        "architecture": 2,
+        "feature_detection": 1,
+        "flow_explain": 1,
+        "docs_drift": 2,
+        "quality_assessment": 1,
+        "source_behavior": 6,
+        "api_endpoints": 1,
+        "exception_handling": 1,
+        "performance_assessment": 1,
+        "multitask": 1,
+        "tool_selection": 1,
+        "code_repair": 1,
+        "patch_validation": 1,
+        "git_pull_request": 1,
+        "failure_recovery": 1,
+        "runtime_limits": 1,
+        "architecture_inheritance": 396,
+        "source_return_expression": 467,
+        "exception_localization": 126,
+        "test_contract": 480,
+        "dependency_edge": 63
+      },
+      "repositories": [
+        "https://github.com/encode/httpx.git",
+        "https://github.com/go-chi/chi.git",
+        "https://github.com/pallets/click.git",
+        "https://github.com/pallets/itsdangerous.git",
+        "https://github.com/pallets/jinja.git",
+        "https://github.com/pytest-dev/pytest.git"
+      ]
+    },
+    "validation": {
+      "count": 200,
+      "sha256": "07a53c9b15b0b28c365f1fba77c7dc6ebeeb3719bdb6909b743697768e732dd6",
+      "tasks": {
+        "flow_explain": 1,
+        "insufficient_evidence": 3,
+        "feature_detection": 1,
+        "dependency_graph": 1,
+        "business_logic": 1,
+        "exception_localization": 28,
+        "architecture_inheritance": 55,
+        "source_return_expression": 55,
+        "test_contract": 55
+      },
+      "repositories": [
+        "https://github.com/encode/starlette.git",
+        "https://github.com/gabrielecirulli/2048.git"
+      ]
+    },
+    "test": {
+      "count": 271,
+      "sha256": "eacdd673796f3c1c282a1776630a5c0770b4771a72cf038d873fa4009f3db6d4",
+      "tasks": {
+        "code_and_description": 25,
+        "impact_analysis": 5,
+        "insufficient_evidence": 4,
+        "schema_erd": 2,
+        "source_behavior": 1,
+        "feature_detection": 1,
+        "data_flow": 1,
+        "dependency_graph": 1,
+        "tool_selection": 1,
+        "multiturn": 1,
+        "bug_localization": 1,
+        "database_lifecycle": 1,
+        "security_assessment": 1,
+        "runtime_lifecycle": 1,
+        "architecture_inheritance": 41,
+        "exception_localization": 10,
+        "source_return_expression": 54,
+        "test_contract": 120
+      },
+      "repositories": [
+        "https://github.com/expressjs/express.git",
+        "https://github.com/gothinkster/realworld.git",
+        "https://github.com/pallets/flask.git",
+        "https://github.com/psf/requests.git"
+      ]
+    }
+  },
+  "approval": "PENDING_USER_REVIEW",
+  "candidate_verification": {
+    "candidates": 13890,
+    "by_split": {
+      "train": 10290,
+      "validation": 1570,
+      "test": 2030
+    },
+    "outcomes": {
+      "pending_semantic_review": 7080,
+      "pending_non_python_evidence": 496,
+      "proof_verified_heldout_preserved": 605,
+      "accepted_static_proof": 1950,
+      "pending_repeated_fact_pattern": 478,
+      "pending_task_balance": 3131,
+      "verified_validation_reserve": 150
+    },
+    "verified_train_by_proof": {
+      "architecture_inheritance": 396,
+      "source_return_expression": 467,
+      "exception_localization": 126,
+      "test_contract": 480,
+      "dependency_edge": 63
+    },
+    "runtime_test_results_generated": 0
+  },
+  "pending": 11940,
+  "rejected": 0,
+  "goals": {
+    "train": 1000,
+    "validation": 100,
+    "test": 200
+  }
+}

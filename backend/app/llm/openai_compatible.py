@@ -1,33 +1,48 @@
 from __future__ import annotations
 import json
-import os
 import re
-import threading
 import time
 from typing import Iterator
 import httpx
 from .base import LLMClient
+from .admission import admission
+from ..config import get_settings
 from ..retrieval import hash_vector
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_LLM_SEM_LOCK = threading.Lock()
-_LLM_SEMAPHORE: threading.BoundedSemaphore | None = None
-_LLM_SEM_SIZE = 0
-
-
-def _get_semaphore() -> threading.BoundedSemaphore:
-    global _LLM_SEMAPHORE, _LLM_SEM_SIZE
-    desired = max(1, int(os.getenv("LLM_MAX_CONCURRENT", "4") or "4"))
-    with _LLM_SEM_LOCK:
-        if _LLM_SEMAPHORE is None or _LLM_SEM_SIZE != desired:
-            _LLM_SEMAPHORE = threading.BoundedSemaphore(desired)
-            _LLM_SEM_SIZE = desired
-        return _LLM_SEMAPHORE
-
-
 def strip_thinking(text: str) -> str:
     cleaned = _THINK_RE.sub("", text or "").strip()
-    return cleaned or (text or "").strip()
+    return re.split(r"<think>", cleaned, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+
+def visible_output(chunks: Iterator[str]) -> Iterator[str]:
+    buffer, inside = "", False
+    try:
+        for chunk in chunks:
+            buffer += chunk
+            while buffer:
+                marker = "</think>" if inside else "<think>"
+                lowered = buffer.casefold()
+                index = lowered.find(marker)
+                if index >= 0:
+                    if not inside and index:
+                        yield buffer[:index]
+                    buffer = buffer[index + len(marker):]
+                    inside = not inside
+                    continue
+                tail = next((n for n in range(min(len(marker) - 1, len(buffer)), 0, -1)
+                             if lowered.endswith(marker[:n])), 0)
+                visible = buffer[:-tail] if tail else buffer
+                if visible and not inside:
+                    yield visible
+                buffer = buffer[-tail:] if tail else ""
+                break
+        if buffer and not inside and not "<think>".startswith(buffer.casefold()):
+            yield buffer
+    finally:
+        close = getattr(chunks, "close", None)
+        if close:
+            close()
 
 
 class OpenAICompatibleClient(LLMClient):
@@ -68,7 +83,7 @@ class OpenAICompatibleClient(LLMClient):
                 resp.raise_for_status()
                 data = resp.json()
                 models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
-                return {"reachable": True, "models": models[:30], "model_available": self.model in models if models else True}
+                return {"reachable": True, "models": models[:30], "model_available": self.model in models}
         except Exception as exc:
             return {"reachable": False, "models": [], "model_available": False, "error": type(exc).__name__}
 
@@ -81,8 +96,9 @@ class OpenAICompatibleClient(LLMClient):
     ) -> str | Iterator[str]:
         is_local_ollama = "11434" in self.base_url or "ollama" in self.base_url.lower()
         temp = self.temperature if temperature is None else temperature
-        max_tok = self.max_tokens if max_tokens is None else max_tokens
-        sem = _get_semaphore()
+        max_tok = min(self.max_tokens,max_tokens or self.max_tokens)
+        settings = get_settings()
+        limiter = admission(settings.llm_max_concurrent, settings.llm_max_queue, settings.llm_queue_timeout)
 
         # Native Ollama /api/chat supports think=False & keep_alive cleanly (5x faster on Qwen3/archaeologist-ai, zero HTTP 400)
         if is_local_ollama:
@@ -102,9 +118,9 @@ class OpenAICompatibleClient(LLMClient):
                 },
             }
             if not stream:
-                with sem:
+                with limiter.slot():
                     with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
-                        resp = client.post(ollama_chat_url, json=ollama_payload)
+                        resp = client.post(ollama_chat_url, headers={"Authorization": f"Bearer {self.api_key}"}, json=ollama_payload)
                         resp.raise_for_status()
                         content = resp.json().get("message", {}).get("content", "")
                     if not isinstance(content, str) or not content.strip():
@@ -112,24 +128,26 @@ class OpenAICompatibleClient(LLMClient):
                     return strip_thinking(content)
 
             def _stream_ollama() -> Iterator[str]:
-                with sem:
+                with limiter.slot():
                     with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
-                        with client.stream("POST", ollama_chat_url, json=ollama_payload) as resp:
+                        with client.stream("POST", ollama_chat_url, headers={"Authorization": f"Bearer {self.api_key}"}, json=ollama_payload) as resp:
                             resp.raise_for_status()
                             for raw_line in resp.iter_lines():
                                 if not raw_line:
                                     continue
                                 try:
                                     chunk = json.loads(raw_line)
-                                    delta = chunk.get("message", {}).get("content")
-                                    if delta:
-                                        yield str(delta)
-                                    if chunk.get("done"):
-                                        break
-                                except Exception:
+                                except ValueError:
                                     continue
+                                if chunk.get("error"):
+                                    raise RuntimeError("Inference stream reported an error")
+                                delta = chunk.get("message", {}).get("content")
+                                if isinstance(delta, str) and delta:
+                                    yield delta
+                                if chunk.get("done"):
+                                    break
 
-            return _stream_ollama()
+            return visible_output(_stream_ollama())
 
         payload: dict = {
             "model": self.model,
@@ -138,11 +156,12 @@ class OpenAICompatibleClient(LLMClient):
             "max_tokens": max_tok,
             "stream": stream,
         }
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        if self.base_url.startswith(("http://127.0.0.1:", "http://localhost:", "http://host.docker.internal:")):
+            payload["repeat_penalty"] = 1.14
+        headers = {"Content-Type":"application/json", **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})}
 
         if not stream:
-            last_exc: Exception | None = None
-            with sem:
+            with limiter.slot():
                 for attempt in range(3):
                     try:
                         with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
@@ -155,20 +174,13 @@ class OpenAICompatibleClient(LLMClient):
                         if not isinstance(content, str) or not content.strip():
                             raise ValueError("Nhà cung cấp LLM trả về phản hồi rỗng.")
                         return strip_thinking(content)
-                    except httpx.TimeoutException as exc:
-                        last_exc = exc
-                        if attempt < 2:
-                            time.sleep(0.4 * (attempt + 1))
-                            continue
+                    except httpx.TimeoutException:
+                        # A timed-out generation may still be running upstream.
                         raise
-            if last_exc:
-                raise last_exc
             raise RuntimeError("LLM request failed")
 
         def _stream_sse() -> Iterator[str]:
-            in_think = False
-            buf = ""
-            with sem:
+            with limiter.slot():
                 with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
                     with client.stream("POST", self._chat_url(), headers=headers, json=payload) as resp:
                         resp.raise_for_status()
@@ -183,32 +195,23 @@ class OpenAICompatibleClient(LLMClient):
                                 break
                             try:
                                 chunk = json.loads(data_str)
-                                delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content")
-                                if delta:
-                                    buf += str(delta)
-                                    if "<think>" in buf and "</think>" not in buf:
-                                        in_think = True
-                                        continue
-                                    if in_think and "</think>" in buf:
-                                        buf = _THINK_RE.sub("", buf)
-                                        in_think = False
-                                    if not in_think and buf:
-                                        yield buf
-                                        buf = ""
-                            except Exception:
+                            except ValueError:
                                 continue
-            if buf and not in_think:
-                cleaned = _THINK_RE.sub("", buf)
-                if cleaned:
-                    yield cleaned
+                            if chunk.get("error"):
+                                raise RuntimeError("Inference stream reported an error")
+                            choices = chunk.get("choices") or []
+                            if choices:
+                                delta = choices[0].get("delta", {}).get("content")
+                                if isinstance(delta, str) and delta:
+                                    yield delta
 
-        return _stream_sse()
+        return visible_output(_stream_sse())
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         try:
-            headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+            headers = {"Content-Type":"application/json", **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})}
             with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
                 resp = client.post(
                     self._embed_url(),

@@ -127,6 +127,44 @@ def resolve_import(
                     match = find(_js_candidates(base))
                     if match:
                         return match
+
+    if source.suffix == ".php":
+        cleaned = raw.replace("\\", "/").strip()
+        rel_base = posixpath.normpath((source.parent / cleaned.lstrip("/")).as_posix())
+        direct = find([
+            rel_base,
+            rel_base + ".php",
+            cleaned.lstrip("/"),
+            cleaned.lstrip("/") + ".php",
+            "app/" + cleaned.lstrip("/") + ".php",
+            "src/" + cleaned.lstrip("/") + ".php",
+        ])
+        if direct:
+            return direct
+        # Match PHP PSR-4 / case-insensitive suffix (e.g. App\Models\Product -> Models/Product.php or app/Models/Product.php)
+        tail = cleaned.lstrip("/")
+        tail_php = tail if tail.lower().endswith(".php") else tail + ".php"
+        tail_low = tail_php.lower()
+        parts = [p for p in tail_low.split("/") if p]
+        for suffix_len in (len(parts), min(2, len(parts)), 1):
+            sub_tail = "/" + "/".join(parts[-suffix_len:])
+            hits = sorted(
+                p for p in available_paths
+                if p != source_path and ("/" + p.lower()).endswith(sub_tail)
+            )
+            if len(hits) == 1:
+                return hits[0]
+
+    if source.suffix in (".java", ".cs", ".rb", ".go"):
+        cleaned = raw.replace(".", "/").replace("\\", "/").strip("/")
+        ext = source.suffix
+        tail = "/" + cleaned.lower() + ("" if cleaned.lower().endswith(ext) else ext)
+        hits = sorted(
+            p for p in available_paths
+            if p != source_path and ("/" + p.lower()).endswith(tail)
+        )
+        if len(hits) == 1:
+            return hits[0]
     return None
 
 
@@ -144,3 +182,15 @@ def build_dependencies(
             seen.add(target)
             out.append((target, ref.kind))
     return out
+
+def api_dependencies(files, edges, sha):
+    # The API and worker use the same route matcher, with no database imports.
+    import sys
+    from pathlib import Path
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.append(root)
+    from backend.app.flow_graph import extract_e2e_flows
+    graph = extract_e2e_flows([(f.path, f.language, f.content) for f in files], edges, sha)
+    for edge in graph["cross_layer_edges"]:
+        yield edge["source"], edge["target"], edge["kind"]

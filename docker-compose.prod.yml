@@ -28,7 +28,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-archaeologist}
       POSTGRES_USER: ${POSTGRES_USER:-archaeologist}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archaeologist}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -47,11 +47,11 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
-    env_file: .env
+    env_file: ${PROD_ENV_FILE:-.env}
     environment:
       ENVIRONMENT: production
       ALLOW_DEV_LOGIN: "false"
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://archaeologist:archaeologist@postgres:5432/archaeologist}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 10s
@@ -69,17 +69,19 @@ services:
 
   worker:
     build:
-      context: ./parser-worker
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: parser-worker/Dockerfile
     restart: unless-stopped
-    env_file: .env
+    env_file: ${PROD_ENV_FILE:-.env}
     environment:
       ENVIRONMENT: production
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://archaeologist:archaeologist@postgres:5432/archaeologist}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       REPO_WORKDIR: /workspace/repos
     volumes:
       - repo_workspace:/workspace/repos
     depends_on:
+      backend:
+        condition: service_healthy
       postgres:
         condition: service_healthy
     logging:

@@ -4,7 +4,8 @@ const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   const match = document.cookie.match(new RegExp("(^| )session_token=([^;]+)"));
-  return match ? match[2] : null;
+  const account = document.cookie.match(/(?:^|; )arch_account=([^;]+)/)?.[1];
+  return account ? "cookie:"+account : match ? match[2] : null;
 }
 
 export function setToken(token: string | null) {
@@ -144,7 +145,24 @@ export interface AskResult {
 
 export interface CodeEdit { before: string; after: string; content: string; patch: string; validation: string; commit_sha: string; path: string }
 
+export interface SourceView {
+  path: string;
+  handlers: Array<{
+    path: string;
+    route: string;
+    methods: string[];
+    symbol: string;
+    line_start: number;
+    line_end: number;
+    reference_line: number;
+    kind: "render_call" | "local_call";
+  }>;
+}
+
 export interface SourceLocation {
+  selected_text?: string;
+  start_column?: number;
+  end_column?: number;
   path: string;
   commit_sha: string;
   line_start?: number | null;
@@ -210,7 +228,26 @@ export interface RepoSummary {
   four_pillars?: SummaryPillar[];
   git_timeline?: Array<{ date: string; commits: number }>;
   main_features?: string[];
-  domain_capabilities?: Array<{ id: string; title: string; desc?: string; files: string[]; count: number }>;
+  domain_capabilities?: Array<{
+    id: string;
+    title: string;
+    desc?: string;
+    files: string[];
+    count: number;
+    audience?: string;
+    actions?: Array<{
+      title: string;
+      detail: string;
+      role?: string;
+      path: string;
+      line?: number;
+      route?: string;
+      methods?: string[];
+    }>;
+    routes?: string[];
+    tables?: string[];
+    layers?: { logic?: string[]; ui?: string[]; data?: string[] };
+  }>;
   ui_pages?: Array<{ route: string; file_path: string }>;
   api_endpoints?: string[];
   previous_work?: Array<{ name: string; commits: number; latest_msg: string }>;
@@ -320,6 +357,7 @@ export interface GraphNode {
 }
 
 export interface GraphEdge {
+  reason?:string; line?:number|null;
   id: string;
   source: string;
   target: string;
@@ -329,6 +367,7 @@ export interface GraphEdge {
 }
 
 export interface GraphData {
+  edge_count: number;
   all_paths: string[];
   snapshot_sha: string;
   nodes: GraphNode[];
@@ -337,13 +376,50 @@ export interface GraphData {
 
 export interface ImpactResult {
   target_path: string;
+  language?: string;
+  line_start?: number | null;
+  line_end?: number | null;
   max_depth: number;
   affected: string[];
   paths: Array<{
     affected_path: string;
     depth: number;
     path: string[];
+    edge_kind?: string;
+    reasons?: string[];
   }>;
+  risk_level?: "high" | "medium" | "low";
+  risk_reasons?: string[];
+  touched_symbols?: Array<{
+    name: string;
+    kind: string;
+    line_start: number;
+    line_end: number;
+  }>;
+  symbol_callers?: Array<{
+    symbol: string;
+    path: string;
+    line: number;
+    snippet: string;
+    kind: string;
+  }>;
+  affected_routes?: Array<{
+    route: string;
+    title?: string;
+    methods: string[];
+    handler: string;
+    path: string;
+    line_start: number;
+    frontend_path?: string | null;
+    relation: "direct" | "downstream";
+  }>;
+  affected_tables?: Array<{
+    table: string;
+    target_operations: string[];
+    writes_data: boolean;
+    related_files: Array<{ path: string; operations: string[] }>;
+  }>;
+  test_checklist?: string[];
 }
 
 export interface UserAccount {
@@ -462,6 +538,8 @@ export interface SecurityAuditPack {
 }
 
 export interface E2EFlowItem {
+  title?: string;
+  calculation?:{path:string;line_start:number;line_end:number;formula:string;rows:{key:string;amount:number;count:number;label?:string}[]};
   id: string;
   methods: string[];
   route: string;
@@ -479,6 +557,7 @@ export interface E2EFlowItem {
     line_start: number;
     line_end: number;
   };
+  services?: Array<{path:string;handler:string;line_start:number;line_end?:number}>;
   data_models: Array<{
     name: string;
     path: string;
@@ -487,6 +566,7 @@ export interface E2EFlowItem {
 }
 
 export interface E2EFlowPack {
+  paths:string[];
   commit_sha: string;
   summary: {
     total_routes: number;
@@ -575,6 +655,8 @@ export interface CoveragePack {
   files_read: number;
   files_total: number;
   skipped_count: number;
+  skipped_reasons?: Record<string, number>;
+  excluded_dirs?: number;
   imports: {
     local_resolved: number;
     local_total: number;
@@ -597,14 +679,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   const token = getToken();
   const shareTok = getShareTokenForPath(path);
   const res = await fetch(`${API}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token && !token.startsWith("cookie:") ? { Authorization: `Bearer ${token}` } : {}),
       ...(shareTok ? { "X-Share-Token": shareTok } : {}),
       ...(init?.headers || {})
     },
@@ -615,20 +697,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      message = body.detail || message;
+      if (typeof body.detail === "string") message = body.detail;
     } catch {}
     throw new ApiError(res.status, message);
   }
 
-  return res.json();
+  return res;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await requestResponse(path, init)).json();
 }
 
 export const api = {
   repos: (includeTrash = false) =>
     request<Repo[]>(`/api/repos${includeTrash ? "?include_trash=true" : ""}`),
 
+  async importRepo(url: string, branch?: string) {
+    const created = await api.createRepo(url, branch);
+    const repo = await api.repo(created.id);
+    const job = repo.active_job ?? await api.sync(repo.id, branch);
+    return { repo, job };
+  },
   createRepo: (url: string, branch?: string) =>
-    request<Repo>("/api/repos", {
+    request<Pick<Repo,"id"|"name"|"status"|"owner"|"canonical_url">>("/api/repos", {
       method: "POST",
       body: JSON.stringify({ url, branch: branch || null })
     }),
@@ -680,6 +772,8 @@ export const api = {
 
   job: (id: string) => request<JobInfo>(`/api/jobs/${id}`),
 
+  searchSource:(id:string,sha:string,q:string)=>request<{hits:SourceLocation[];more:boolean}>("/api/repos/"+id+"/search?"+new URLSearchParams({q,commit_sha:sha})),
+  clearAllChats:()=>request("/api/chat/history?confirm=true",{method:"DELETE"}),
   async files(id: string, sha: string) {
     const files: CodeFileInfo[] = [];
     const limit = 1000;
@@ -697,11 +791,11 @@ export const api = {
   ask: (
     id: string,
     question: string,
-    history?: Array<{ role: "user" | "assistant"; content: string }>
+    history?: Array<{ role: "user" | "assistant"; content: string }>, commit_sha?: string
   ) =>
-    request<AskResult>(`/api/repos/${id}/questions`, {
+    request<AskResult>("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ question, top_k: 5, history: history || [] })
+      body: JSON.stringify({ project_id:id,message:question,commit_sha,mode:"repo",stream:false,session_id:"workspace-qa",history:history?.slice(-10) || [] })
     }),
 
   inspectSelection: (id: string, data: {path: string; commit_sha: string; line_start: number; line_end: number; instruction: string}) => request<AskResult>(`/api/repos/${id}/inspect-selection`, {method: "POST", body: JSON.stringify(data)}),
@@ -716,27 +810,30 @@ export const api = {
 
   exportDocx: (id: string) => `${API}/api/repos/${id}/export/report.docx`,
 
-  reportPreview: (id: string, template: string, sections: string[]) =>
+  reportPreview: (id: string, template: string, sections: string[], commit_sha?: string, signal?: AbortSignal) =>
     request<{
       filename_base: string;
       repo_name: string;
       template_label: string;
       generated_at: string;
       sections: Array<{ key: string; title: string; paragraphs: string[] }>;
-    }>(`/api/repos/${id}/export/preview?${new URLSearchParams({ template, ...(sections.length ? { sections: sections.join(",") } : {}) })}`),
+    }>(`/api/repos/${id}/export/preview?${new URLSearchParams({ template, sections: sections.join(","), ...(commit_sha ? { commit_sha } : {}) })}`, { signal }),
 
-  reportDownloadUrl: (id: string, format: "docx" | "pdf" | "md", template: string, sections: string[]) =>
-    `${API}/api/repos/${id}/export/report?${new URLSearchParams({ format, template, ...(sections.length ? { sections: sections.join(",") } : {}) })}`,
+  async reportDownload(id: string, format: "docx" | "pdf" | "md", template: string, sections: string[], commit_sha?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ format, template, sections: sections.join(","), ...(commit_sha ? { commit_sha } : {}) });
+    const response = await requestResponse("/api/repos/" + encodeURIComponent(id) + "/export/report?" + query, { signal });
+    return response.blob();
+  },
 
   summary: (id: string, lang = "vi", sha?: string) => request<RepoSummary>(`/api/repos/${id}/summary?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`),
 
-  async downloadEditedZip(id: string, edits: Record<string, string>, repoName = "project") {
+  async downloadEditedZip(id: string, edits: Record<string, string>, repoName = "project", sha?: string) {
     const token = getToken();
-    const res = await fetch(`${API}/api/repos/${id}/export/edited.zip`, {
+    const res = await fetch(`${API}/api/repos/${id}/export/edited.zip${sha ? "?commit_sha="+encodeURIComponent(sha) : ""}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token && !token.startsWith("cookie:") ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({ edits }),
     });
@@ -759,50 +856,106 @@ export const api = {
 
   llmStatus: () => request<{ provider?: string; configured: boolean; base_url: string; model: string; masked_key: string }>("/api/llm/status"),
 
-  chatHistory: (projectId: string) =>
+  renameSession: (projectId:string,commit_sha:string|undefined,session_id:string,title:string) =>
+    request("/api/chat/history/"+encodeURIComponent(projectId),{method:"PATCH",body:JSON.stringify({commit_sha,session_id,title})}),
+  chatHistory: (projectId: string, sha?: string) =>
     request<{
       project_id: string;
       messages: Array<{
         id: string;
         role: "user" | "assistant";
+        session_id?: string | null; title?:string; provenance?:string;
         intent?: string;
         content: string;
         evidence?: EvidenceItem[];
         created_at?: string | null;
       }>;
-    }>(`/api/chat/history/${encodeURIComponent(projectId)}`),
+    }>(`/api/chat/history/${encodeURIComponent(projectId)}${sha ? "?commit_sha=" + encodeURIComponent(sha) : ""}`),
 
-  clearChatHistory: (projectId: string) =>
-    request<{ status: string; project_id: string }>(`/api/chat/history/${encodeURIComponent(projectId)}`, {
+  clearChatHistory: (projectId: string, sha?: string, sessionId?: string) =>
+    request<{ status: string; project_id: string }>(`/api/chat/history/${encodeURIComponent(projectId)}?${new URLSearchParams({ ...(sha ? { commit_sha: sha } : {}), ...(sessionId ? { session_id: sessionId } : {}) })}`, {
       method: "DELETE",
     }),
 
   uploadZipRepo: async (
     file: File | Blob,
-    opts?: { filename?: string; projectName?: string; sourceMode?: "zip" | "folder" | "snippet" }
+    opts?: { filename?: string; projectName?: string; sourceMode?: "zip" | "rar" | "snippet";
+      onProgress?: (percent: number) => void; signal?: AbortSignal }
   ): Promise<{ repository_id: string; job_id: string; file_count: number; symbol_count: number; dependency_count?: number }> => {
     const token = getToken();
     const fname = opts?.filename || (file instanceof File ? file.name : "uploaded-project.zip");
-    const res = await fetch(`${API}/api/repos/upload-zip`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Filename": encodeURIComponent(fname),
-        ...(opts?.projectName ? { "X-Project-Name": encodeURIComponent(opts.projectName) } : {}),
-        ...(opts?.sourceMode ? { "X-Source-Mode": opts.sourceMode } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: file,
-    });
-    if (!res.ok) {
-      let message = `HTTP ${res.status}`;
-      try {
-        const body = await res.json();
-        message = body.detail || message;
-      } catch {}
-      throw new ApiError(res.status, message);
+    const base = "/api/source-uploads";
+    type Upload = { upload_id: string; received: number; repository_id: string | null; job_id: string | null };
+    const filename = fname.slice(0, 200);
+    const projectName = opts?.projectName?.trim().slice(0, 200);
+    const mode = opts?.sourceMode || "zip";
+    let digest: string | null = null;
+    if (globalThis.crypto?.subtle) {
+      if (file.size <= 32 * 1024 * 1024) {
+        digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
+          value => value.toString(16).padStart(2, "0")).join("");
+      } else {
+        // Fast low-RAM fingerprint for large archives (up to 1 GiB) without loading entire file into memory
+        const sampleBytes = 256 * 1024;
+        const head = new Uint8Array(await file.slice(0, sampleBytes).arrayBuffer());
+        const tail = new Uint8Array(await file.slice(Math.max(0, file.size - sampleBytes), file.size).arrayBuffer());
+        const meta = new TextEncoder().encode(`${file.size}:${file instanceof File ? file.lastModified : 0}:`);
+        const combined = new Uint8Array(meta.length + head.length + tail.length);
+        combined.set(meta, 0);
+        combined.set(head, meta.length);
+        combined.set(tail, meta.length + head.length);
+        digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", combined)),
+          value => value.toString(16).padStart(2, "0")).join("");
+      }
     }
-    return res.json();
+    const key = digest ? `source-upload:${mode}:${filename}:${projectName ?? ""}:${digest}` : null;
+    const previous = key ? localStorage.getItem(key) : null;
+    const resumed = previous ? await request<Upload>(`${base}/${encodeURIComponent(previous)}`,
+      { signal: opts?.signal }).catch(error => {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }) : null;
+    let upload: Upload = resumed ?? await request<Upload>(base, {
+      method: "POST", body: JSON.stringify({ filename, size_bytes: file.size, source_mode: mode }), signal: opts?.signal,
+    });
+    if (key) localStorage.setItem(key, upload.upload_id);
+    opts?.onProgress?.(Math.floor(100 * upload.received / file.size));
+    while (upload.received < file.size) {
+      const offset = upload.received;
+      const chunk = file.slice(offset, offset + 4 * 1024 * 1024);
+      let res: Response | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          res = await fetch(`${API}${base}/${encodeURIComponent(upload.upload_id)}/parts/${offset}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/octet-stream", ...(token && !token.startsWith("cookie:") ? { Authorization: `Bearer ${token}` } : {}) },
+            body: chunk,
+            signal: opts?.signal,
+          });
+          if (res.ok || res.status === 409 || res.status < 500) break;
+        } catch (err) {
+          lastErr = err;
+          if (opts?.signal?.aborted || attempt === 2) throw err;
+        }
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
+      if (!res) throw lastErr ?? new Error("Upload network error");
+      if (res.status === 409) {
+        const current = await request<Upload>(`${base}/${encodeURIComponent(upload.upload_id)}`);
+        if (current.received <= offset) throw new ApiError(409, "Upload offset conflict");
+        upload = current;
+      } else {
+        if (!res.ok) throw new ApiError(res.status, `Upload failed (HTTP ${res.status})`);
+        upload = await res.json() as Upload;
+      }
+      opts?.onProgress?.(Math.floor(100 * upload.received / file.size));
+    }
+    const reportName = projectName ? "?project_name=" + encodeURIComponent(projectName) : "";
+    const complete = await request<Upload>(`${base}/${encodeURIComponent(upload.upload_id)}/complete${reportName}`,
+      { method: "POST", signal: opts?.signal });
+    if (!complete.repository_id || !complete.job_id) throw new Error("Analysis job was not created");
+    return { repository_id: complete.repository_id, job_id: complete.job_id, file_count: 0, symbol_count: 0 };
   },
 
   deepAudit: (id: string, lang = "vi") =>
@@ -818,15 +971,22 @@ export const api = {
 
   graph: (id: string, sha: string, focus = "") => request<GraphData>(`/api/repos/${id}/graph?${new URLSearchParams({ limit: "1000", commit_sha:sha, ...(focus ? { focus } : {}) })}`),
 
-  impact: (id: string, target_path: string, depth = 2, commit_sha?:string) =>
+  impact: (id: string, target_path: string, depth = 2, commit_sha?: string, line_start?: number, line_end?: number) =>
     request<ImpactResult>(`/api/repos/${id}/impact`, {
       method: "POST",
-      body: JSON.stringify({ target_path, depth, commit_sha })
+      body: JSON.stringify({
+        target_path,
+        depth,
+        commit_sha,
+        ...(line_start ? { line_start } : {}),
+        ...(line_end ? { line_end } : {}),
+      })
     }),
 
-  findings: (id: string) => request<FindingItem[]>(`/api/repos/${id}/findings`),
+  findings: (id: string,sha?:string) => request<FindingItem[]>(`/api/repos/${id}/findings${sha ? "?commit_sha="+encodeURIComponent(sha) : ""}`),
 
   authStatus: () => request<{
+    email_verification?: boolean; smtp_ready?: boolean;
     auth_configured?: boolean;
     github_oauth_configured?: boolean;
     google_oauth_configured?: boolean;
@@ -864,10 +1024,12 @@ export const api = {
       body: JSON.stringify(password ? { email, password } : { email })
     }),
 
-  register: (email: string, name?: string, password?: string) =>
+  emailCode: (email:string, purpose:"register"|"reset") => request("/api/auth/email-code",{method:"POST",body:JSON.stringify({email,purpose})}),
+  resetPassword: (email:string,code:string,password:string) => request("/api/auth/reset-password",{method:"POST",body:JSON.stringify({email,code,password})}),
+  register: (email: string, name?: string, password?: string,code?:string) =>
     request<{ access_token: string; user: any }>("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify(password ? { email, name, password } : { email, name })
+      body: JSON.stringify(password ? { email, name, password, code } : { email, name })
     }),
 
   createMagicLink: (email: string, name?: string) =>
@@ -970,18 +1132,20 @@ export const api = {
       `/api/repos/${encodeURIComponent(id)}/erd?lang=${encodeURIComponent(lang)}${sha ? "&commit_sha=" + encodeURIComponent(sha) : ""}`
     ),
   featureEvidence: (id: string, sha: string) =>
-    request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
+    request<{ commit_sha: string; files_scanned: number; truncated: boolean; scope: string; views: SourceView[]; routes: Array<{ path: string; route: string; methods: string[]; handler: string; line_start: number; line_end: number; handler_line_start: number; handler_line_end: number; evidence_type: string; journey?: Array<{ stage: string; path: string; symbol?: string; line?: number; verified: string }> }> }>(`/api/repos/${encodeURIComponent(id)}/feature-evidence?commit_sha=${encodeURIComponent(sha)}`),
+  llmProfiles: () => request<{ default_model?: string; profiles: Array<{ id: string; label: string; model: string; local: boolean; allows_source: boolean; tasks: string[] }> }>("/api/llm/profiles"),
   llmHealth: () =>
     request<{ available: boolean; reachable: boolean; provider?: string; model?: string; models?: string[]; model_available?: boolean; error?: string }>("/api/llm/health"),
   listNotes: (id: string) =>
     request<Array<{ id: string; commit_sha: string; path: string; line_start: number; line_end: number; snippet: string; url: string; note: string; created_at?: string | null }>>(`/api/repos/${encodeURIComponent(id)}/notes`),
-  createNote: (id: string, data: { commit_sha: string; path: string; line_start: number; line_end: number; note: string }) =>
+  createNote: (id: string, data: SourceLocation & { commit_sha: string; path: string; line_start: number; line_end: number; note: string }) =>
     request<{ id: string; commit_sha: string; path: string; line_start: number; line_end: number; snippet: string; url: string; note: string; created_at?: string | null }>(`/api/repos/${encodeURIComponent(id)}/notes`, { method: "POST", body: JSON.stringify(data) }),
   deleteNote: (id: string, noteId: string) =>
     request<{ status: string; id: string }>(`/api/repos/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, { method: "DELETE" }),
 };
 
 export interface ErdColumn {
+  line_start?:number;unique?:boolean;indexed?:boolean;
   name: string;
   type: string;
   is_pk: boolean;
@@ -1009,6 +1173,7 @@ export interface ErdRelation {
   to_table: string;
   to_column: string;
   cardinality: string;
+  evidence_type?: "declared" | "inferred";
   path: string;
   line_start: number;
 }
@@ -1018,6 +1183,7 @@ export interface ErdPack {
   has_schema: boolean;
   tables: ErdTable[];
   relations: ErdRelation[];
+  observed_tables?: { name: string; path: string; line_start: number }[];
   mermaid: string;
   stats: {
     table_count: number;

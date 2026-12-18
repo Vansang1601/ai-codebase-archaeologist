@@ -177,6 +177,8 @@ def _extract_token(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
         return auth[7:]
+    if get_settings().environment.lower() == "production":
+        return request.cookies.get("session_token")
     return None
 
 

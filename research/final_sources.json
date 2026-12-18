@@ -1,0 +1,42 @@
+{
+  "httpx": {
+    "repo": "https://github.com/encode/httpx.git",
+    "revision": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.md",
+    "source_family": "https://github.com/encode/httpx.git"
+  },
+  "pytest": {
+    "repo": "https://github.com/pytest-dev/pytest.git",
+    "revision": "b55ab2aabb68c0ce94c3903139b062d0c2790152",
+    "split": "train",
+    "license": "MIT",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/pytest-dev/pytest.git"
+  },
+  "jinja": {
+    "repo": "https://github.com/pallets/jinja.git",
+    "revision": "15206881c006c79667fe5154fe80c01c65410679",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/pallets/jinja.git"
+  },
+  "starlette": {
+    "repo": "https://github.com/encode/starlette.git",
+    "revision": "4a811767bcba6e933bf7a8b48edef5993ce8948e",
+    "split": "validation",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.md",
+    "source_family": "https://github.com/encode/starlette.git"
+  },
+  "requests": {
+    "repo": "https://github.com/psf/requests.git",
+    "revision": "0e322af87745eff34caffe4df68456ebc20d9068",
+    "split": "test",
+    "license": "Apache-2.0",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/psf/requests.git"
+  }
+}

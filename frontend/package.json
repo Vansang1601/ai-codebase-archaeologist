@@ -5,12 +5,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --test tests/chatStream.test.mjs tests/reading.test.mjs"
   },
   "dependencies": {
+    "highlight.js": "^11.11.1",
     "next": "^15.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

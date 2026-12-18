@@ -1,0 +1,96 @@
+{
+  "pilot_count": 79,
+  "total": 105,
+  "near_duplicate_cross_split_pairs": 3489,
+  "recovered_legacy": 7,
+  "verified_historical_replays": 1,
+  "new_sources": {
+    "chi": {
+      "repository": "go-chi/chi",
+      "revision": "71307f9b7e4e9527638bc951c42b782cd1560331",
+      "license": "MIT",
+      "split": "train"
+    },
+    "express": {
+      "repository": "expressjs/express",
+      "revision": "cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4",
+      "license": "MIT",
+      "split": "test"
+    },
+    "itsdangerous": {
+      "repository": "pallets/itsdangerous",
+      "revision": "096c8d42545d3b68ea21a4f890fb2b2d8979c0bd",
+      "license": "BSD-3-Clause",
+      "split": "train"
+    }
+  },
+  "splits": {
+    "train": {
+      "count": 55,
+      "tasks": {
+        "code_and_description": 24,
+        "insufficient_evidence": 3,
+        "bug_localization": 2,
+        "multiturn": 1,
+        "technology": 2,
+        "overview_summary": 2,
+        "architecture": 2,
+        "feature_detection": 1,
+        "flow_explain": 1,
+        "docs_drift": 2,
+        "quality_assessment": 1,
+        "source_behavior": 6,
+        "api_endpoints": 1,
+        "exception_handling": 1,
+        "performance_assessment": 1,
+        "multitask": 1,
+        "tool_selection": 1,
+        "code_repair": 1,
+        "patch_validation": 1,
+        "git_pull_request": 1
+      },
+      "repositories": [
+        "https://github.com/go-chi/chi.git",
+        "https://github.com/pallets/click.git",
+        "https://github.com/pallets/itsdangerous.git"
+      ],
+      "sha256": "65d1ce88570c8e5793f56e3e6b603657bd02d9a92a5ff265f522467a666ed5ea"
+    },
+    "validation": {
+      "count": 7,
+      "tasks": {
+        "flow_explain": 1,
+        "insufficient_evidence": 3,
+        "feature_detection": 1,
+        "dependency_graph": 1,
+        "business_logic": 1
+      },
+      "repositories": [
+        "https://github.com/gabrielecirulli/2048.git"
+      ],
+      "sha256": "8b1ce3f0b0c20821cf3dc0e667af2f06809db7c4d4ac0d5a28671008d70bf194"
+    },
+    "test": {
+      "count": 43,
+      "tasks": {
+        "code_and_description": 25,
+        "impact_analysis": 5,
+        "insufficient_evidence": 4,
+        "schema_erd": 2,
+        "source_behavior": 1,
+        "feature_detection": 1,
+        "data_flow": 1,
+        "dependency_graph": 1,
+        "tool_selection": 1,
+        "multiturn": 1,
+        "bug_localization": 1
+      },
+      "repositories": [
+        "https://github.com/expressjs/express.git",
+        "https://github.com/gothinkster/realworld.git",
+        "https://github.com/pallets/flask.git"
+      ],
+      "sha256": "b7622d7fe15abbb2881676d5ee5d0fe227f10883ed506157b87ab444ce107e1f"
+    }
+  }
+}

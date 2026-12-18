@@ -4,8 +4,8 @@
 }
 
 {$DOMAIN:localhost} {
-    # Encode with gzip and zstd
-    encode gzip zstd
+    @compressible not path /api/chat /api/jobs/*/stream
+    encode @compressible gzip zstd
 
     # Security Headers
     header {
@@ -26,14 +26,6 @@
     }
 
     handle /health {
-        reverse_proxy backend:8000
-    }
-
-    handle /docs* {
-        reverse_proxy backend:8000
-    }
-
-    handle /openapi.json {
         reverse_proxy backend:8000
     }
 

@@ -1,3 +1,4 @@
+@layer sheet10 {
 /* Product polish: shared design tokens, accessible controls and inspection studio. */
 :root { --fg: var(--text); --radius: 16px; }
 .workspace { width: min(1440px, calc(100% - 48px)); }
@@ -46,7 +47,7 @@
 .workflow-card, .info-card { border:1px solid var(--line); }
 .sections { overflow-x:auto; }
 @media(max-width:700px) { .workspace {width:calc(100% - 24px);} .edit-diff {grid-template-columns:1fr;} .inspector-presets {grid-template-columns:1fr 1fr;} .edit-studio {padding:12px;} }
-@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms; animation-iteration-count:1; transition-duration:.01ms; scroll-behavior:auto; } }
 .help-card-header {display:flex;align-items:center;gap:12px;}
 .help-card-header svg {color:var(--accent);}
 .support-band .card-grid.cols-2 {grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -110,4 +111,5 @@
       animation-fill-mode: backwards;
     }
   }
+}
 }

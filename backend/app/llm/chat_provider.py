@@ -6,14 +6,14 @@ from .mock import MockLLMClient
 
 
 def get_chat_status():
-    status = get_llm_status()
-    if status.get("provider") == "mock":
+    status = get_llm_status("chat")
+    if isinstance(get_llm_client(task="chat"), MockLLMClient):
         return {**status, "configured": False}
     return status
 
 
 def get_chat_client():
-    client = get_llm_client()
+    client = get_llm_client(task="chat")
     if isinstance(client, MockLLMClient):
         raise ValueError("LLM is not configured. Configure the server model in .env.")
     return client

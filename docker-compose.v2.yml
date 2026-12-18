@@ -1,0 +1,12 @@
+services:
+  backend:
+    environment:
+      LLM_PROVIDER: openai_compatible
+      LLM_BASE_URL: http://host.docker.internal:11436/v1
+      LLM_MODEL: "archaeologist:v2"
+      LLM_API_KEY: local-llama
+      LLM_MAX_TOKENS: "128"
+      LLM_MAX_CONCURRENT: "1"
+      LLM_MAX_QUEUE: "2"
+      LLM_TIMEOUT: "150"
+      LLM_TIMEOUT_SECONDS: "150"

@@ -4,6 +4,7 @@ import httpx
 from ..config import get_settings
 from ..intelligence import citation_ids_valid
 from .base import LLMClient
+from .admission import InferenceBusy
 from .mock import MockLLMClient
 from .registry import (
     get_effective_llm_config,
@@ -20,6 +21,8 @@ SYSTEM_PROMPT = load_prompt("project_expert") or (
 
 
 def provider_error(exc: Exception) -> str:
+    if isinstance(exc, InferenceBusy):
+        return "Hệ thống AI đang bận; vui lòng thử lại sau"
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         hints = {
@@ -57,13 +60,18 @@ def complete(messages: list[dict[str, str]]) -> str:
 
 
 def propose_edit(path: str, source: str, start: int, end: int, instruction: str) -> str:
+    from ..essential_intel import mask_secret_in_line
+
     lines = source.splitlines()
+    nearby = lines[max(0, start - 21) : end + 20]
+    if any(mask_secret_in_line(line) != line for line in nearby):
+        raise ValueError("Edit context contains potentially sensitive material")
     context = {
         "path": path,
         "start": start,
         "end": end,
         "context_start": max(1, start - 20),
-        "source": "\n".join(lines[max(0, start - 21) : end + 20]),
+        "source": "\n".join(nearby),
     }
     if len(context["source"]) > 50000:
         raise ValueError("Đoạn mã được chọn quá lớn")
@@ -94,7 +102,7 @@ def synthesize(
     evidence_blocks: list[dict],
     history: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
-    client = get_llm_client()
+    client = get_llm_client(task="code")
     if isinstance(client, MockLLMClient):
         lines = ["Chưa cấu hình LLM; hệ thống đang chạy ở chế độ evidence-only."]
         for idx, e in enumerate(evidence_blocks[:5], start=1):

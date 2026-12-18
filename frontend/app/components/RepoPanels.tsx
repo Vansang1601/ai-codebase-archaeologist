@@ -1,5 +1,6 @@
 "use client";
 
+import CodeReader from "./CodeReader";
 import CardGrid from "./CardGrid";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type AskResult, type Contributor, type CoveragePack, type DocsDriftPack, type FileDetail, type SourceLocation, type Repo } from "../../lib/api";
@@ -72,7 +73,7 @@ export function Overview({
     setZipBusy(true);
     setZipErr("");
     try {
-      await api.downloadEditedZip(repo.id, editedFiles, repo.name);
+      await api.downloadEditedZip(repo.id, editedFiles, repo.name,s.commit_sha);
     } catch (e) {
       setZipErr(messageOf(e, locale));
     } finally {
@@ -163,7 +164,7 @@ export function Overview({
               className="export-docx-btn"
               disabled={zipBusy}
               onClick={handleDownloadZip}
-              title={vi ? "Tải toàn bộ dự án (gồm các tệp đã chỉnh sửa)" : "Download full project (.zip with edits)"}
+              title={vi ? "Tải các tệp đã lập chỉ mục (gồm các tệp đã chỉnh sửa)" : "Download indexed files (.zip with edits)"}
             >
               {zipBusy ? <span className="spinner" /> : <Icon name="folder" size={15} />}
               {editedCount > 0
@@ -173,124 +174,6 @@ export function Overview({
             {zipErr && <span className="notice error" role="alert">{zipErr}</span>}
           </>}
         />
-      )}
-    </div>
-  );
-}
-
-function CodeReader({
-  file,
-  location,
-  onJumpLine,
-}: {
-  file: FileDetail;
-  location: SourceLocation;
-  onJumpLine?: (line: number) => void;
-}) {
-  const { locale } = useI18n();
-  const vi = locale === "vi";
-  const mark = useRef<HTMLElement>(null);
-  const pre = useRef<HTMLPreElement>(null);
-  const [lineLimit, setLineLimit] = useState(600);
-  const [showOutline, setShowOutline] = useState(false);
-
-  const start = location.line_start || 0;
-  const end = location.line_end || start;
-  const effectiveLimit = Math.max(lineLimit, end + 60);
-
-  useEffect(() => {
-    setLineLimit(600);
-  }, [file.path]);
-
-  useEffect(() => {
-    const reader = pre.current;
-    if (!reader) return;
-    if (mark.current)
-      reader.scrollTop += mark.current.getBoundingClientRect().top - reader.getBoundingClientRect().top - 48;
-    reader.focus({ preventScroll: true });
-    reader.scrollIntoView({ block: "nearest" });
-  }, [location]);
-
-  const rawLines = file.content.split("\n");
-  const visibleSlice = rawLines.slice(0, effectiveLimit);
-  const lines = visibleSlice.map((line, i) => String(i + 1).padStart(4) + "  " + line);
-
-  const outline = rawLines
-    .map((ln, idx) => {
-      const m = ln.match(/^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      return m ? { name: m[1], line: idx + 1 } : null;
-    })
-    .filter((x): x is { name: string; line: number } => Boolean(x))
-    .slice(0, 30);
-
-  function explainSelection() {
-    const sel = typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
-    const prompt = sel
-      ? (vi ? `Giải thích đoạn mã sau trong tệp ${file.path}:\n\`\`\`\n${sel.slice(0, 1200)}\n\`\`\`` : `Explain this code in ${file.path}:\n\`\`\`\n${sel.slice(0, 1200)}\n\`\`\``)
-      : (vi ? `Giải thích vai trò và các hàm chính trong tệp ${file.path}.` : `Explain the role and main functions in ${file.path}.`);
-    window.dispatchEvent(new CustomEvent("archaeologist:ask", { detail: { prompt } }));
-  }
-
-  return (
-    <div className="reader">
-      <div className="reader-head" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong>{file.path.split("/").join(" / ")}</strong>
-          <small className="lib-tag-chip">{file.language}</small>
-          <small>{rawLines.length} {vi ? "dòng" : "lines"} · {file.commit_sha.slice(0, 8)}</small>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          {outline.length > 0 && (
-            <button type="button" className="quiet small" onClick={() => setShowOutline((v) => !v)}>
-              {vi ? `Cấu trúc (${outline.length})` : `Outline (${outline.length})`}
-            </button>
-          )}
-          <button type="button" className="quiet small" onClick={explainSelection}>
-            {vi ? "Giải thích đoạn đã chọn" : "Explain selection"}
-          </button>
-        </div>
-      </div>
-
-      {showOutline && outline.length > 0 && (
-        <div className="reader-outline">
-          {outline.map((item) => (
-            <button
-              key={`${item.name}-${item.line}`}
-              type="button"
-              className="feature-chip clickable"
-              onClick={() => onJumpLine?.(item.line)}
-            >
-              {item.name}:{item.line}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <pre
-        ref={pre}
-        tabIndex={0}
-        aria-label={vi ? "Mã nguồn kèm số dòng" : "Source code with line numbers"}
-      >
-        {start > 0 && start <= lines.length ? (
-          <>
-            {start > 1 && lines.slice(0, start - 1).join("\n") + "\n"}
-            <mark ref={mark}>{lines.slice(start - 1, end).join("\n")}</mark>
-            {end < lines.length && "\n" + lines.slice(end).join("\n")}
-          </>
-        ) : (
-          lines.join("\n")
-        )}
-      </pre>
-
-      {rawLines.length > visibleSlice.length && (
-        <div style={{ padding: "8px 12px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="muted" style={{ fontSize: 12.5 }}>
-            {vi ? `Đang hiển thị ${visibleSlice.length}/${rawLines.length} dòng (tệp lớn)` : `Showing ${visibleSlice.length}/${rawLines.length} lines`}
-          </span>
-          <button type="button" className="quiet small" onClick={() => setLineLimit((n) => n + 600)}>
-            {vi ? "Xem thêm 600 dòng" : "Load 600 more lines"}
-          </button>
-        </div>
       )}
     </div>
   );
@@ -311,6 +194,7 @@ function SourceFile({
   editedFiles?: Record<string, string>;
   onApplyEdit?: (path: string, content: string) => void;
 }) {
+  const {locale}=useI18n();
   const { path, commit_sha } = location;
   const read = useRead(useCallback(() => api.file(id, path, commit_sha), [id, path, commit_sha]));
   return (
@@ -320,12 +204,13 @@ function SourceFile({
           ? { ...file, content: editedFiles[file.path] }
           : file;
         return (
-          <>
-            <CodeReader
+          <div className="file-view">
+            <CodeReader key={id+file.commit_sha+file.path} repoId={id} modified={currentFile!==file}
               file={currentFile}
               location={location}
-              onJumpLine={(ln) => onOpen({ path: file.path, commit_sha, line_start: ln, line_end: ln })}
+
             />
+            <details className="editor-fold"><summary>{locale==="vi"?"Mở xưởng sửa mã":"Open change editor"}</summary>
             <CodeEditPanel
               key={`${path}:${commit_sha}:${location.line_start}:${location.line_end}`}
               id={id}
@@ -335,7 +220,8 @@ function SourceFile({
               editedFiles={editedFiles}
               onApplyEdit={onApplyEdit}
             />
-          </>
+            </details>
+          </div>
         );
       }}
     </ReadView>
@@ -366,22 +252,26 @@ export function Files({
   const [query, setQuery] = useState("");
   const [langFilter, setLangFilter] = useState("all");
   const [pillarFilter, setPillarFilter] = useState("all");
+  const [searchHits,setSearchHits]=useState<SourceLocation[]>([]);
+  const [searchHint,setSearchHint]=useState("");
+  useEffect(()=>{setSearchHits([]);setSearchHint("")},[query,sha]);
+  const [compare,setCompare]=useState("");
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const filterRef = useRef<HTMLInputElement>(null);
   const path = location?.path || "";
   const setPath = (p: string) => {
-    setOpenTabs((prev) => (prev.includes(p) ? prev : [...prev.slice(-5), p]));
+    setOpenTabs((prev) => (prev.includes(p) ? prev : [...prev, p]));
     onOpen({ path: p, commit_sha: repo.snapshot!.commit_sha });
   };
 
   useEffect(() => {
-    if (path) setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev.slice(-5), path]));
+    if (path) setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
   }, [path]);
 
-  // Phím tắt Ctrl+P tìm tệp nhanh
+  // Focus the source search from the keyboard.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      if ((e.ctrlKey || e.metaKey) && ["k", "p"].includes(e.key.toLowerCase())) {
         e.preventDefault();
         filterRef.current?.focus();
       }
@@ -403,8 +293,8 @@ export function Files({
             const low = f.path.toLowerCase();
             const matchPillar =
               pillarFilter === "all" ||
-              (pillarFilter === "ui" && (low.includes("frontend/") || low.endsWith(".tsx") || low.endsWith(".jsx") || low.endsWith(".html"))) ||
-              (pillarFilter === "api" && (low.includes("router") || low.includes("route") || low.includes("main.py") || low.includes("api"))) ||
+              (pillarFilter === "ui" && (/\.(jsp|vue|svelte|jsx|htm)$/.test(low) || low.includes("frontend/") || low.endsWith(".tsx") || low.endsWith(".jsx") || low.endsWith(".html"))) ||
+              (pillarFilter === "api" && (/(servlet|controller)\./.test(low) || low.includes("router") || low.includes("route") || low.includes("main.py") || low.includes("api"))) ||
               (pillarFilter === "db" && (low.includes("model") || low.includes("schema") || low.includes("migration") || low.endsWith(".sql"))) ||
               (pillarFilter === "sec" && (low.includes("auth") || low.includes("security") || low.includes("test") || low.includes("config")));
             return matchText && matchLang && matchPillar;
@@ -420,7 +310,7 @@ export function Files({
               </p>
               <div className="explorer">
                 <aside>
-                  <label htmlFor="file-filter">{t.filesFilterLabel} (Ctrl+P)</label>
+                  <label htmlFor="file-filter">{t.filesFilterLabel} (Ctrl/⌘+K)</label>
                   <input
                     ref={filterRef}
                     type="search"
@@ -429,6 +319,17 @@ export function Files({
                     placeholder={t.filesFilterPlaceholder}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  <button type="button" className="quiet small" disabled={query.trim().length<2} onClick={async()=>{
+                    const text=query.trim();
+                    try{
+                      const result=await api.searchSource(repo.id,sha,text);
+                      if(filterRef.current?.value.trim()!==text)return;
+                      setSearchHits(result.hits);
+                      setSearchHint(result.hits.length+(result.more?"+":"")+(vi?" kết quả":" matches"));
+                    }catch(err){setSearchHint(messageOf(err))}
+                  }}>{vi?"Tìm trong mã":"Search contents"}</button>
+                  <small role="status">{searchHint}</small>
+                  {searchHits.map(hit=><button className="quiet lesson-link" key={hit.path+":"+hit.line_start} onClick={()=>onOpen(hit)}>{hit.path}:{hit.line_start}</button>)}
                   <select
                     aria-label={vi ? "Lọc theo mục phân tích" : "Filter by analysis pillar"}
                     value={pillarFilter}
@@ -474,7 +375,7 @@ export function Files({
                           <button
                             type="button"
                             className="reader-tab-close"
-                            onClick={() => setOpenTabs((prev) => prev.filter((x) => x !== tb))}
+                            onClick={() => {const next=openTabs.filter(x=>x!==tb);setOpenTabs(next);if(tb===path&&next.length)setPath(next[next.length-1])}} disabled={tb===path&&openTabs.length===1}
                             aria-label={vi ? "Đóng thẻ" : "Close tab"}
                           >
                             ×
@@ -483,6 +384,8 @@ export function Files({
                       ))}
                     </div>
                   )}
+                  {location && <label>{vi?"Xem song song":"Compare with"} <select value={compare} onChange={e=>setCompare(e.target.value)}><option value="">{vi?"Một tệp":"Single file"}</option>{files.map(f=><option key={f.path} value={f.path}>{f.path}</option>)}</select></label>}
+                  <div className={compare?"compare-files":""}>
                   {location ? (
                     <SourceFile
                       key={location.commit_sha + path}
@@ -496,7 +399,9 @@ export function Files({
                   ) : (
                     <p className="notice">{t.filesPrompt}</p>
                   )}
-                  <FileMap files={matches} active={path} open={setPath} />
+                  {location && compare && <SourceFile key={compare} id={repo.id} repoName={repo.name} location={{path:compare,commit_sha:location.commit_sha}} onOpen={onOpen} editedFiles={editedFiles} onApplyEdit={onApplyEdit}/>}
+                  </div>
+                  <details><summary>Dung lượng tệp</summary><FileMap files={matches} active={path} open={setPath}/></details>
                 </div>
               </div>
             </>
@@ -527,24 +432,38 @@ export function Ask({
   const [labBusy, setLabBusy] = useState<"drift" | "coverage" | null>(null);
   const [labErr, setLabErr] = useState("");
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`archaeologist_qa_history_${repo.id}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setQaHistory(parsed);
-          if (parsed[0]?.result) {
-            setResult(parsed[0].result);
+  useEffect(()=>{
+    let active=true;
+    setQaHistory([]);
+    api.chatHistory(repo.id,repo.snapshot?.commit_sha).then(({messages})=>{
+      if(!active)return;
+      // Dùng chung một lịch sử & bộ dẫn chứng cho cả Hỏi đáp trong dự án và khung chat Archie cạnh mã
+      const bySession = new Map<string, typeof messages>();
+      for (const m of messages) {
+        const sid = m.session_id || "default";
+        const arr = bySession.get(sid) || [];
+        arr.push(m);
+        bySession.set(sid, arr);
+      }
+      const pairs: Array<{ id: string; question: string; createdAt: string; result: AskResult }> = [];
+      for (const rows of bySession.values()) {
+        for (let i = 1; i < rows.length; i++) {
+          const m = rows[i];
+          const prev = rows[i - 1];
+          if (m.role === "assistant" && prev.role === "user") {
+            pairs.push({
+              question: prev.content,
+              id: m.id,
+              createdAt: m.created_at ? new Date(m.created_at).toLocaleString() : "",
+              result: { answer: m.content, grounded: m.provenance === "grounded", evidence: m.evidence || [] },
+            });
           }
         }
-      } else {
-        setQaHistory([]);
       }
-    } catch {
-      setQaHistory([]);
-    }
-  }, [repo.id]);
+      setQaHistory(pairs.reverse());
+    }).catch(()=>{if(active)setError("Không tải được lịch sử")});
+    return ()=>{active=false};
+  },[repo.id,repo.snapshot?.commit_sha]);
 
   async function runDriftCheck() {
     if (labBusy) return;
@@ -619,7 +538,7 @@ export function Ask({
     setError("");
     setResult(null);
     try {
-      const res = await api.ask(repo.id, cleanQ);
+      const res = await api.ask(repo.id, cleanQ, undefined,repo.snapshot?.commit_sha);
       setResult(res);
       const entry = {
         id: `${Date.now()}`,
@@ -629,9 +548,6 @@ export function Ask({
       };
       setQaHistory((prev) => {
         const next = [entry, ...prev].slice(0, 25);
-        try {
-          localStorage.setItem(`archaeologist_qa_history_${repo.id}`, JSON.stringify(next));
-        } catch {}
         return next;
       });
     } catch (err) {
@@ -641,12 +557,10 @@ export function Ask({
     }
   }
 
-  function clearQaHistory() {
-    setQaHistory([]);
-    setResult(null);
-    try {
-      localStorage.removeItem(`archaeologist_qa_history_${repo.id}`);
-    } catch {}
+  async function clearQaHistory(){
+    if(!confirm(vi?"Xóa lịch sử hỏi đáp của phiên bản này?":"Clear Q&A for this revision?"))return;
+    try{await api.clearChatHistory(repo.id,repo.snapshot?.commit_sha,"workspace-qa");setQaHistory([]);setResult(null)}
+    catch(e){setError(messageOf(e))}
   }
 
   function handleSelectPreset(preset: (typeof presets)[0]) {
@@ -673,7 +587,7 @@ export function Ask({
             {vi ? "Mọi kết luận đều đối chiếu bằng chứng mã nguồn" : "Evidence-Grounded Verification"}
           </span>
         </div>
-        <h2>{vi ? "Nghiên cứu & Hiểu sâu Dự án Chưa từng làm" : "Understand & Audit an Unfamiliar Codebase"}</h2>
+        <h2>{vi ? "Hỏi Archie về dự án" : "Understand & Audit an Unfamiliar Codebase"}</h2>
         <p className="muted">
           {vi
             ? "Dùng để tìm hiểu nhanh một dự án mới từ con số 0: đặt câu hỏi có dẫn chứng dòng code, đối chiếu xem tài liệu README có khớp với code thật không (Docs Drift) và kiểm tra mức độ phủ của quá trình quét."
@@ -850,7 +764,7 @@ export function Ask({
       <div className="inspector-presets-wrap">
         <span className="presets-label">
           <Icon name="file" size={13} />
-          {vi ? "Câu hỏi nghiên cứu gợi ý (bấm để chọn):" : "Guided Research Questions:"}
+          {vi ? "Câu hỏi gợi ý" : "Suggested questions"}
         </span>
         <div className="inspector-presets">
           {presets.map((p) => (
@@ -1137,7 +1051,12 @@ export function Timeline({ repo }: { repo: Repo }) {
 
       <ReadView read={read}>
         {(rows) => {
-          if (!rows.length) return <p className="notice">{t.timelineEmpty}</p>;
+          if (!rows.length) return <p className="notice">
+            {/^(zip|folder|snippet):\/\//.test(repo.canonical_url)
+              ? (vi ? "Nguồn tải lên chưa có lịch sử Git đã lập chỉ mục. Kết nối repository GitHub để xem commit và PR."
+                : "The uploaded source has no indexed Git history. Connect its GitHub repository to view commits and pull requests.")
+              : t.timelineEmpty}
+          </p>;
 
           // Group commits by date
           const groups: { day: string; commits: typeof rows }[] = [];
@@ -1299,10 +1218,14 @@ export function Contributors({ repo }: { repo: Repo }) {
 
 export function Findings({ repo, onOpen }: { repo: Repo; onOpen: (location: SourceLocation) => void }) {
   const { t, locale } = useI18n();
-  const read = useRead(useCallback(() => api.findings(repo.id), [repo.id]));
+  const read = useRead(useCallback(() => api.findings(repo.id, repo.snapshot?.commit_sha), [repo.id,repo.snapshot?.commit_sha]));
   const order = { high: 0, medium: 1, info: 2 };
   const [severity, setSeverity] = useState("all");
   const [filter, setFilter] = useState("");
+  const [driftData, setDriftData] = useState<DocsDriftPack | null>(null);
+  const [covData, setCovData] = useState<CoveragePack | null>(null);
+  const [diagBusy, setDiagBusy] = useState<"drift" | "coverage" | null>(null);
+  const [diagErr, setDiagErr] = useState("");
   const vi = locale === "vi";
   const advice: Record<string,string> = {
     large_file: vi ? "Xem trách nhiệm của tệp và chia theo chức năng nếu hợp lý; thêm test trước khi tách." : "Review responsibilities and split by cohesion if appropriate; add tests first.",
@@ -1311,11 +1234,77 @@ export function Findings({ repo, onOpen }: { repo: Repo; onOpen: (location: Sour
     dependency_cycle: vi ? "Xem đường dẫn vòng lặp, cân nhắc tách interface hoặc đảo chiều phụ thuộc." : "Inspect the cycle; consider extracting an interface or inverting a dependency."
   };
 
+  async function runDiag(kind: "drift" | "coverage") {
+    setDiagBusy(kind);
+    setDiagErr("");
+    try {
+      if (kind === "drift") {
+        setDriftData(await api.docsDrift(repo.id, locale, repo.snapshot?.commit_sha));
+      } else {
+        setCovData(await api.coverage(repo.id, locale, repo.snapshot?.commit_sha));
+      }
+    } catch (e) {
+      setDiagErr(messageOf(e, locale));
+    } finally {
+      setDiagBusy(null);
+    }
+  }
+
   return (
-    <section className="panel">
-      <h2>{t.findingsHeading}</h2>
-      <p className="muted">{t.findingsSubhead}</p>
-      <p className="notice">{vi ? "Đây là dấu hiệu phân tích tĩnh, không phải kết luận chắc chắn về lỗi." : "These are static-analysis signals, not confirmed defects."}</p>
+    <section className="panel" style={{ display: "grid", gap: 14 }}>
+      <div>
+        <h2 style={{ margin: "0 0 4px" }}>{t.findingsHeading}</h2>
+        <p className="muted" style={{ margin: 0 }}>{t.findingsSubhead}</p>
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <button type="button" className="quiet" disabled={diagBusy === "drift"} onClick={() => void runDiag("drift")}>
+          {diagBusy === "drift"
+            ? (vi ? "Đang đối chiếu README vs Code…" : "Checking docs drift…")
+            : (vi ? "Đối chiếu Tài liệu vs Mã nguồn (Docs Drift)" : "Check Docs vs Code Drift")}
+        </button>
+        <button type="button" className="quiet" disabled={diagBusy === "coverage"} onClick={() => void runDiag("coverage")}>
+          {diagBusy === "coverage"
+            ? (vi ? "Đang tải độ phủ quét…" : "Loading scan coverage…")
+            : (vi ? "Xem Báo cáo Độ phủ Quét" : "View Scan Coverage Report")}
+        </button>
+      </div>
+
+      {diagErr && <p className="notice error" role="alert" style={{ margin: 0 }}>{diagErr}</p>}
+
+      {driftData && (
+        <div className="notice" style={{ margin: 0, display: "grid", gap: 6 }}>
+          <strong>
+            {vi ? "Kết quả đối chiếu Tài liệu vs Mã nguồn:" : "Docs vs Code Drift:"}{" "}
+            {driftData.consistency_score}% ({driftData.counts.drifts} {vi ? "điểm lệch" : "drifts"})
+          </strong>
+          {driftData.notice && <small className="muted">{driftData.notice}</small>}
+          {driftData.drifts.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13.5 }}>
+              {driftData.drifts.slice(0, 8).map((d) => (
+                <li key={d.id}>
+                  <strong>[{d.severity.toUpperCase()}] {d.claim}</strong> — {d.detail}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {covData && (
+        <div className="notice" style={{ margin: 0, display: "grid", gap: 6 }}>
+          <strong>
+            {vi ? "Báo cáo Độ phủ Quét:" : "Scan Coverage Report:"}{" "}
+            {covData.files_read}/{covData.files_total} {vi ? "tệp đã đọc" : "files read"} · {covData.routes.total} {vi ? "tuyến" : "routes"}
+          </strong>
+          <small className="muted">
+            {vi ? "Import nội bộ đã phân giải:" : "Resolved local imports:"} {covData.imports.local_resolved}/{covData.imports.local_total} ·{" "}
+            {covData.languages.map((l) => `${l.language}: ${l.files} (${l.ast_mode})`).join(" · ")}
+          </small>
+        </div>
+      )}
+
+      <p className="notice" style={{ margin: 0 }}>{vi ? "Đây là dấu hiệu phân tích tĩnh, không phải kết luận chắc chắn về lỗi." : "These are static-analysis signals, not confirmed defects."}</p>
       <div className="graph-tools"><label>{vi?"Mức độ":"Severity"} <select value={severity} onChange={e=>setSeverity(e.target.value)}><option value="all">{vi?"Tất cả":"All"}</option><option value="high">{vi?"Cao":"High"}</option><option value="medium">{vi?"Vừa":"Medium"}</option><option value="info">{vi?"Thông tin":"Info"}</option></select></label><input type="search" aria-label={vi?"Tìm dấu hiệu":"Search findings"} placeholder={vi?"Tìm theo tệp hoặc tên":"Filter by file or title"} value={filter} onChange={e=>setFilter(e.target.value)}/></div>
       <ReadView read={read}>
         {(rows) =>

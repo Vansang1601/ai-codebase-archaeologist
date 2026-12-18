@@ -1,0 +1,58 @@
+# Overlay for a production Linux host with NVIDIA Container Toolkit.
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the production env file}
+  backend:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set production DATABASE_URL}
+      AUTH_SECRET: ${AUTH_SECRET:?Set production AUTH_SECRET}
+      LLM_PROVIDER: openai_compatible
+      LLM_BASE_URL: http://inference:11434/v1
+      LLM_API_KEY: ${LLM_API_KEY:-ollama-local}
+      LLM_MODEL: ${LLM_MODEL:?Set the imported model tag}
+      LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-2}
+      LLM_MAX_QUEUE: ${LLM_MAX_QUEUE:-6}
+      LLM_QUEUE_TIMEOUT: ${LLM_QUEUE_TIMEOUT:-4}
+    networks:
+      - default
+      - inference_private
+  worker:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set production DATABASE_URL}
+    depends_on:
+      backend:
+        condition: service_healthy
+  inference:
+    image: ${OLLAMA_IMAGE:?Set a pinned Ollama image}
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
+      OLLAMA_MAX_QUEUE: ${OLLAMA_MAX_QUEUE:-6}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-4096}
+    volumes:
+      - ollama_models:/root/.ollama
+      - ${GGUF_DIR:-./research/model_artifacts}:/models:ro
+    networks:
+      - inference_private
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  inference_private:
+    internal: true
+
+volumes:
+  ollama_models:

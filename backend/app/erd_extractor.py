@@ -21,12 +21,48 @@ def _clean_ident(raw: str) -> str:
 
 
 def _normalize_table_key(name: str) -> str:
-    low = re.sub(r"[^a-z0-9]", "", name.lower())
-    if low.endswith("ies") and len(low) > 4:
-        return low[:-3] + "y"
-    if low.endswith("s") and not low.endswith("ss") and len(low) > 3:
-        return low[:-1]
-    return low
+    return name.casefold()
+
+
+def _sql_tables(text: str):
+    """Find balanced CREATE TABLE bodies, regardless of options after the closing parenthesis."""
+    tokens = re.compile(
+        r"""--[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\x60[^\x60]*\x60"""
+        r"""|\bCREATE\s+(?:TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)\s*\(|[();]""",
+        re.I,
+    )
+    depth = 0
+    for token in tokens.finditer(text):
+        if token[1]:
+            table = _clean_ident(token[1])
+            line = text.count("\n", 0, token.start()) + 1
+            start = token.end()
+            depth = 1
+        elif depth and token[0] == "(":
+            depth += 1
+        elif depth and token[0] == ";":
+            depth = 0
+        elif depth and token[0] == ")":
+            depth -= 1
+            if not depth:
+                yield table, line, start, text[start:token.start()]
+
+
+def _sql_definitions(body: str):
+    """Split table definitions at commas outside quoted strings and parentheses."""
+    depth = 0
+    start = 0
+    tokens = re.finditer(r"""--[^\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|[(),]""", body)
+    for token in tokens:
+        value = token.group()
+        if value == "(":
+            depth += 1
+        elif value == ")":
+            depth -= 1
+        elif value == "," and depth == 0:
+            yield start, body[start:token.start()]
+            start = token.end()
+    yield start, body[start:]
 
 
 def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]:
@@ -34,7 +70,7 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
     is_vi = lang != "en"
     tables_by_key: dict[str, dict[str, Any]] = {}
     relations: list[dict[str, Any]] = []
-    rel_seen: set[tuple[str, str, str]] = set()
+    rel_seen: set[tuple[str, str, str, str]] = set()
 
     def _upsert_table(
         name: str,
@@ -49,7 +85,10 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
         existing = tables_by_key.get(key)
         if existing:
             # Prefer higher-detail source (SQL DDL / SQLAlchemy / Prisma > EF Core > Java POJO)
+            if priority < existing["_priority"]:
+                return existing
             if priority > existing["_priority"]:
+                existing["columns"] = []
                 existing["name"] = name
                 existing["source_kind"] = source_kind
                 existing["path"] = path
@@ -77,15 +116,15 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
             "source_kind": source_kind,
             "path": path,
             "line_start": line_start,
-            "columns": columns[:24],
+            "columns": columns,
             "_priority": priority,
         }
         tables_by_key[key] = entry
         return entry
 
-    def _add_relation(from_table: str, from_col: str, to_table: str, to_col: str, path: str, line_start: int, cardinality: str = "1:N"):
-        rk = (_normalize_table_key(from_table), from_col.lower(), _normalize_table_key(to_table))
-        if rk in rel_seen or _normalize_table_key(from_table) == _normalize_table_key(to_table):
+    def _add_relation(from_table: str, from_col: str, to_table: str, to_col: str, path: str, line_start: int, cardinality: str = "1:N", evidence_type: str = "declared"):
+        rk = (_normalize_table_key(from_table), from_col.lower(), _normalize_table_key(to_table), to_col.lower())
+        if rk in rel_seen:
             return
         rel_seen.add(rk)
         relations.append({
@@ -93,17 +132,14 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
             "from_table": from_table,
             "from_column": from_col,
             "to_table": to_table,
-            "to_column": to_col or "id",
+            "to_column": to_col,
             "cardinality": cardinality,
             "path": path,
             "line_start": line_start,
+            "evidence_type": evidence_type,
         })
 
     # --- 1. SQL DDL (.sql) ---
-    create_table_re = re.compile(
-        r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)\s*\(([\s\S]*?)\)\s*;",
-        re.I,
-    )
     fk_constraint_re = re.compile(
         r"FOREIGN\s+KEY\s*\(([^)]+)\)\s*REFERENCES\s+([^\s(]+)\s*(?:\(([^)]+)\))?",
         re.I,
@@ -116,25 +152,27 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
         content = f.content or ""
         if not p_low.endswith(".sql"):
             continue
-        for m in create_table_re.finditer(content):
-            t_name = _clean_ident(m.group(1))
-            body = m.group(2)
-            line_start = content[: m.start()].count("\n") + 1
+        for t_name, line_start, body_start, body in _sql_tables(content):
             cols: list[dict[str, Any]] = []
             pk_cols: set[str] = set()
             for pkm in pk_constraint_re.finditer(body):
                 for c in pkm.group(1).split(","):
                     pk_cols.add(_clean_ident(c).lower())
             fk_map: dict[str, tuple[str, str]] = {}
-            for fkm in fk_constraint_re.finditer(body):
-                fc = _clean_ident(fkm.group(1).split(",")[0])
+            for offset, definition in _sql_definitions(body):
+                fkm = fk_constraint_re.match(re.sub(r'^\s*(?:CONSTRAINT\s+\S+\s+)?', '', definition, flags=re.I))
+                if not fkm:
+                    continue
+                from_columns = [_clean_ident(c) for c in fkm.group(1).split(",")]
+                to_columns = [_clean_ident(c) for c in fkm.group(3).split(",")] if fkm.group(3) else [""] * len(from_columns)
                 tt = _clean_ident(fkm.group(2))
-                tc = _clean_ident(fkm.group(3).split(",")[0]) if fkm.group(3) else "id"
-                fk_map[fc.lower()] = (tt, tc)
-                _add_relation(t_name, fc, tt, tc, f.path, line_start)
+                evidence_line = content.count("\n", 0, body_start + offset) + definition.count("\n", 0, len(definition) - len(definition.lstrip())) + 1
+                for fc, tc in zip(from_columns, to_columns):
+                    fk_map[fc.lower()] = (tt, tc)
+                    _add_relation(t_name, fc, tt, tc, f.path, evidence_line)
 
-            for raw_line in body.splitlines():
-                ln = re.sub(r"--.*$", "", raw_line).strip().rstrip(",")
+            for offset, raw_line in _sql_definitions(body):
+                ln = re.sub(r"--[^\n]*|/\*[\s\S]*?\*/", "", raw_line).strip()
                 if not ln:
                     continue
                 upper = ln.upper()
@@ -146,84 +184,65 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
                 col_name = _clean_ident(parts[0])
                 if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", col_name):
                     continue
-                col_type = parts[1].split("(")[0].upper()
+                col_type = re.split(r"\s+(?=AUTO_INCREMENT|NOT\s+NULL|NULL\b|PRIMARY\b|REFERENCES\b|DEFAULT\b|UNIQUE\b|CHECK\b|CONSTRAINT\b)", ln[len(parts[0]):].strip(), 1, flags=re.I)[0].upper()
                 is_pk = ("PRIMARY KEY" in upper) or (col_name.lower() in pk_cols)
                 is_fk = col_name.lower() in fk_map
                 fk_target = f"{fk_map[col_name.lower()][0]}.{fk_map[col_name.lower()][1]}" if is_fk else ""
                 iref = inline_ref_re.search(ln)
                 if iref:
                     tt = _clean_ident(iref.group(1))
-                    tc = _clean_ident(iref.group(2)) if iref.group(2) else "id"
+                    tc = _clean_ident(iref.group(2)) if iref.group(2) else ""
                     is_fk = True
                     fk_target = f"{tt}.{tc}"
-                    _add_relation(t_name, col_name, tt, tc, f.path, line_start)
-                cols.append({
-                    "name": col_name,
-                    "type": col_type[:24],
-                    "is_pk": is_pk,
-                    "is_fk": is_fk,
-                    "fk_target": fk_target,
-                    "nullable": "NOT NULL" not in upper and not is_pk,
-                })
-            if cols:
-                _upsert_table(t_name, "SQL", f.path, line_start, cols, priority=5)
-
-    # --- 2. Python SQLAlchemy (.py) ---
-    sa_class_re = re.compile(r"^class\s+([A-Z][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*:", re.M)
-    sa_tname_re = re.compile(r"""__tablename__\s*=\s*['"]([^'"]+)['"]""")
-    sa_col_re = re.compile(
-        r"^\s{2,8}([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*Mapped\[([^\]]+)\])?\s*=\s*(?:mapped_column|Column)\(([^\n]+)",
-        re.M,
-    )
-    sa_fk_re = re.compile(r"""ForeignKey\(\s*['"]([^'"]+)['"]""")
-
-    for f in files:
-        p_low = f.path.lower()
-        content = f.content or ""
-        if not p_low.endswith(".py") or ("__tablename__" not in content and "Column(" not in content):
-            continue
-        if "/tests/" in f"/{p_low}" or p_low.startswith("tests/"):
-            continue
-        matches = list(sa_class_re.finditer(content))
-        for idx, m in enumerate(matches):
-            cls_name = m.group(1)
-            start = m.start()
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(content)
-            block = content[start:end]
-            tm = sa_tname_re.search(block)
-            if not tm:
-                continue
-            t_name = tm.group(1)
-            line_start = content[:start].count("\n") + 1
-            cols = []
-            for cm in sa_col_re.finditer(block):
-                col_name = cm.group(1)
-                mapped_type = (cm.group(2) or "").strip()
-                args_txt = cm.group(3)
-                is_pk = "primary_key=True" in args_txt
-                fkm = sa_fk_re.search(args_txt)
-                is_fk = bool(fkm)
-                fk_target = ""
-                if fkm:
-                    raw_ref = fkm.group(1)
-                    if "." in raw_ref:
-                        tt, tc = raw_ref.split(".", 1)
-                    else:
-                        tt, tc = raw_ref, "id"
-                    fk_target = f"{tt}.{tc}"
-                    _add_relation(t_name, col_name, tt, tc, f.path, line_start)
-                col_type = mapped_type or args_txt.split(",")[0].split("(")[0].strip() or "TEXT"
-                col_type = re.sub(r"Optional\[([^\]]+)\]", r"\1", col_type).replace(" | None", "").strip()[:24]
+                    evidence_line = content.count("\n", 0, body_start + offset) + raw_line.count("\n", 0, len(raw_line) - len(raw_line.lstrip())) + 1
+                    _add_relation(t_name, col_name, tt, tc, f.path, evidence_line,
+                                  "1:1" if is_pk or re.search(r"\bUNIQUE\b", upper) else "1:N")
                 cols.append({
                     "name": col_name,
                     "type": col_type,
                     "is_pk": is_pk,
                     "is_fk": is_fk,
                     "fk_target": fk_target,
-                    "nullable": ("nullable=True" in args_txt) or ("Optional[" in mapped_type) or ("| None" in mapped_type),
+                    "nullable": "NOT NULL" not in upper and not is_pk,
+                    "unique": bool(re.search(r"\bUNIQUE\b",upper)),
+                    "line_start": content.count("\n",0,body_start+offset)+raw_line.count("\n",0,len(raw_line)-len(raw_line.lstrip()))+1,
                 })
             if cols:
-                _upsert_table(t_name, "SQLAlchemy", f.path, line_start, cols, priority=5)
+                _upsert_table(t_name, "SQL", f.path, line_start, cols, priority=5)
+
+    alter_fk = re.compile(
+        r"ALTER\s+TABLE\s+(?:ONLY\s+)?([^\s;]+)\s+ADD\s+(?:CONSTRAINT\s+\S+\s+)?"
+        + fk_constraint_re.pattern, re.I,
+    )
+    for f in files:
+        if not f.path.casefold().endswith(".sql"):
+            continue
+        content = f.content or ""
+        for match in alter_fk.finditer(content):
+            from_table = _clean_ident(match[1])
+            table = tables_by_key.get(_normalize_table_key(from_table))
+            if not table:
+                continue
+            fields = [_clean_ident(value) for value in match[2].split(",")]
+            target = _clean_ident(match[3])
+            references = [_clean_ident(value) for value in match[4].split(",")] if match[4] else [""] * len(fields)
+            columns = {col["name"].casefold(): col for col in table["columns"]}
+            for field, reference in zip(fields, references):
+                column = columns.get(field.casefold())
+                if not column:
+                    continue
+                column.update(is_fk=True, fk_target=f"{target}.{reference}" if reference else target)
+                _add_relation(from_table, field, target, reference, f.path, content.count("\n", 0, match.start()) + 1)
+
+    # --- 2. Python SQLAlchemy (.py) ---
+    from .orm_schema import schema
+    for f in files:
+        if not f.path.lower().endswith(".py") or "/tests/" in "/" + f.path.lower():
+            continue
+        for table, line, columns, refs in schema(f.content or ""):
+            _upsert_table(table, "SQLAlchemy", f.path, line, columns, priority=5)
+            for field, target, column, ref_line in refs:
+                _add_relation(table, field, target, column, f.path, ref_line)
 
     # --- 3. Prisma (schema.prisma) ---
     prisma_model_re = re.compile(r"model\s+([A-Z][A-Za-z0-9_]*)\s*\{([\s\S]*?)\}")
@@ -290,7 +309,9 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
                 if ptype.startswith(("ICollection<", "List<", "IEnumerable<", "HashSet<")):
                     continue
                 is_pk = pname.lower() in ("id", f"{cls_name.lower()}id")
-                is_fk = (not is_pk) and pname.endswith("Id") and len(pname) > 2
+                cls_body = content[m.start():cls_end]
+                is_fk = (not is_pk and pname.endswith("Id") and len(pname)>2
+                         and bool(re.search(r"\b"+re.escape(pname[:-2])+r"\??\s+\w+\s*\{",cls_body)))
                 fk_target = ""
                 if is_fk:
                     target_guess = pname[:-2]
@@ -312,7 +333,7 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
     for from_t, from_c, target_guess, fpath, lstart in cs_nav_candidates:
         tk = _normalize_table_key(target_guess)
         if tk in tables_by_key:
-            _add_relation(from_t, from_c, tables_by_key[tk]["name"], "Id", fpath, lstart)
+            _add_relation(from_t, from_c, tables_by_key[tk]["name"], "Id", fpath, lstart, evidence_type="inferred")
 
     # --- 5. Java Model / JPA (.java in model/entity) ---
     java_class_re = re.compile(r"public\s+class\s+([A-Z][A-Za-z0-9_]*)\b")
@@ -323,6 +344,8 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
         if not p_low.endswith(".java") or not any(k in p_low for k in ("/model/", "/models/", "/entity/", "/entities/")):
             continue
         content = f.content or ""
+        if not re.search(r"@(?:Entity|Table)\b", content):
+            continue
         m = java_class_re.search(content)
         if not m:
             continue
@@ -332,14 +355,17 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
         for fm in java_field_re.finditer(content):
             ftype, fname = fm.group(1), fm.group(2)
             is_pk = fname.lower() in ("id", f"{cls_name.lower()}id")
-            is_fk = (not is_pk) and (fname.endswith("Id") or fname.endswith("_id")) and len(fname) > 2
+            annotation = content[max(0,fm.start()-300):fm.start()].rsplit(";",1)[-1]
+            is_fk = (not is_pk and bool(re.search(r"@(?:ManyToOne|OneToOne)\b",annotation))
+                     and bool(re.fullmatch(r"[A-Z]\w+",ftype)))
             fk_target = ""
             if is_fk:
-                tg = fname[:-2] if fname.endswith("Id") else fname[:-3]
+                tg = ftype
                 java_fk_candidates.append((cls_name, fname, tg, f.path, line_start))
                 fk_target = f"{tg}.id"
             cols.append({
                 "name": fname,
+                "line_start": content.count("\n",0,fm.start(2))+1,
                 "type": ftype[:24],
                 "is_pk": is_pk,
                 "is_fk": is_fk,
@@ -352,7 +378,7 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
     for from_t, from_c, target_guess, fpath, lstart in java_fk_candidates:
         tk = _normalize_table_key(target_guess)
         if tk in tables_by_key:
-            _add_relation(from_t, from_c, tables_by_key[tk]["name"], "id", fpath, lstart)
+            _add_relation(from_t, from_c, tables_by_key[tk]["name"], "id", fpath, lstart, evidence_type="inferred")
 
     # Normalize relation table names to canonical table names & filter out dangling targets not in tables
     canonical_relations: list[dict[str, Any]] = []
@@ -361,6 +387,17 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
         fk_from = _normalize_table_key(rel["from_table"])
         fk_to = _normalize_table_key(rel["to_table"])
         if fk_from in tables_by_key and fk_to in tables_by_key:
+            if not rel["to_column"]:
+                primary = [c["name"] for c in tables_by_key[fk_to]["columns"] if c["is_pk"]]
+                if len(primary) != 1:
+                    continue
+                rel["to_column"] = primary[0]
+            source_table = tables_by_key[fk_from]
+            col = next((c for c in source_table["columns"] if c["name"].lower()==rel["from_column"].lower()),None)
+            if col:
+                rel["optional"] = col.get("nullable")
+                if col.get("unique") or (col.get("is_pk") and sum(bool(c.get("is_pk")) for c in source_table["columns"])==1):
+                    rel["cardinality"]="1:1"
             rel["from_table"] = tables_by_key[fk_from]["name"]
             rel["to_table"] = tables_by_key[fk_to]["name"]
             canonical_relations.append(rel)
@@ -376,26 +413,40 @@ def extract_erd_from_files(files: list[Any], lang: str = "vi") -> dict[str, Any]
 
     # Build valid Mermaid erDiagram
     mermaid_lines = ["erDiagram"]
-    for t in tables_out[:30]:
+    for t in tables_out:
         safe_t = re.sub(r"[^A-Za-z0-9_]", "_", t["name"])
         mermaid_lines.append(f"    {safe_t} {{")
-        for c in t["columns"][:12]:
+        for c in t["columns"]:
             safe_type = re.sub(r"[^A-Za-z0-9_]", "_", c["type"] or "string")
             safe_col = re.sub(r"[^A-Za-z0-9_]", "_", c["name"])
             tag = " PK" if c["is_pk"] else (" FK" if c["is_fk"] else "")
             mermaid_lines.append(f"        {safe_type} {safe_col}{tag}")
         mermaid_lines.append("    }")
-    for rel in canonical_relations[:40]:
+    for rel in canonical_relations:
         ft = re.sub(r"[^A-Za-z0-9_]", "_", rel["from_table"])
         tt = re.sub(r"[^A-Za-z0-9_]", "_", rel["to_table"])
         fc = re.sub(r"[^A-Za-z0-9_]", "_", rel["from_column"])
-        mermaid_lines.append(f'    {tt} ||--o{{ {ft} : "{fc}"')
+        edge = ("|o" if rel.get("optional") else "||") + ("--o|" if rel["cardinality"] == "1:1" else "--o{")
+        mermaid_lines.append(f'    {tt} {edge} {ft} : "{fc}"')
 
+    # SQL query references are useful evidence of access, but cannot prove a PK, FK or column type.
+    observed_tables = {}
+    php_query = re.compile(r"""['"]\s*(?:SELECT\b[^;'"`]{0,240}?\bFROM|UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+[`]?([A-Za-z_][\w.]*)""", re.I)
+    for file in files:
+        if file.path.casefold().endswith((".php",".py",".ts",".js",".java",".cs")):
+            source = file.content or ""
+            for match in php_query.finditer(source):
+                name = match[1]
+                if name.casefold() not in observed_tables and len(observed_tables) < 40:
+                    observed_tables[name.casefold()] = {
+                        "name": name, "path": file.path, "line_start": source.count("\n", 0, match.start(1)) + 1,
+                    }
     source_kinds = sorted({t["source_kind"] for t in tables_out})
     return {
         "has_schema": len(tables_out) > 0,
         "tables": tables_out,
         "relations": canonical_relations,
+        "observed_tables": list(observed_tables.values()),
         "mermaid": "\n".join(mermaid_lines) if tables_out else "",
         "stats": {
             "table_count": len(tables_out),

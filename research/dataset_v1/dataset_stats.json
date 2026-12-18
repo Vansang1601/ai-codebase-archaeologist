@@ -1,0 +1,63 @@
+{
+  "legacy_count": 339,
+  "added_examples": 14,
+  "legacy_source_matches": 295,
+  "legacy_decisions": {
+    "accepted": 63,
+    "snapshot_unavailable_or_mismatch": 44,
+    "workspace_source_excluded_from_bundle": 103,
+    "reference_review_pending": 127,
+    "corrected": 2
+  },
+  "total": 79,
+  "splits": {
+    "train": {
+      "count": 36,
+      "tasks": {
+        "code_and_description": 24,
+        "insufficient_evidence": 3,
+        "bug_localization": 1,
+        "multiturn": 1,
+        "technology": 1,
+        "overview_summary": 1,
+        "architecture": 1,
+        "feature_detection": 1,
+        "flow_explain": 1,
+        "docs_drift": 1,
+        "quality_assessment": 1
+      },
+      "repositories": [
+        "https://github.com/pallets/click.git"
+      ],
+      "sha256": "4e5611d42d80d04b283eebb407dabe5873bf2d09bd80b9dbb3b0cdd0c7a77651"
+    },
+    "validation": {
+      "count": 7,
+      "tasks": {
+        "flow_explain": 1,
+        "insufficient_evidence": 3,
+        "feature_detection": 1,
+        "dependency_graph": 1,
+        "business_logic": 1
+      },
+      "repositories": [
+        "https://github.com/gabrielecirulli/2048.git"
+      ],
+      "sha256": "8b1ce3f0b0c20821cf3dc0e667af2f06809db7c4d4ac0d5a28671008d70bf194"
+    },
+    "test": {
+      "count": 36,
+      "tasks": {
+        "code_and_description": 25,
+        "impact_analysis": 5,
+        "insufficient_evidence": 4,
+        "schema_erd": 2
+      },
+      "repositories": [
+        "https://github.com/gothinkster/realworld.git",
+        "https://github.com/pallets/flask.git"
+      ],
+      "sha256": "759ce2656cb008b24a6979f3f3bd45ecb72f8baf3dbec15f500c967b143142ba"
+    }
+  }
+}

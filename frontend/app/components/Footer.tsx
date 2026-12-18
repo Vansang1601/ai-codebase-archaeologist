@@ -38,11 +38,11 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
     ? {
         tagline: "Khảo cổ & thấu hiểu mã nguồn dựa trên bằng chứng",
         summary:
-          "Nền tảng phân tích tĩnh kho GitHub công khai hoặc tệp .zip theo từng phiên bản commit bất biến (SHA): bóc tách AST, dựng đồ thị phụ thuộc, truy dấu lịch sử tác giả, phát hiện nợ kỹ thuật và hỏi đáp AI kèm trích dẫn dòng mã.",
+          "Nền tảng phân tích tĩnh kho GitHub công khai, tệp .zip/.rar (tới 1 GB) hoặc đoạn mã theo từng phiên bản commit bất biến (SHA): bóc tách AST đa ngôn ngữ, trích xuất lược đồ ERD, phân tích tác động sửa mã, phát hiện nợ kỹ thuật và hỏi đáp AI Archie kèm trích dẫn dòng mã.",
         badges: ["Phân tích tĩnh an toàn", "Snapshot theo Commit SHA", "AI có dẫn chứng"],
         platformTitle: "Khám phá nền tảng",
         platformLinks: [
-          { href: "/#analyze", label: "Phân tích GitHub URL & .zip" },
+          { href: "/#analyze", label: "Phân tích GitHub URL & ZIP/RAR" },
           { href: "/#about", label: "Chức năng & Quy trình" },
           { href: "/library", label: "Thư viện kho mã đã lưu" },
           { href: "/login", label: "Đăng nhập Workspace" },
@@ -50,16 +50,16 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
         ],
         docsTitle: "Tài liệu & Thông số",
         docsLinks: [
-          { href: "/guide", label: "Sổ tay hướng dẫn 4 bước" },
+          { href: "/guide", label: "Hướng dẫn sử dụng chi tiết" },
           { href: "/guide#guide-faq", label: "Câu hỏi thường gặp (FAQ)" },
           { href: "/#support", label: "Trung tâm hỗ trợ kỹ thuật" },
         ],
         healthLabel: "Kiểm tra API Health",
         specs: [
           ["Kiến trúc", "Next.js 15 · FastAPI · PostgreSQL 16"],
-          ["Bộ phân tích", "Python AST · JS/TS · Go · Java · Rust"],
-          ["Giới hạn quét", "5.000 tệp · 256 KB/tệp · 200 commits"],
-          ["Xuất báo cáo", "Mã nguồn sửa (.zip) · Tài liệu (.docx)"],
+          ["Bộ phân tích", "Python · JS/TS · PHP · Java · C# · Go · Rust · C/C++ · SQL · HTML/CSS"],
+          ["Giới hạn quét", "5.000 tệp · ZIP/RAR tới 1 GB · 200 commits"],
+          ["Xuất báo cáo", "PDF · Word (.docx) · Markdown (.md) · Mã nguồn (.zip)"],
         ],
         contactTitle: "Liên hệ & Mạng xã hội",
         emailLabel: "Email",
@@ -77,11 +77,11 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
     : {
         tagline: "Evidence-first repository intelligence",
         summary:
-          "Static codebase intelligence for onboarding and project handover: parse AST symbols from public GitHub repos or .zip archives, map dependency graphs, trace commit & contributor history, spot technical debt, and query AI with line-level citations.",
+          "Static codebase intelligence for onboarding and project handover: parse multi-language AST symbols from GitHub repos, ZIP/RAR archives (up to 1 GB), or snippets; extract ERD schemas, analyze edit impact, spot technical debt, and ask Archie AI with line-level citations.",
         badges: ["Read-only Static Analysis", "Immutable Commit SHA", "Line-cited AI Q&A"],
         platformTitle: "Platform",
         platformLinks: [
-          { href: "/#analyze", label: "Analyze GitHub URL & .zip" },
+          { href: "/#analyze", label: "Analyze GitHub URL & ZIP/RAR" },
           { href: "/#about", label: "Capabilities & Workflow" },
           { href: "/library", label: "Repository Library" },
           { href: "/login", label: "Workspace Sign In" },
@@ -89,16 +89,16 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
         ],
         docsTitle: "Docs & Specifications",
         docsLinks: [
-          { href: "/guide", label: "4-Step User Guide" },
+          { href: "/guide", label: "Detailed User Guide" },
           { href: "/guide#guide-faq", label: "Frequently Asked Questions" },
           { href: "/#support", label: "Technical Support" },
         ],
         healthLabel: "API Health Endpoint",
         specs: [
           ["Architecture", "Next.js 15 · FastAPI · PostgreSQL 16"],
-          ["Parsers", "Python AST · JS/TS · Go · Java · Rust"],
-          ["Scan Limits", "5,000 files · 256 KB/file · 200 commits"],
-          ["Exports", "Edited archive (.zip) · Report (.docx)"],
+          ["Parsers", "Python · JS/TS · PHP · Java · C# · Go · Rust · C/C++ · SQL · HTML/CSS"],
+          ["Scan Limits", "5,000 files · ZIP/RAR up to 1 GB · 200 commits"],
+          ["Exports", "PDF · Word (.docx) · Markdown (.md) · Archive (.zip)"],
         ],
         contactTitle: "Contact & Socials",
         emailLabel: "Email",
@@ -120,8 +120,8 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
         <div className="footer-grid">
           <div className="footer-brand-col">
             <Link href="/" className="footer-brand">
-              <span className="footer-logo" aria-hidden="true">
-                <Image src="/logo-mark.svg" width={30} height={30} alt="" unoptimized />
+              <span className="footer-logo" aria-hidden="true" style={{ background: "transparent", border: "none", boxShadow: "none" }}>
+                <Image src="/final/logo.svg" width={30} height={30} alt="" unoptimized />
               </span>
               <div>
                 <span className="footer-title">AI Codebase Archaeologist</span>
@@ -269,7 +269,7 @@ export default function Footer({ email, phone, github, socials }: FooterProps) {
 
         <div className="footer-bottom">
           <p className="footer-copy">
-            © {year} AI Codebase Archaeologist · <span className="mono">v0.2.0 MVP</span>
+            © {year} AI Codebase Archaeologist · <span className="mono">v1.0</span>
           </p>
           <p className="footer-security">{copy.securityNote}</p>
           <button

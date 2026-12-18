@@ -1,0 +1,8 @@
+**
+!parser-worker/requirements.txt
+!parser-worker/pytest.ini
+!parser-worker/worker/**
+!parser-worker/tests/**
+!backend/app/flow_graph.py
+!backend/app/static_features.py
+**/__pycache__

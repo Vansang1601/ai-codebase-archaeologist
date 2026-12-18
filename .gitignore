@@ -1,8 +1,11 @@
+# Environment and secrets
 .env
 .env.*
 !.env.example
 *.pem
 *.key
+
+# Dependencies, build output, and caches
 __pycache__/
 *.py[cod]
 *.pyc
@@ -15,9 +18,12 @@ dist/
 build/
 coverage/
 *.log
+*.tsbuildinfo
 .DS_Store
 .vscode/
 .idea/
+
+# Local runtime workspaces and data
 workspace/
 /repos/
 workspace/repos/
@@ -32,35 +38,26 @@ codebase-archaeologist-v2.zip
 ~$*
 *.files/
 
-# Environment and secrets
-.env
-.env.*
-!.env.example
-
 # Debug files
 chatbot_debug.txt
 chat_router.txt
+*.sqlite
+*.sqlite3
 
-# Machine learning artifacts
+# Machine learning artifacts and large local archives
 *.safetensors
 *.gguf
 *.ckpt
 checkpoints/
 ml/adapters/
-
-# Dependencies and cache
-node_modules/
-.next/
-__pycache__/
-.venv/
-venv/
-
-
-# research data, potentially confidential
+models/
+research/*.zip
 research/work/
 research/data/
 research/splits/
 research/outputs/
 research/*.jsonl
 research/checkpoints/
-*.tsbuildinfo
+research/model_artifacts/
+research/collection_runs/
+research/test-tmp-*/

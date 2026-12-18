@@ -4,6 +4,7 @@ import { api, type FileDetail, type SourceLocation, type CodeEdit, type AskResul
 import { useI18n } from "../../lib/i18n";
 import Icon from "./Icon";
 import { messageOf } from "./WorkspaceUI";
+import { useChat } from "./ChatProvider";
 
 function save(name: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], {type: "text/plain;charset=utf-8"}));
@@ -25,6 +26,7 @@ export default function CodeEditPanel({
   onApplyEdit?: (path: string, content: string) => void;
 }) {
   const {locale} = useI18n(); const vi = locale === "vi";
+  const { workspace, setOpen } = useChat();
   const [start, setStart] = useState(location.line_start || 1);
   const [end, setEnd] = useState(location.line_end || location.line_start || 1);
   const [instruction, setInstruction] = useState("");
@@ -52,6 +54,11 @@ export default function CodeEditPanel({
     <div className="studio-heading"><Icon name="code" size={20}/><div><h3>{vi?"Xưởng sửa mã":"Code fix studio"}</h3><p className="muted">{vi?"Chọn dòng, đề xuất thay đổi và xem trước. Snapshot gốc không thay đổi.":"Select lines, propose changes and preview. Original snapshot remains unchanged."}</p></div></div>
     <div className="edit-range"><label>{vi?"Từ dòng":"Start line"}<input type="number" min={1} max={count} value={start} disabled={busy} onChange={e=>{const n=Number(e.target.value);setStart(n);if(manual)setReplacement(lines.slice(n-1,end).join("\n"));reset();}}/></label><label>{vi?"Đến dòng":"End line"}<input type="number" min={1} max={count} value={end} disabled={busy} onChange={e=>{const n=Number(e.target.value);setEnd(n);if(manual)setReplacement(lines.slice(start-1,n).join("\n"));reset();}}/></label></div>
     {valid && <pre className="edit-selection">{lines.slice(start-1,end).map((l,i)=>`${start+i}  ${l}`).join("\n")}</pre>}
+    {workspace?.repo.id === id && editedFiles[file.path] === undefined && <button className="quiet"
+      disabled={!valid || busy} onClick={() => {
+        workspace.onOpenSource({ path: file.path, commit_sha: file.commit_sha, line_start: start, line_end: end });
+        setOpen(true);
+      }}>{vi ? "Hỏi Archie về vùng chọn" : "Ask Archie about this selection"}</button>}
     <div className="edit-actions"><button className="quiet small" disabled={busy} aria-pressed={!manual} onClick={()=>{setManual(false);reset();}}><Icon name="inspect" size={15}/> {vi?"Gợi ý sửa":"Suggest"}</button><button className="quiet small" disabled={busy} aria-pressed={manual} onClick={()=>{setManual(true);setReplacement(lines.slice(start-1,end).join("\n"));reset();}}><Icon name="code" size={15}/>{vi?"Sửa thủ công":"Manual edit"}</button></div>
     {manual?<label>{vi?"Mã thay thế":"Replacement code"}<textarea className="edit-code" rows={6} value={replacement} disabled={busy} onChange={e=>{setReplacement(e.target.value);reset();}}/></label>:<label>{vi?"Yêu cầu AI sửa":"AI edit instruction"}<textarea rows={3} maxLength={2000} value={instruction} disabled={busy} onChange={e=>{setInstruction(e.target.value);reset();}} placeholder={vi?"Ví dụ: kiểm tra giá trị null trước khi truy cập":"e.g. Validate null before accessing a value"}/></label>}
     <div className="edit-actions"><button className="quiet" onClick={inspect} disabled={busy||!valid}><Icon name="inspect" size={16}/>{vi?"Soi đoạn mã đã chọn":"Inspect selected lines"}</button><button className="primary" onClick={preview} disabled={busy||!valid||(!manual&&!instruction.trim())}>{busy?(vi?"Đang xử lý…":"Working…"):(vi?"Xem trước thay đổi":"Preview changes")}</button></div>

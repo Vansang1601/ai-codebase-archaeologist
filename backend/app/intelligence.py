@@ -68,7 +68,8 @@ def rank_candidates(question: str, candidates: Iterable[Candidate], edges: Itera
     lr,vr=ranks(lexical),ranks(vectors)
     # Weighted reciprocal rank fusion; lexical match required in hash-vector hybrid mode.
     fusion={d.id: (0.65/(60+lr[d.id]) if d.id in lr else 0)+(0.35/(60+vr[d.id]) if d.id in vr else 0) for d in docs}
-    seeds=sorted((d for d in docs if coverage[d.id]>0),key=lambda d:(-fusion[d.id],d.id))[:min(6,top_k)]
+    seeds=sorted((d for d in docs if coverage[d.id]>0 or (semantic and vectors[d.id]>=.65)),
+                 key=lambda d:(-fusion[d.id],d.id))[:min(6,top_k)]
     seed_paths={d.path for d in seeds}; adj=defaultdict(set)
     if graph and mode=='hybrid':
         for a,b in edges:
@@ -120,20 +121,52 @@ _CLAIM_ROUTE_RE = re.compile(r"(?<![A-Za-z0-9])(\/api\/[A-Za-z0-9_./\-{}]+)")
 _CLAIM_SNAKE_RE = re.compile(r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b")
 
 
-def verify_claim_grounding(answer: str, evidence_blocks: list[dict]) -> dict:
+def verify_claim_grounding(answer: str, evidence_blocks: list[dict], *, strict: bool = False) -> dict:
     """Post-generation verifier: check whether code identifiers/paths/routes in each [E#] claim
     actually appear in the cited evidence snippet(s), catching hallucinated citations."""
     text = (answer or "").strip()
     if not text or not evidence_blocks:
         return {"score": 0, "verified_claims": 0, "total_claims": 0, "claims": []}
 
-    raw_segments = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+    all_ev_lower = "\n".join(
+        f"{b.get('path', '')}\n{b.get('content', '')}" for b in evidence_blocks
+    ).casefold()
     claims: list[dict] = []
     verified_count = 0
+
+    # Handle markdown fenced code blocks separately: verbatim quotes from supplied evidence are verified;
+    # invented code blocks not present in supplied evidence are marked unverified in strict mode.
+    prose_parts: list[str] = []
+    pos = 0
+    for m in re.finditer(r"```[^\n]*\n(.*?)```", text, re.S):
+        prose_parts.append(text[pos:m.start()])
+        pos = m.end()
+        code_lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip()]
+        if code_lines:
+            norm_ev = re.sub(r"\s+", " ", all_ev_lower)
+            unmatched = [ln for ln in code_lines if re.sub(r"\s+", " ", ln.casefold()) not in norm_ev]
+            if not unmatched:
+                verified_count += 1
+                claims.append({"text": code_lines[0][:220], "citations": [], "status": "verified", "missing": []})
+            elif strict:
+                claims.append({"text": unmatched[0][:220], "citations": [], "status": "unverified", "missing": ["quoted_code"]})
+    prose_parts.append(text[pos:])
+    prose_text = "\n".join(prose_parts)
+
+    raw_segments = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prose_text) if s.strip()]
 
     for seg in raw_segments:
         cited_nums = [int(n) for n in re.findall(r"\[E(\d+)\]", seg)]
         if not cited_nums:
+            # Structural markdown headings/lead-ins (e.g. "### Các bước chính:" or "Hàm này thực hiện:") without code/number claims
+            is_heading_lead = (
+                (seg.startswith("#") or seg.endswith(":"))
+                and not _CLAIM_BACKTICK_RE.search(seg)
+                and not _CLAIM_ROUTE_RE.search(seg)
+                and not re.search(r"(?<![\w-])\d+(?:\.\d+)?(?![\w-])", re.sub(r"^\s*\d+[.)]\s+", "", seg))
+            )
+            if strict and not is_heading_lead and len(terms(seg)) >= 4:
+                claims.append({"text": seg[:220], "citations": [], "status": "unverified", "missing": ["citation"]})
             continue
 
         valid_ids = [n for n in cited_nums if 1 <= n <= len(evidence_blocks)]
@@ -163,8 +196,15 @@ def verify_claim_grounding(answer: str, evidence_blocks: list[dict]) -> dict:
         for sn in _CLAIM_SNAKE_RE.findall(seg):
             if len(sn) >= 5 and sn not in claimed_tokens:
                 claimed_tokens.append(sn)
+        if strict:
+            cited_text = re.sub(r"^\s*(?:\d+[.)]|[-*+])\s+", "", re.sub(r"\[E\d+\]", "", seg))
+            claimed_tokens.extend(re.findall(r"(?<![\w-])\d+(?:\.\d+)?(?![\w-])", cited_text))
 
         if not claimed_tokens:
+            if strict:
+                claims.append({"text": seg[:220], "citations": valid_ids,
+                               "status": "unverified", "missing": ["checkable_identifier"]})
+                continue
             verified_count += 1
             claims.append({
                 "text": seg[:220],
@@ -174,9 +214,13 @@ def verify_claim_grounding(answer: str, evidence_blocks: list[dict]) -> dict:
             })
             continue
 
-        matched = [t for t in claimed_tokens if t.lower() in combined_lower or t.split("/")[-1].lower() in combined_lower]
+        if strict:
+            matched = [t for t in claimed_tokens
+                       if re.search(r"(?<![\w.])" + re.escape(t.casefold()) + r"(?![\w.])", combined_lower)]
+        else:
+            matched = [t for t in claimed_tokens if t.lower() in combined_lower or t.split("/")[-1].lower() in combined_lower]
         missing = [t for t in claimed_tokens if t not in matched]
-        is_ok = len(matched) > 0 and (len(matched) >= len(claimed_tokens) * 0.5)
+        is_ok = not missing if strict else len(matched) > 0 and len(matched) >= len(claimed_tokens) * 0.5
         if is_ok:
             verified_count += 1
         claims.append({

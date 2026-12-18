@@ -1,3 +1,4 @@
+@layer sheet12 {
 .architecture-figure {
   align-self: center;
   margin: 0;
@@ -32,7 +33,7 @@
 
 /* Full-bleed Home Hero Illustration — Jewel Silk Light & Deep Emerald-Teal Dark */
 .hero-band-illustrated {
-  background-color: #F4FAF8 !important;
+  background-color: #F4FAF8;
   background-image:
     linear-gradient(
       90deg,
@@ -41,13 +42,13 @@
       rgba(244, 250, 248, 0.44) 47%,
       transparent 54%
     ),
-    url("/archaeologist-ui/hero-light.webp?v=jewel1") !important;
-  background-size: 100% 100%, auto 100% !important;
-  background-position: left center, right center !important;
-  background-repeat: no-repeat, no-repeat !important;
+    url("/archaeologist-ui/hero-light.webp?v=jewel1");
+  background-size: 100% 100%, auto 100%;
+  background-position: left center, right center;
+  background-repeat: no-repeat, no-repeat;
 }
 :root.dark .hero-band-illustrated {
-  background-color: #061418 !important;
+  background-color: #061418;
   background-image:
     linear-gradient(
       90deg,
@@ -56,11 +57,11 @@
       rgba(6, 20, 24, 0.42) 46%,
       transparent 54%
     ),
-    url("/archaeologist-ui/hero-dark.webp?v=jewel1") !important;
-  background-size: 100% 100%, auto 100% !important;
-  background-position: left center, right center !important;
+    url("/archaeologist-ui/hero-dark.webp?v=jewel1");
+  background-size: 100% 100%, auto 100%;
+  background-position: left center, right center;
 }
-.hero-band-illustrated::before { display: none !important; }
+.hero-band-illustrated::before { display: none; }
 .hero-layout-illustrated {
   grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
   min-height: clamp(500px, 64vh, 620px);
@@ -102,7 +103,7 @@
 }
 .hero-copy .import-form > .primary {
   margin-left: auto;
-  border-radius: 10px !important;
+  border-radius: 10px;
 }
 .hero-art-spacer { min-height: 220px; }
 @media (max-width: 900px) {
@@ -111,21 +112,21 @@
   .hero-band-illustrated {
     background-image:
       linear-gradient(180deg, rgba(244, 250, 248, 0.96) 0%, rgba(244, 250, 248, 0.88) 54%, rgba(244, 250, 248, 0.25) 78%, transparent 100%),
-      url("/archaeologist-ui/hero-light.webp?v=jewel1") !important;
-    background-size: 100% 100%, cover !important;
-    background-position: top center, center bottom !important;
+      url("/archaeologist-ui/hero-light.webp?v=jewel1");
+    background-size: 100% 100%, cover;
+    background-position: top center, center bottom;
   }
   :root.dark .hero-band-illustrated {
     background-image:
       linear-gradient(180deg, rgba(6, 20, 24, 0.96) 0%, rgba(6, 20, 24, 0.88) 54%, rgba(6, 20, 24, 0.25) 78%, transparent 100%),
-      url("/archaeologist-ui/hero-dark.webp?v=jewel1") !important;
-    background-size: 100% 100%, cover !important;
-    background-position: top center, center bottom !important;
+      url("/archaeologist-ui/hero-dark.webp?v=jewel1");
+    background-size: 100% 100%, cover;
+    background-position: top center, center bottom;
   }
 }
-.arc-art-dark { display: none !important; }
-.dark .arc-art-light { display: none !important; }
-.dark .arc-art-dark { display: block !important; }
+.arc-art-dark { display: none; }
+.dark .arc-art-light { display: none; }
+.dark .arc-art-dark { display: block; }
 .architecture-figure figcaption { padding: 0 20px; }
 .module-tree, .layer-tree ul, .language-list, .project-features, .technology-list {
   list-style: none;
@@ -260,7 +261,7 @@
     url("/overview-hero-3d.jpg?v=1");
   background-size: cover;
   background-position: right center;
-  color: #0F172A;
+  color: #09251b;
   overflow: hidden;
 }
 :root.dark .login-tech-panel {
@@ -475,7 +476,7 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .arc-workspace-main { min-width: 0; }
-.arc-workspace-main > [hidden] { display: none !important; }
+.arc-workspace-main > [hidden] { display: none; }
 .summary-kind-badge {
   display: inline-flex;
   align-items: center;
@@ -619,10 +620,10 @@
   margin-right: auto;
 }
 .research-file-btn {
-  display: inline-flex !important;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 !important;
+  margin: 0;
   cursor: pointer;
 }
 .research-file-btn input[type="file"] {
@@ -698,7 +699,7 @@
   background: linear-gradient(155deg, color-mix(in srgb, var(--well) 72%, var(--surface)) 0%, var(--surface) 100%);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 22px 24px !important;
+  padding: 22px 24px;
   margin-bottom: 8px;
   display: grid;
   gap: 16px;
@@ -711,8 +712,8 @@
   gap: 12px;
 }
 .summary-project-title {
-  margin: 4px 0 0 !important;
-  font-size: clamp(24px, 2.5vw, 32px) !important;
+  margin: 4px 0 0;
+  font-size: clamp(24px, 2.5vw, 32px);
   color: var(--text);
 }
 .summary-what-box {
@@ -732,11 +733,11 @@
   color: var(--accent);
 }
 .summary-what-text {
-  margin: 0 !important;
-  font-size: clamp(15px, 1.3vw, 17px) !important;
-  line-height: 1.65 !important;
+  margin: 0;
+  font-size: clamp(15px, 1.3vw, 17px);
+  line-height: 1.65;
   color: var(--text);
-  max-width: none !important;
+  max-width: none;
 }
 .summary-inferred-pill {
   display: inline-flex;
@@ -782,7 +783,7 @@
   margin-bottom: 12px;
 }
 .summary-section-head h2 {
-  margin: 0 !important;
+  margin: 0;
 }
 .summary-cap-grid {
   display: grid;
@@ -847,4 +848,5 @@
   .summary-cap-grid {
     grid-template-columns: 1fr;
   }
+}
 }

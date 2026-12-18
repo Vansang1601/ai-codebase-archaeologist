@@ -9,6 +9,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
 
 # Tạo user không có quyền root để tăng bảo mật
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /bin/bash appuser
 
 COPY --from=builder /wheels/pkg /wheels/pkg

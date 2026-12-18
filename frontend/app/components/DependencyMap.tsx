@@ -2,6 +2,7 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import { api, type GraphData, type Repo, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import {FullScreen,useCanvasPan} from "./CanvasTools";
 import Icon from "./Icon";
 import { ReadView, useRead } from "./WorkspaceUI";
 
@@ -24,7 +25,7 @@ function layout(
   const weights = new Map<string, number>();
   const filteredEdges = relationFilter === "all"
     ? data.edges
-    : data.edges.filter((e) => e.kind.toLowerCase().includes(relationFilter));
+    : data.edges.filter((e) => e.kind===relationFilter);
   for (const e of filteredEdges) for (const p of [e.source, e.target]) weights.set(p, (weights.get(p) || 0) + 1);
   const ranked = [...data.nodes].sort(
     (a, b) => (weights.get(b.id) || 0) - (weights.get(a.id) || 0) || a.id.localeCompare(b.id),
@@ -33,7 +34,7 @@ function layout(
   const ids = new Set<string>(center ? [center] : []);
 
   if (showAll) {
-    for (const n of ranked.slice(0, 60)) ids.add(n.id);
+    for (const path of data.all_paths) ids.add(path);
   } else if (center) {
     let frontier = [center];
     for (let d = 0; d < depthLimit; d++) {
@@ -51,45 +52,16 @@ function layout(
       frontier = next;
     }
   }
-  const nodes = [...ids].map((path, i) => {
-    const a = i * 2.39996,
-      r = Math.sqrt(i / Math.max(1, ids.size - 1));
-    return { path, x: 340 + 244 * r * Math.cos(a), y: 157 + 116 * r * Math.sin(a) };
-  });
+  const columns=Math.max(1,Math.ceil(Math.sqrt(ids.size*.85)));
+  const width=Math.max(680,columns*168);
+  const height=Math.max(306,Math.ceil(ids.size/columns)*86);
+  const nodes=[...ids].map((path,i)=>({path,x:(i%columns+.5)*width/columns,
+    y:(Math.floor(i/columns)+.45)*height/Math.ceil(ids.size/columns)}));
   const byId = new Map(nodes.map((n) => [n.path, n]));
   const edges = filteredEdges
     .filter((e) => byId.has(e.source) && byId.has(e.target))
     .map((e) => ({ ...e, a: byId.get(e.source)!, b: byId.get(e.target)! }));
-  // A fixed seed and iteration count keep the layout still as selections change.
-  for (let step = 0; step < 70; step++) {
-    for (const { a, b } of edges) {
-      const dx = b.x - a.x,
-        dy = b.y - a.y,
-        dist = Math.hypot(dx, dy) || 1,
-        k = (0.014 * (dist - 105)) / dist;
-      a.x += dx * k;
-      a.y += dy * k;
-      b.x -= dx * k;
-      b.y -= dy * k;
-    }
-    for (let i = 0; i < nodes.length; i++)
-      for (let j = 0; j < i; j++) {
-        const a = nodes[i],
-          b = nodes[j],
-          dx = a.x - b.x,
-          dy = a.y - b.y;
-        const k = 155 / Math.pow(Math.max(1, Math.hypot(dx * 0.7, dy)), 2.2);
-        a.x += dx * k;
-        a.y += dy * k;
-        b.x -= dx * k;
-        b.y -= dy * k;
-      }
-    for (const n of nodes) {
-      n.x = Math.max(48, Math.min(632, n.x));
-      n.y = Math.max(25, Math.min(274, n.y));
-    }
-  }
-  return { nodes, edges };
+  return { nodes, edges, width, height };
 }
 
 function MapView({
@@ -109,6 +81,7 @@ function MapView({
   const [search, setSearch] = useState(focus),
     [selected, setSelected] = useState(focus),
     [hover, setHover] = useState("");
+  const pan=useCanvasPan();
   const [zoom, setZoom] = useState(1);
   const [depthLimit, setDepthLimit] = useState(1);
   const [relationFilter, setRelationFilter] = useState("all");
@@ -125,8 +98,8 @@ function MapView({
     setShowAll(false);
   };
   const map = useMemo(
-    () => layout(data, focus, depthLimit, relationFilter, showAll),
-    [data, focus, depthLimit, relationFilter, showAll],
+    () => layout(data, selected || focus, depthLimit, relationFilter, showAll),
+    [data, selected, focus, depthLimit, relationFilter, showAll],
   );
   const activeTarget = selected || focus || map.nodes[0]?.path || "";
   const upstream = data.edges.filter((e) => e.target === activeTarget);
@@ -142,6 +115,7 @@ function MapView({
   const marker = useId().replace(/:/g, "");
   return (
     <>
+      <p className="muted" role="status">{map.nodes.length}/{data.all_paths.length} {vi?"tệp":"files"} · {map.edges.length}/{data.edge_count ?? data.edges.length} {vi?"liên kết":"edges"}{data.edge_count>data.edges.length && (vi?" · API đã giới hạn liên kết, hãy chọn một tệp.":" · Edge limit reached. Focus a file.")}</p>
       <form
         className="map-search"
         onSubmit={(e) => {
@@ -173,7 +147,7 @@ function MapView({
         </datalist>
       </form>
       <div className="graph-tools">
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
+        <label>
           {vi ? "Độ sâu:" : "Depth:"}
           <select className="lib-select" value={depthLimit} onChange={(e) => { setDepthLimit(Number(e.target.value)); setShowAll(false); }}>
             <option value={1}>1 {vi ? "cấp (mặc định)" : "hop"}</option>
@@ -185,8 +159,10 @@ function MapView({
           <option value="all">{vi ? "Mọi quan hệ" : "All relations"}</option>
           <option value="import">import</option>
           <option value="call">{vi ? "gọi hàm" : "call"}</option>
-          <option value="api">{vi ? "gọi API" : "API"}</option>
-          <option value="db">{vi ? "truy vấn DB" : "DB query"}</option>
+          <option value="api_call">{vi ? "gọi API" : "API"}</option>
+          <option value="link">Điều hướng</option>
+          <option value="render">Giao diện</option>
+          <option value="query">{vi ? "truy vấn DB" : "DB query"}</option>
         </select>
         <button
           className="quiet small"
@@ -201,8 +177,8 @@ function MapView({
         </button>
         <button className="quiet small" aria-label={vi ? "Thu nhỏ" : "Zoom out"} disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button>
         <span>{Math.round(zoom*100)}%</span>
-        <button className="quiet small" aria-label={vi ? "Phóng to" : "Zoom in"} disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button>
-        <button className="quiet small" onClick={()=>setZoom(1)}>{vi?"Đặt lại":"Reset"}</button>
+        <button className="quiet small" aria-label={vi ? "Phóng to" : "Zoom in"} disabled={zoom>=8} onClick={()=>setZoom(z=>Math.min(8,z+.5))}>+</button>
+        <button className="quiet small" onClick={()=>setZoom(1)}>{vi?"Căn vừa":"Fit"}</button><FullScreen/>
         {activeTarget && onOpen && data.all_paths.includes(activeTarget) && (
           <button className="quiet small" onClick={()=>onOpen({path:activeTarget,commit_sha:data.snapshot_sha})}>{vi?"Mở mã nguồn":"Open source"}</button>
         )}
@@ -215,15 +191,15 @@ function MapView({
             <span className="mono" style={{ fontSize: 12.5 }}>{activeTarget.split("/").join(" / ")}</span>
             {isHeuristic && <span className="lib-tag-chip">{vi ? "ước đoán (heuristic)" : "heuristic"}</span>}
           </div>
-          <div className="dep-branches-grid">
+          <details><summary>Liên kết đến và đi</summary><div className="dep-branches-grid">
             <div>
               <strong style={{ fontSize: 12, color: "var(--accent)" }}>
                 {vi ? `↑ Thượng nguồn (${upstream.length} tệp gọi tới)` : `↑ Upstream (${upstream.length})`}
               </strong>
               <div className="feature-chips" style={{ marginTop: 6 }}>
-                {upstream.slice(0, 6).map((e) => (
+                {upstream.map((e) => (
                   <button key={e.id} type="button" className="feature-chip clickable" onClick={() => { select(e.source); locate(e.source); }}>
-                    {e.source.split("/").pop()} ({e.kind})
+                    {e.source.split("/").pop()} · {e.reason||e.kind}
                   </button>
                 ))}
                 {upstream.length === 0 && <span className="muted" style={{ fontSize: 12 }}>—</span>}
@@ -234,20 +210,21 @@ function MapView({
                 {vi ? `↓ Hạ nguồn (${downstream.length} phụ thuộc)` : `↓ Downstream (${downstream.length})`}
               </strong>
               <div className="feature-chips" style={{ marginTop: 6 }}>
-                {downstream.slice(0, 6).map((e) => (
+                {downstream.map((e) => (
                   <button key={e.id} type="button" className="feature-chip clickable" onClick={() => { select(e.target); locate(e.target); }}>
-                    {e.target.split("/").pop()} ({e.kind})
+                    {e.target.split("/").pop()} · {e.reason||e.kind}
                   </button>
                 ))}
                 {downstream.length === 0 && <span className="muted" style={{ fontSize: 12 }}>—</span>}
               </div>
             </div>
-          </div>
+          </div></details>
         </div>
       )}
       <figure className="dep-figure">
+        <div className="graph-scroll" {...pan}>
         <svg
-          viewBox={`${340-340/zoom} ${153-153/zoom} ${680/zoom} ${306/zoom}`}
+          viewBox={["0 0",map.width,map.height].join(" ")} style={{width:zoom*100+"%",maxWidth:"none",height:"auto",aspectRatio:map.width+"/"+map.height}}
           aria-label={vi ? "Bản đồ phụ thuộc tương tác" : "Interactive dependency map"}
         >
           <defs>
@@ -316,15 +293,15 @@ function MapView({
                 )}
                 {selected === n.path && <circle r="13" className="chosen-ring" />}
                 <circle r={i === 0 ? 7 : 5} fill={dirColor(n.path)} />
-                {(map.nodes.length <= 9 || i < 6 || n.path === active) && (
-                  <text y="21" textAnchor="middle">
+                {(map.nodes.length <= 40 || zoom>=2 || i < 6 || n.path === active) && (
+                  <text y="21" textAnchor="middle" style={{fontSize:11,stroke:"var(--pane)",strokeWidth:4,paintOrder:"stroke",fill:"var(--fg)"}}>
                     {label.length > 19 ? label.slice(0, 16) + "…" : label}
                   </text>
                 )}
               </g>
             );
           })}
-        </svg>
+        </svg></div>
         <figcaption>
           <span>
             {vi ? "Đang hiển thị" : "Showing"} {map.nodes.length}/{data.all_paths.length}{" "}
@@ -395,17 +372,22 @@ function MapView({
     </>
   );
 }
-export default function Graph({ repo, location, onOpen }: { repo: Repo; location?: SourceLocation | null; onOpen?: (source: SourceLocation) => void }) {
-  const { t } = useI18n();
+type Facts={files:string[];edges:{source:string;target:string;kind:string;reason:string;line:number|null}[]};
+export default function Graph({ repo, location, onOpen, facts }: { repo: Repo; facts?:Facts; location?: SourceLocation | null; onOpen?: (source: SourceLocation) => void }) {
   const [focus, setFocus] = useState("");
   const effectiveFocus = focus || (location?.commit_sha === repo.snapshot!.commit_sha ? location.path : "");
   const sha = repo.snapshot!.commit_sha;
-  const read = useRead(useCallback(() => api.graph(repo.id, sha, effectiveFocus), [repo.id, sha, effectiveFocus]));
+  const read = useRead(useCallback(async () => {
+    if(!facts)return api.graph(repo.id,sha);
+    const edges=facts.edges.map((edge,i)=>({...edge,id:String(i),evidence_type:"static",confidence:1}));
+    return {all_paths:facts.files,snapshot_sha:sha,edge_count:edges.length,edges,
+      nodes:facts.files.map(path=>({id:path,path,label:path.split("/").pop()||path}))};
+  },[facts,repo.id,sha]));
   return (
-    <section className="panel dependency-panel">
+    <section className="panel dependency-panel" data-canvas>
       <details open className="folder-disclosure">
-        <summary><Icon name="graph" size={19} />{t.graphHeading}</summary>
-        <p className="muted">{t.graphSubhead}</p>
+        <summary><Icon name="graph" size={19} />Sơ đồ phụ thuộc</summary>
+
         <ReadView read={read}>
           {(data) => <MapView key={effectiveFocus} repo={repo} data={data} focus={effectiveFocus} locate={setFocus} onOpen={onOpen} />}
         </ReadView>

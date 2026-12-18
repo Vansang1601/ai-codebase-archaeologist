@@ -19,6 +19,7 @@ class ChatTurn(BaseModel):
 
 
 class QuestionRequest(BaseModel):
+    commit_sha: str | None = None
     question: str = Field(min_length=2, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=12)
     history: list[ChatTurn] = Field(default_factory=list, max_length=10)
@@ -28,6 +29,8 @@ class ImpactRequest(BaseModel):
     commit_sha: str | None = None
     target_path: str = Field(min_length=1, max_length=1000)
     depth: int = Field(default=2, ge=1, le=4)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
 
 
 class EvidenceOut(BaseModel):
@@ -58,11 +61,15 @@ class CodeEditRequest(BaseModel):
     replacement: str | None = Field(default=None, max_length=40000)
 
 
-class EvidenceNoteCreate(BaseModel):
+from .source_range import SourceRange
+
+
+class EvidenceNoteUpdate(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class EvidenceNoteCreate(SourceRange):
     commit_sha: str = Field(min_length=7, max_length=64)
-    path: str = Field(min_length=1, max_length=1000)
-    line_start: int = Field(ge=1)
-    line_end: int = Field(ge=1)
     note: str = Field(default="", max_length=4000)
 
 

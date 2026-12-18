@@ -1,3 +1,4 @@
+@layer sheet9 {
 /* Excavation workbench styles (aligned with Inter typography and Sage & Cream / Forest Dark tokens) */
 :root {
   --serif: var(--font-inter, "Inter"), "Segoe UI", Arial, sans-serif;
@@ -67,7 +68,7 @@
 }
 .survey li[aria-current] .stratum-key {
   background: #ffc76c;
-  opacity: 1 !important;
+  opacity: 1;
 }
 .job-section .survey figcaption > span {
   display: none;
@@ -367,10 +368,10 @@
   .reader,
   .impact-ring,
   .spinner {
-    animation: none !important;
+    animation: none;
   }
   * {
-    scroll-behavior: auto !important;
+    scroll-behavior: auto;
   }
 }
 .tree-folder summary {
@@ -393,4 +394,5 @@
 .resource-aside,
 .guide-instructions {
   border-radius: 14px;
+}
 }

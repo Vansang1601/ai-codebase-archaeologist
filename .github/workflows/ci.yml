@@ -22,6 +22,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
+      - if: matrix.component == 'backend'
+        run: pip install -r ../parser-worker/requirements.txt pypdf
       - run: python -m compileall .
       - run: pytest -q
 

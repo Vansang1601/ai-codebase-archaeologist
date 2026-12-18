@@ -1,0 +1,192 @@
+@layer sheet5 {
+/* Dedicated AI Code Inspector Styles (Auditing & Citation-first UI)           */
+/* -------------------------------------------------------------------------- */
+.inspector-panel {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  padding: clamp(18px, 2.5vw, 28px);
+  margin-top: 20px;
+}
+.inspector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.inspector-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.28);
+}
+.inspector-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--well);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 520;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.preset-chip:hover {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.preset-chip.active {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 620;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.2);
+}
+.inspector-dossier {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--night, #08100c);
+  padding: 20px;
+  margin-top: 18px;
+}
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.evidence-card {
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.evidence-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  word-break: break-all;
+}
+.evidence-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+/* -------------------------------------------------------------------------- */
+/* API Setup Guide & Solutions Grid Styles                                   */
+/* -------------------------------------------------------------------------- */
+.api-guide-section {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  padding: clamp(20px, 3vw, 32px);
+  margin-top: clamp(28px, 3.5vw, 48px);
+}
+.api-steps-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+.api-step-card {
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--well);
+}
+.api-step-num {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg, #0b1410);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+.api-step-body {
+  flex: 1;
+  min-width: 0;
+}
+.api-step-body h4 {
+  font-size: 15px;
+  font-weight: 620;
+  margin-bottom: 6px;
+}
+.api-step-body p {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.help-solution-card {
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.help-solution-card h3 {
+  font-size: 16px;
+  font-weight: 620;
+}
+.help-solution-card p {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.help-solution {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--well);
+  font-size: 13px;
+  border-left: 3px solid var(--accent);
+  line-height: 1.6;
+}
+@media (max-width: 960px) {
+  .workflow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .workflow-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .api-step-card {
+    flex-direction: column;
+    gap: 12px;
+  }
+}
+}

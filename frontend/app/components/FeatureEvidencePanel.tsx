@@ -13,6 +13,7 @@ import {
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon from "./Icon";
+import SourceViews from "./SourceViews";
 import { GroundedCitationText } from "./EssentialToolkitPanel";
 import { messageOf } from "./WorkspaceUI";
 
@@ -74,8 +75,10 @@ export default function FeatureEvidencePanel({
       return;
     }
 
+    const evidence = api.featureEvidence(repo.id, sha);
+    void evidence.then((result) => { if (alive) setRouteData(result); }, () => {});
     Promise.allSettled([
-      api.featureEvidence(repo.id, sha),
+      evidence,
       api.summary(repo.id, locale, sha),
       api.e2eFlows(repo.id, sha),
     ]).then(([evRes, sumRes, e2eRes]) => {
@@ -300,6 +303,9 @@ export default function FeatureEvidencePanel({
 
   return (
     <div className="jewel-overview-stack">
+      {sha && routeData?.commit_sha === sha && (
+        <SourceViews key={sha} repoId={repo.id} sha={sha} views={routeData.views ?? []} onOpen={onOpen} />
+      )}
       <section className="jewel-card">
         <div className="jewel-card-head">
           <div>
@@ -505,7 +511,7 @@ export default function FeatureEvidencePanel({
                             });
                           }}
                         >
-                          {vi ? "Mở tệp đầy đủ trong IDE ↗" : "Open full file in IDE ↗"}
+                          {vi ? "Đọc toàn tệp ↗" : "Open full file ↗"}
                         </button>
                       </div>
                     )}
@@ -553,7 +559,7 @@ export default function FeatureEvidencePanel({
                       style={{ padding: "6px 12px", fontSize: 13 }}
                       onClick={() => onOpen(selectedLoc)}
                     >
-                      <span>{vi ? "Mở IDE" : "Open IDE"}</span>
+                      <span>{vi ? "Mở trình đọc" : "Open source reader"}</span>
                       <Icon name="upRight" size={13} />
                     </button>
                   )}

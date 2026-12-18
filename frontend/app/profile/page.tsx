@@ -9,6 +9,7 @@ import { api, setToken, type UserProfile } from "../../lib/api";
 import { useI18n, type Locale } from "../../lib/i18n";
 import Icon from "../components/Icon";
 
+
 export default function ProfilePage() {
   const { t, locale, setLocale } = useI18n();
   const vi = locale === "vi";
@@ -69,7 +70,7 @@ export default function ProfilePage() {
     return () => {
       current = false;
     };
-  }, [router, locale]);
+  }, [router, locale, vi]);
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -223,17 +224,14 @@ export default function ProfilePage() {
               <label htmlFor="user-email">{t.profileEmailLabel}</label>
               <div className="input-with-badge">
                 <input
-                  id="user-email"
+                  id="user-email" readOnly
                   type="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="name@example.com"
                   required
                 />
-                <span className="badge-verified">
-                  <Icon name="check" size={12} />
-                  {vi ? "Đã xác thực" : "Verified"}
-                </span>
+
               </div>
               <small className="form-tip muted" style={{ marginTop: 6, display: "block", fontSize: "12.5px" }}>
                 {vi
@@ -416,6 +414,7 @@ export default function ProfilePage() {
             </div>
           </div>
         </section>
+
 
       </CardGrid>
     </div>

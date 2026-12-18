@@ -1,0 +1,145 @@
+{
+  "approval": "PENDING_USER_REVIEW",
+  "original_train": 1589,
+  "train_reserve": 956,
+  "core_count": 308,
+  "supplemental_tasks": {
+    "exception_localization": 125,
+    "test_contract": 200
+  },
+  "source_only": 603,
+  "source_only_fraction": 0.95260663507109,
+  "quotas": {
+    "source_project_overview": {
+      "target": 250,
+      "selected": 1,
+      "gap": 249
+    },
+    "business_features": {
+      "target": 200,
+      "selected": 1,
+      "gap": 199
+    },
+    "code_levels": {
+      "target": 200,
+      "selected": 200,
+      "gap": 0
+    },
+    "architecture_flow": {
+      "target": 150,
+      "selected": 3,
+      "gap": 147
+    },
+    "database_erd_api": {
+      "target": 150,
+      "selected": 1,
+      "gap": 149
+    },
+    "files_dependencies": {
+      "target": 150,
+      "selected": 63,
+      "gap": 87
+    },
+    "git_impact": {
+      "target": 100,
+      "selected": 1,
+      "gap": 99
+    },
+    "bug_localization": {
+      "target": 150,
+      "selected": 2,
+      "gap": 148
+    },
+    "verified_repair": {
+      "target": 150,
+      "selected": 0,
+      "gap": 150
+    },
+    "security_performance_debt": {
+      "target": 100,
+      "selected": 2,
+      "gap": 98
+    },
+    "evaluation_docs": {
+      "target": 100,
+      "selected": 27,
+      "gap": 73
+    },
+    "chat_tools_navigation": {
+      "target": 300,
+      "selected": 7,
+      "gap": 293
+    }
+  },
+  "splits": {
+    "train": {
+      "count": 633,
+      "sha256": "4b1c47ad1f3ac56f5681409aae98ecc09c337b1e56e8b46cf486077ddf19546f",
+      "tasks": {
+        "overview_summary": 1,
+        "feature_detection": 1,
+        "architecture_inheritance": 97,
+        "source_behavior": 6,
+        "source_return_expression": 95,
+        "technology": 2,
+        "architecture": 2,
+        "flow_explain": 1,
+        "api_endpoints": 1,
+        "dependency_edge": 63,
+        "git_pull_request": 1,
+        "bug_localization": 2,
+        "performance_assessment": 1,
+        "runtime_limits": 1,
+        "code_and_description": 24,
+        "docs_drift": 2,
+        "quality_assessment": 1,
+        "failure_recovery": 1,
+        "insufficient_evidence": 3,
+        "multitask": 1,
+        "multiturn": 1,
+        "tool_selection": 1,
+        "exception_localization": 125,
+        "test_contract": 200
+      }
+    },
+    "validation": {
+      "count": 200,
+      "sha256": "07a53c9b15b0b28c365f1fba77c7dc6ebeeb3719bdb6909b743697768e732dd6",
+      "tasks": {
+        "flow_explain": 1,
+        "insufficient_evidence": 3,
+        "feature_detection": 1,
+        "dependency_graph": 1,
+        "business_logic": 1,
+        "exception_localization": 28,
+        "architecture_inheritance": 55,
+        "source_return_expression": 55,
+        "test_contract": 55
+      }
+    },
+    "test": {
+      "count": 271,
+      "sha256": "eacdd673796f3c1c282a1776630a5c0770b4771a72cf038d873fa4009f3db6d4",
+      "tasks": {
+        "code_and_description": 25,
+        "impact_analysis": 5,
+        "insufficient_evidence": 4,
+        "schema_erd": 2,
+        "source_behavior": 1,
+        "feature_detection": 1,
+        "data_flow": 1,
+        "dependency_graph": 1,
+        "tool_selection": 1,
+        "multiturn": 1,
+        "bug_localization": 1,
+        "database_lifecycle": 1,
+        "security_assessment": 1,
+        "runtime_lifecycle": 1,
+        "architecture_inheritance": 41,
+        "exception_localization": 10,
+        "source_return_expression": 54,
+        "test_contract": 120
+      }
+    }
+  }
+}

@@ -1,110 +1,43 @@
 "use client";
 
-import CardGrid from "../components/CardGrid";
-import Link from "next/link";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "../components/Icon";
 
-type Item = { icon: IconName; title: string; body: string };
-type Copy = {
-  featuresTitle: string;
-  features: Item[];
-  flowTitle: string;
-  flow: [string, string][];
-  citations: string;
-  citationText: string;
-  citationExample: string;
-  evidence: string;
-  limitsTitle: string;
-  limits: string[];
-  disclaimer: string;
-};
+type Feature = [IconName, string, string];
 
-const content: Record<"en" | "vi", Copy> = {
-  en: {
-    featuresTitle: "What you can do",
-    features: [
-      { icon: "quote", title: "Grounded Q&A", body: "Ask in plain language. Answers can cite files, lines and commits. When the evidence is too thin, it says so instead of guessing." },
-      { icon: "file", title: "Source code explorer", body: "Browse the file tree, read code with line numbers and filter files by path, all in your browser." },
-      { icon: "clock", title: "Commits and Pull Requests", body: "Follow the commit timeline and the Pull Requests collected from GitHub to see how the code evolved." },
-      { icon: "graph", title: "Dependencies and impact", body: "See which files import each other and which ones a change may affect, up to two steps away." },
-      { icon: "audit", title: "Technical debt signals", body: "Spot oversized files and functions, modules with heavy coupling and circular dependencies, each with evidence." },
-      { icon: "code", title: "Review and patch code", body: "Open a cited line, propose a targeted replacement, review the changes and export a Git patch." },
-    ],
-    flowTitle: "How an analysis runs",
-    flow: [
-      ["Submit a repository", "Paste a public GitHub URL. The API validates it and queues an analysis job."],
-      ["Fetch and filter", "The worker clones the repository safely, records the commit SHA and skips binaries, build output, vendored code, secrets and oversized files."],
-      ["Parse and index", "It extracts functions, classes and imports, maps commits and Pull Requests, then splits the code into symbol-sized chunks for search."],
-      ["Explore and ask", "Read the results, ask questions and open a citation in the explorer or on GitHub."],
-    ],
-    citations: "How to read a citation",
-    citationText: "A citation combines a file path, a commit SHA and a line range. #L12-L18 highlights lines 12 to 18. Open it in the explorer or on GitHub to read that exact revision, even after the branch moves on.",
-    citationExample: "src/app.py · a1b2c3d · #L12-L18",
-    evidence: "When the indexed code gives too little evidence, the answer says it could not be verified.",
-    limitsTitle: "Current scope",
-    limits: [
-      "Public GitHub repositories. Private repositories are planned.",
-      "Python is parsed with a full AST. JavaScript and TypeScript are supported at a basic level.",
-      "Up to 5,000 files per repository, each up to 256 KB.",
-    ],
-    disclaimer: "Archaeologist is a prototype that supports your analysis. It does not replace code review, security testing or an engineer’s judgment.",
-  },
-  vi: {
-    featuresTitle: "Bạn có thể làm gì",
-    features: [
-      { icon: "quote", title: "Hỏi đáp có dẫn chứng", body: "Đặt câu hỏi bằng ngôn ngữ tự nhiên. Câu trả lời có thể kèm tệp, dòng mã và commit. Nếu chưa đủ bằng chứng, hệ thống nói rõ thay vì đoán." },
-      { icon: "file", title: "Khám phá mã nguồn", body: "Duyệt cây tệp, đọc mã kèm số dòng và lọc tệp theo đường dẫn ngay trên trình duyệt." },
-      { icon: "clock", title: "Commit và Pull Request", body: "Xem dòng thời gian commit và các Pull Request lấy từ GitHub để hiểu mã đã thay đổi như thế nào." },
-      { icon: "graph", title: "Phụ thuộc và phạm vi ảnh hưởng", body: "Biết tệp nào import tệp nào và những tệp có thể bị ảnh hưởng khi sửa mã, tối đa hai bước." },
-      { icon: "audit", title: "Dấu hiệu nợ kỹ thuật", body: "Phát hiện tệp, hàm quá lớn, module phụ thuộc quá nhiều và vòng phụ thuộc, kèm bằng chứng." },
-      { icon: "code", title: "Soi và sửa mã", body: "Mở dòng được dẫn chứng, đề xuất sửa, xem trước thay đổi và xuất Git patch." },
-    ],
-    flowTitle: "Một lượt phân tích diễn ra thế nào",
-    flow: [
-      ["Gửi kho mã", "Dán đường dẫn kho GitHub công khai. API kiểm tra rồi đưa tác vụ phân tích vào hàng đợi."],
-      ["Tải và lọc", "Bộ xử lý tải kho an toàn, ghi lại commit SHA và bỏ qua tệp nhị phân, thư mục build, mã vendor, tệp bí mật và tệp quá lớn."],
-      ["Phân tích và lập chỉ mục", "Trích xuất hàm, lớp, quan hệ import; ánh xạ commit, Pull Request; chia mã thành các đoạn theo hàm để tìm kiếm."],
-      ["Khám phá và hỏi đáp", "Đọc kết quả, đặt câu hỏi và mở trích dẫn trong trình duyệt tệp hoặc trên GitHub."],
-    ],
-    citations: "Cách đọc trích dẫn",
-    citationText: "Mỗi trích dẫn gồm đường dẫn tệp, mã commit và phạm vi dòng. #L12-L18 đánh dấu từ dòng 12 đến dòng 18. Mở trong trình duyệt tệp hoặc trên GitHub để xem đúng phiên bản, kể cả khi nhánh đã có thay đổi mới.",
-    citationExample: "src/app.py · a1b2c3d · #L12-L18",
-    evidence: "Nếu mã đã lập chỉ mục chưa cung cấp đủ bằng chứng, câu trả lời sẽ báo chưa thể kiểm chứng.",
-    limitsTitle: "Phạm vi hiện tại",
-    limits: [
-      "Kho GitHub công khai. Kho riêng tư nằm trong định hướng mở rộng.",
-      "Python được phân tích bằng AST đầy đủ. JavaScript và TypeScript ở mức cơ bản.",
-      "Tối đa 5.000 tệp mỗi kho, mỗi tệp không quá 256 KB.",
-    ],
-    disclaimer: "Archaeologist là nguyên mẫu hỗ trợ phân tích, không thay thế code review, kiểm thử bảo mật hay phán đoán của kỹ sư.",
-  },
+const features: Record<"vi" | "en", Feature[]> = {
+  vi: [
+    ["folder", "Tổng quan dự án", "Xem mục đích, công nghệ và những tệp nên đọc trước."],
+    ["graph", "Luồng xử lý", "Lần từ màn hình đến hàm xử lý và dữ liệu liên quan."],
+    ["quote", "Giải thích đoạn mã", "Bôi đen vài dòng để hỏi Archie ngay trong trình xem mã."],
+    ["clock", "Lịch sử thay đổi", "Đọc commit và pull request khi dự án có dữ liệu GitHub."],
+    ["audit", "Rà soát mã", "Tìm hàm quá dài, phụ thuộc vòng và tệp có thể bị ảnh hưởng khi sửa."],
+    ["file", "Xuất báo cáo", "Chọn nội dung cần chia sẻ và tải báo cáo theo định dạng bạn muốn."],
+  ],
+  en: [
+    ["folder", "Project overview", "Find the purpose, technology stack and files to read first."],
+    ["graph", "Feature flow", "Trace a screen to the functions and data behind it."],
+    ["quote", "Code explanations", "Select a few lines and ask Archie in the code viewer."],
+    ["clock", "Change history", "Read commits and pull requests when GitHub history is available."],
+    ["audit", "Code review", "Spot long functions, circular imports and files a change could affect."],
+    ["file", "Report export", "Choose the sections to share and download your preferred format."],
+  ],
 };
 
 export default function AboutOverview() {
-  const { locale, t } = useI18n();
-  const copy = content[locale];
+  const { locale } = useI18n();
   return (
-    <section id="about" className="wrap resource-page home-about" aria-labelledby="about-heading">
-      <header className="resource-head">
-        <h2 id="about-heading">{t.introHeading}</h2>
-        <p>{t.aboutPurpose}</p>
-      </header>
-
-      <section aria-labelledby="about-features">
-        <h3 id="about-features" className="block-title">{copy.featuresTitle}</h3>
-        <CardGrid className="card-grid">
-          {copy.features.map(({ icon, title, body }) => (
-            <article key={title} className="info-card">
-              <Icon name={icon} size={20}/>
-              <h4>{title}</h4>
-              <p>{body}</p>
-            </article>
-          ))}
-        </CardGrid>
-      </section>
-
-
+    <section id="about" className="studio-index" aria-labelledby="about-heading">
+      <h2 id="about-heading">{locale === "vi" ? "Kết quả phân tích gồm những gì?" : "What’s in the analysis?"}</h2>
+      <div id="about-features">
+        {features[locale].map(([icon, title, body]) => (
+          <article key={title}>
+            <Icon name={icon} size={21}/>
+            <h3>{title}</h3>
+            <p>{body}</p>
+          </article>
+        ))}
+      </div>
     </section>
   );
 }

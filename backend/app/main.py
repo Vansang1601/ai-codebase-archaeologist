@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select, func, text
+from sqlalchemy import delete, select, func, inspect, or_, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from .hardening import CURRENT_SHARE_TOKEN, has_valid_share_token, repo_access, job_access, require_owned_repo, require_owned_job, allowed_llm_config, read_upload, safe_zip_path, check_archive
@@ -21,7 +21,7 @@ from .access_policy import PUBLIC_TENANT_ID
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import Repository, Snapshot, AnalysisJob, CodeFile, Symbol, Dependency, CommitChangeStat, CommitRecord, Finding, Chunk, ChatMessage, PullRequest, EvidenceNote
-from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest, EvidenceNoteCreate, AITaskRequest
+from .schemas import RepositoryCreate, SyncRequest, QuestionRequest, ImpactRequest, AnswerOut, EvidenceOut, CodeEditRequest, EvidenceNoteCreate, EvidenceNoteUpdate, AITaskRequest
 from .security import canonicalize_github_url, RepositoryUrlError
 from .rate_limit import check_daily_quota
 from .retrieval import retrieve, evidence_url, latest_snapshot, hash_vector
@@ -31,6 +31,7 @@ from .auth import get_current_user, get_current_user_optional, get_sse_user_opti
 from .auth_models import User, Tenant, TenantMember, AuthAccount, GitHubInstallation, AuthSession, AuthAuditLog  # ensure tables are registered
 from .auth_routes import router as auth_router
 from .chat_router import router as chat_router
+from .uploads import router as uploads_router
 
 settings = get_settings()
 
@@ -93,6 +94,19 @@ async def lifespan(app: FastAPI):
                 conn.execute(text(stmt))
             except Exception:
                 pass
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS commit_sha VARCHAR(64)"))
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS session_id VARCHAR(64)"))
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS title VARCHAR(120)"))
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS provenance VARCHAR(24)"))
+        else:
+            columns = {col["name"] for col in inspect(conn).get_columns("chat_messages")}
+            for name in ("commit_sha", "session_id","title","provenance"):
+                if name not in columns:
+                    conn.execute(text(f"ALTER TABLE chat_messages ADD COLUMN {name} VARCHAR(64)"))
+    with engine.begin() as conn:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_owner_revision_time ON chat_messages(user_id,project_id,commit_sha,created_at,id)"))
     if engine.dialect.name == "postgresql":
         migration = Path(__file__).resolve().parents[1] / "migrations" / "V006__repository_scope.sql"
         with engine.begin() as conn:
@@ -104,7 +118,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="AI Codebase Archaeologist API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json", title="AI Codebase Archaeologist API", version="0.2.0", lifespan=lifespan)
 
 cors_origins = list(set([
     "http://localhost:3000",
@@ -124,6 +138,11 @@ app.add_middleware(
 
 @app.middleware("http")
 async def _bind_share_token_middleware(request: Request, call_next):
+    if (settings.environment.lower()=="production" and request.method not in ("GET","HEAD","OPTIONS")
+            and request.cookies.get("session_token") and request.headers.get("origin")
+            and request.headers["origin"].rstrip("/") not in {settings.public_url.rstrip("/"), *settings.cors_origin_list}):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail":"Untrusted origin"}, status_code=403)
     tok = (request.headers.get("x-share-token") or request.query_params.get("share") or "").strip()
     token_reset = CURRENT_SHARE_TOKEN.set(tok)
     try:
@@ -134,13 +153,56 @@ async def _bind_share_token_middleware(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(uploads_router)
 from .research_router import router as research_router
-app.include_router(research_router)
+def require_research_access(request: Request,user: Optional[User]=Depends(get_current_user_optional)):
+    if request.url.path.startswith("/api/research/deep-audit/"):
+        return user  # Handler validates repository access, including share tokens.
+    if not user:
+        raise HTTPException(401,"Sign in required")
+    if settings.environment.lower() == "production":
+        import os
+        admins = {x.strip() for x in os.getenv("LLM_CONFIG_ADMIN_IDS","").split(",") if x.strip()}
+        if user.id not in admins:
+            raise HTTPException(403,"Restricted")
+    return user
+
+
+app.include_router(research_router, dependencies=[Depends(require_research_access)])
+
+
+@app.api_route("/api/sample",methods=["GET","HEAD"])
+def sample_archive():
+    import os
+    from fastapi.responses import FileResponse
+    path = Path(os.getenv("SAMPLE_ARCHIVE", ""))
+    if path.suffix.lower() != ".zip" or not path.is_file():
+        raise HTTPException(404, "Sample not configured")
+    return FileResponse(path, media_type="application/zip", filename="Lop-hoc.zip")
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/health/ready")
+def readiness():
+    from fastapi.responses import JSONResponse
+    try:
+        with engine.connect() as db:
+            db.execute(text("SELECT 1"))
+            worker = None
+            if engine.dialect.name=="sqlite" and engine.url.database and engine.url.database!=":memory:":
+                import time
+                marker=Path(engine.url.database+".heartbeat")
+                worker = marker.is_file() and time.time()-marker.stat().st_mtime < 35
+            if engine.dialect.name == "postgresql":
+                worker = bool(db.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND classid=0 AND objid=13022543 AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))")))
+    except Exception:
+        return JSONResponse({"database": False}, status_code=503)
+    return JSONResponse({"database": True, "worker": worker, "model": llm_health()["available"]},
+                        status_code=503 if worker is False else 200)
 
 
 @app.get("/api/llm/status")
@@ -150,14 +212,27 @@ def llm_status():
 
 @app.get("/api/llm/health")
 def llm_health():
-    status = get_llm_status()
+    status = get_llm_status("chat")
     from .llm import get_llm_client
     from .llm.openai_compatible import OpenAICompatibleClient
-    client = get_llm_client()
+    client = get_llm_client(task="chat")
     if isinstance(client, OpenAICompatibleClient):
         hc = client.health_check(timeout=3.0)
-        return {**status, "available": hc["reachable"], **hc}
+        return {**status, "available": hc["reachable"] and hc["model_available"], **hc}
     return {**status, "available": False, "reachable": False, "models": [], "model_available": False}
+
+
+@app.get("/api/llm/profiles")
+def list_llm_profiles(user: User = Depends(get_current_user)):
+    return {
+        "profiles": [
+            {"id": key, "label": profile.label, "model": profile.model, "local": profile.local,
+             "allows_source": profile.local or profile.allow_source_data,
+             "tasks": [task for task, name in settings.llm_task_profiles.items() if name == key]}
+            for key, profile in settings.llm_profiles.items()
+        ],
+        "default_model": get_llm_status().get("model"),
+    }
 
 
 @app.post("/api/llm/config")
@@ -418,6 +493,7 @@ def resume_repository(repo_id: str, db: Session = Depends(get_db), user: Optiona
 
 def _queue_repo_sync(db: Session, repo: Repository, requested_ref: str | None = None) -> AnalysisJob:
     """Return an active queued/running job or enqueue a new analysis job for the repository."""
+    db.scalar(select(Repository.id).where(Repository.id == repo.id).with_for_update())
     active = db.scalar(
         select(AnalysisJob).where(
             AnalysisJob.repository_id == repo.id,
@@ -447,15 +523,22 @@ async def upload_zip_repository(
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_current_user_optional),
 ):
+    if user is None:
+        raise HTTPException(401, "Sign in before uploading a ZIP archive")
+    raw_bytes = await read_upload(request)
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(_index_legacy_archive, raw_bytes, request, db, user)
+
+
+def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user: User):
+    """Compatibility endpoint for existing API clients; browser uploads use background jobs."""
     import io
     import re as _re
     import urllib.parse
     import uuid
     import zipfile
 
-    if user is None:
-        raise HTTPException(401, "Sign in before uploading a ZIP archive")
-    raw_bytes = await read_upload(request)
     raw_name = request.headers.get("x-filename", "uploaded-project.zip")
     filename = urllib.parse.unquote(raw_name)
     raw_project_name = urllib.parse.unquote(request.headers.get("x-project-name", "")).strip()
@@ -754,7 +837,7 @@ async def upload_zip_repository(
                 snapshot_id=snapshot.id,
                 source_path=src[:1000],
                 target_path=tgt[:1000],
-                kind="api_call",
+                kind=edge["kind"],
                 evidence_type="static",
                 confidence=0.9,
             ))
@@ -817,10 +900,12 @@ async def cancel_job(
     user: Optional[User] = Depends(get_current_user_optional),
 ):
     """Dừng phân tích (mode='keep': giữ kết quả đã có; mode='abort': hủy toàn bộ)."""
-    job = db.get(AnalysisJob, job_id)
+    job = db.scalar(select(AnalysisJob).where(AnalysisJob.id == job_id).with_for_update())
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     require_owned_job(job, user)
+    if job.status not in ("queued", "running"):
+        return _job_dict(job, db)
     body = {}
     try:
         body = await request.json()
@@ -929,6 +1014,27 @@ def get_files(repo_id: str, limit: int = Query(default=200, ge=1, le=1000), offs
     } for f in rows]
 
 
+@app.get("/api/repos/{repo_id}/search")
+def search_snapshot(repo_id: str, q:str=Query(min_length=2,max_length=160), commit_sha:str=Query(min_length=1),
+                    db:Session=Depends(get_db),user:Optional[User]=Depends(get_current_user_optional)):
+    repo=db.get(Repository,repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(404,"Repository not found")
+    repo_access(repo,user)
+    snap=_read_snapshot(db,repo_id,commit_sha)
+    query=select(CodeFile.path,CodeFile.content).where(CodeFile.snapshot_id==snap.id,
+        CodeFile.content.icontains(q,autoescape=True)).order_by(CodeFile.path).execution_options(yield_per=20)
+    results=[]
+    term=q.casefold()
+    for path,source in db.execute(query):
+        for i,line in enumerate(source.splitlines(),1):
+            if term in line.casefold():
+                results.append({"path":path,"line_start":i,"line_end":i,"commit_sha":snap.commit_sha})
+                if len(results)==101:
+                    return {"hits":results[:100],"more":True}
+    return {"hits":results,"more":False}
+
+
 @app.get("/api/repos/{repo_id}/file")
 def get_file(repo_id: str, path: str = Query(min_length=1, max_length=1000), commit_sha: str | None = None, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
     repo = db.get(Repository, repo_id)
@@ -953,6 +1059,8 @@ def get_file(repo_id: str, path: str = Query(min_length=1, max_length=1000), com
 def repo_summary(
     repo_id: str,
     lang: str = Query(default="vi"),
+    enrich: bool = Query(default=False),
+    commit_sha: str | None = None,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -960,8 +1068,20 @@ def repo_summary(
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snapshot = _read_snapshot(db, repo_id, None)
+    snapshot = _read_snapshot(db, repo_id, commit_sha)
 
+    return snapshot_summary(db, repo, snapshot, lang, enrich)
+
+
+def snapshot_summary(db, repo, snapshot, lang="vi", enrich=False):
+    repo_id = repo.id
+    if not enrich and snapshot.summary_json:
+        try:
+            cached = json.loads(snapshot.summary_json)
+            if cached.get("schema_version") == 5 and cached.get("lang") == lang:
+                return cached
+        except (ValueError, AttributeError):
+            pass
     files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all())
     lang_counts: dict[str, int] = {}
     dir_counts: dict[str, int] = {}
@@ -985,10 +1105,22 @@ def repo_summary(
         if name not in tech_categories[cat]:
             tech_categories[cat].append(name)
 
+    from .architecture_layers import (
+        TECH_DISPLAY_LANGS,
+        classify_architecture_layers,
+        display_language,
+        infer_file_language,
+    )
     for f in files:
-        l = (f.language or "other").strip()
+        l = infer_file_language(f.path, f.language)
         if l and l != "unknown":
             lang_counts[l] = lang_counts.get(l, 0) + 1
+        if l in ("css", "scss", "sass", "less"):
+            _add_cat("frontend", display_language(l))
+        elif l in ("html", "vue", "svelte", "astro", "razor", "jsp", "aspnet", "blade"):
+            _add_cat("frontend", display_language(l))
+        elif l == "php" and ("/views/" in f"/{f.path.lower()}" or "<html" in (f.content or "")[:1500].lower()):
+            _add_cat("frontend", "HTML")
         parts = f.path.split("/")
         if len(parts) > 1:
             dir_counts[parts[0]] = dir_counts.get(parts[0], 0) + 1
@@ -997,7 +1129,7 @@ def repo_summary(
             readme_text = (f.content or "")[:1500]
             readme_path = f.path
         if lower.endswith((
-            "package.json", "requirements.txt", "pyproject.toml", "dockerfile",
+            "package.json", "composer.json", "gemfile", "requirements.txt", "pyproject.toml", "dockerfile",
             "docker-compose.yml", "go.mod", "cargo.toml", "pubspec.yaml", "androidmanifest.xml",
             "pom.xml", "build.gradle", "appsettings.json", "web.xml", ".csproj", ".sln",
         )):
@@ -1017,7 +1149,12 @@ def repo_summary(
                 ("svelte", "Svelte", "frontend"),
                 ("vite", "Vite", "frontend"),
                 ("tailwind", "Tailwind CSS", "frontend"),
+                ("bootstrap", "Bootstrap", "frontend"),
                 ("typescript", "TypeScript", "frontend"),
+                ("laravel", "Laravel", "backend"),
+                ("symfony", "Symfony", "backend"),
+                ("codeigniter", "CodeIgniter", "backend"),
+                ("wordpress", "WordPress", "backend"),
                 ("fastapi", "FastAPI", "backend"),
                 ("django", "Django", "backend"),
                 ("flask", "Flask", "backend"),
@@ -1036,12 +1173,14 @@ def repo_summary(
                 ("mongoose", "Mongoose", "database"),
                 ("postgres", "PostgreSQL", "database"),
                 ("mysql", "MySQL", "database"),
+                ("mariadb", "MariaDB", "database"),
                 ("sqlserver", "SQL Server", "database"),
                 ("sqlite", "SQLite", "database"),
                 ("redis", "Redis", "database"),
                 ("pytest", "Pytest", "devops_testing"),
                 ("jest", "Jest", "devops_testing"),
                 ("vitest", "Vitest", "devops_testing"),
+                ("phpunit", "PHPUnit", "devops_testing"),
                 ("docker", "Docker", "devops_testing"),
             ):
                 if _re_kw.search(rf'(?:^|[^a-z0-9]){_re_kw.escape(kw)}(?:[^a-z0-9]|$)', content_low):
@@ -1049,11 +1188,25 @@ def repo_summary(
             if lower.endswith("pom.xml"):
                 _add_cat("devops_testing", "Maven")
                 _add_cat("backend", "Java")
+            elif lower.endswith("composer.json"):
+                _add_cat("backend", "PHP")
             elif lower.endswith(".csproj"):
                 _add_cat("backend", "C# / .NET")
                 if "razor" in content_low or "mvc" in content_low or "web" in content_low:
                     _add_cat("backend", "ASP.NET Core")
-        if lower.endswith(".jsp"):
+        if lower.endswith(".php"):
+            _add_cat("backend", "PHP")
+            c_low = (f.content or "").lower()
+            if "mysqli" in c_low or "mysql:" in c_low or "pdo(" in c_low:
+                _add_cat("database", "MySQL / PDO")
+            if "bootstrap" in c_low:
+                _add_cat("frontend", "Bootstrap")
+            if lower.endswith(".blade.php"):
+                _add_cat("backend", "Laravel")
+                _add_cat("frontend", "Blade")
+            elif "<html" in c_low or "<form" in c_low or "/views/" in f"/{lower}" or "/pages/" in f"/{lower}":
+                _add_cat("frontend", "HTML/PHP Views")
+        elif lower.endswith(".jsp"):
             _add_cat("frontend", "JSP")
             _add_cat("backend", "Java")
         elif lower.endswith((".cshtml", ".razor")):
@@ -1061,6 +1214,12 @@ def repo_summary(
             _add_cat("backend", "ASP.NET Core")
         elif lower.endswith(".cs"):
             _add_cat("backend", "C#")
+        elif lower.endswith(".sql"):
+            c_low = (f.content or "").lower()
+            if "auto_increment" in c_low or "engine=innodb" in c_low or "mysql" in c_low:
+                _add_cat("database", "MySQL")
+            elif "serial primary key" in c_low or "jsonb" in c_low:
+                _add_cat("database", "PostgreSQL")
 
             if lower.endswith("package.json"):
                 try:
@@ -1086,22 +1245,16 @@ def repo_summary(
                         package_deps.append(ln)
 
     total_lang_files = sum(v for k, v in lang_counts.items() if k.lower() != "text") or sum(lang_counts.values()) or 1
-    lang_display = {
-        "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript",
-        "html": "HTML", "css": "CSS", "sql": "SQL", "markdown": "Markdown",
-        "json": "JSON", "yaml": "YAML", "go": "Go", "rust": "Rust", "java": "Java",
-        "vue": "Vue", "dart": "Dart", "kotlin": "Kotlin", "swift": "Swift", "shell": "Shell",
-    }
     filtered_langs = [(k, v) for k, v in lang_counts.items() if k.lower() != "text"] or list(lang_counts.items())
-    top_langs = sorted(filtered_langs, key=lambda x: x[1], reverse=True)[:6]
+    top_langs = sorted(filtered_langs, key=lambda x: x[1], reverse=True)[:12]
     languages_out = [
-        {"name": lang_display.get(k.lower(), k.capitalize()), "files": v, "percent": round((v * 100.0) / total_lang_files, 1)}
+        {"name": display_language(k), "files": v, "percent": round((v * 100.0) / total_lang_files, 1)}
         for k, v in top_langs
     ]
     tech_lower_seen = {t.lower() for t in tech_stack}
-    for l_name, _ in top_langs[:3]:
-        disp = lang_display.get(l_name.lower(), l_name.capitalize())
-        if l_name.lower() in ("python", "typescript", "javascript", "go", "rust", "java", "sql", "dart", "kotlin", "swift"):
+    for l_name, _ in top_langs[:6]:
+        disp = display_language(l_name)
+        if l_name.lower() in TECH_DISPLAY_LANGS:
             if disp.lower() not in tech_lower_seen:
                 tech_stack.add(disp)
                 tech_lower_seen.add(disp.lower())
@@ -1142,6 +1295,22 @@ def repo_summary(
             if ep not in api_endpoints:
                 api_endpoints.append(ep)
             detected_features.append(f"API {ep}")
+        if f.path.lower().endswith(".php"):
+            for m in _re.finditer(r"Route::(get|post|put|patch|delete|any)\(\s*['\"]([^'\"]+)['\"]", content, _re.I):
+                ep = f"{m.group(1).upper()} {m.group(2)}"
+                if ep not in api_endpoints:
+                    api_endpoints.append(ep)
+                detected_features.append(f"Route {ep}")
+            p_low_php = f.path.lower()
+            base_php = p_low_php.rsplit("/", 1)[-1]
+            if not base_php.startswith("_") and ("controller" in p_low_php or "/api/" in f"/{p_low_php}" or "/admin/" in f"/{p_low_php}" or "/auth/" in f"/{p_low_php}"):
+                route_php = "/" + p_low_php
+                ep = f"PHP {route_php}"
+                if ep not in api_endpoints:
+                    api_endpoints.append(ep)
+            if not base_php.startswith("_") and ("<html" in content.lower() or "<form" in content.lower() or "/views/" in f"/{p_low_php}" or "/pages/" in f"/{p_low_php}" or base_php in ("index.php", "login.php", "register.php", "checkout.php", "cart.php", "product.php")):
+                has_html_pages = True
+                ui_pages.append({"route": "/" + f.path, "file_path": f.path})
         if f.path.endswith(("page.tsx", "page.jsx", "page.ts", "page.js")):
             route = "/" + _re.sub(r"^(?:frontend/)?(?:src/)?app/", "", f.path)
             route = _re.sub(r"/?page\.(tsx|jsx|ts|js)$", "", route) or "/"
@@ -1167,9 +1336,9 @@ def repo_summary(
             "code_intel",
             ("archaeologist", "codefile", "qlora", "chunking", "security_audit", "erd_extractor"),
             "Phân tích & Khảo cổ Mã nguồn AI" if lang != "en" else "AI Codebase Intelligence",
-            "Quét kho GitHub/ZIP/thư mục, bóc tách AST, dựng đồ thị phụ thuộc, kiểm định bảo mật và hỏi đáp AI có dẫn chứng."
+            "Quét kho GitHub và tệp ZIP/RAR, bóc tách AST, dựng đồ thị phụ thuộc, kiểm định bảo mật và hỏi đáp AI có dẫn chứng."
             if lang != "en"
-            else "Scans repos/ZIPs/folders, parses AST, maps dependencies, audits security, and runs cited AI Q&A.",
+            else "Scans GitHub repositories and ZIP/RAR archives, parses AST, maps dependencies, audits security, and runs cited AI Q&A.",
             2,
         ),
         (
@@ -1209,8 +1378,17 @@ def repo_summary(
             2,
         ),
         (
+            "language_learning",
+            ("korean", "hangul", "haneul", "topik", "vocab", "vocabulary", "flashcard", "grammar", "pronunciation", "listening", "speaking", "kanji", "jlpt", "ielts", "toeic", "dictionary", "word", "alphabet"),
+            "Học Ngoại ngữ, Từ vựng & Ngữ pháp" if lang != "en" else "Language Learning, Vocabulary & Grammar",
+            "Cung cấp bài học từ vựng, ngữ pháp, luyện nghe/phát âm, flashcard và bài luyện tập ngoại ngữ."
+            if lang != "en"
+            else "Provides vocabulary lessons, grammar guides, flashcards, pronunciation/listening practice, and drills.",
+            2,
+        ),
+        (
             "education",
-            ("course", "lesson", "student", "quiz", "enrollment", "classroom", "assignment", "grade"),
+            ("course", "lesson", "student", "quiz", "enrollment", "classroom", "assignment", "grade", "exam", "exercise"),
             "Khóa học, Bài giảng & Học viên" if lang != "en" else "Courses, Lessons & Learning",
             "Quản lý khóa học, bài giảng, học viên đăng ký và chấm điểm bài kiểm tra."
             if lang != "en"
@@ -1331,12 +1509,22 @@ def repo_summary(
                 "files": matched[:12],
                 "count": len(matched),
             })
+    if domain_capabilities:
+        from .feature_detail import enrich_capabilities
+        domain_capabilities = enrich_capabilities(
+            domain_capabilities,
+            {f.path: f.content or "" for f in files},
+            {f.path: f.language or "text" for f in files},
+            vi=(lang != "en"),
+        )
     if not detected_features and symbol_names:
         detected_features = [f"Module / hàm `{name}`" for name in symbol_names[:8]]
     detected_features = list(dict.fromkeys(detected_features))[:16]
 
     # Classify whether this is Web, Mobile App, Desktop App, Backend API, or Library/CLI
     is_vi = lang != "en"
+    web_cap_ids = {"commerce", "language_learning", "education", "library", "repair_warranty", "healthcare", "booking", "cms_blog", "auth", "admin_report", "todo_task"}
+    has_web_caps = any(c["id"] in web_cap_ids for c in domain_capabilities)
     if tech_categories["mobile_desktop"]:
         if any(x in tech_categories["mobile_desktop"] for x in ("Flutter", "React Native", "Expo")):
             app_kind = "mobile"
@@ -1345,15 +1533,15 @@ def repo_summary(
             app_kind = "desktop"
             app_kind_label = "Ứng dụng Desktop" if is_vi else "Desktop Application"
     elif ui_pages or has_html_pages or tech_categories["frontend"]:
-        if api_endpoints or tech_categories["backend"]:
+        if api_endpoints or tech_categories["backend"] or has_web_caps:
             app_kind = "web_fullstack"
             app_kind_label = "Ứng dụng Web" if is_vi else "Web Application"
         else:
             app_kind = "web_frontend"
             app_kind_label = "Ứng dụng Web Giao diện" if is_vi else "Web Frontend"
-    elif api_endpoints or tech_categories["backend"]:
-        app_kind = "backend_api"
-        app_kind_label = "Dịch vụ Backend API" if is_vi else "Backend API Service"
+    elif api_endpoints or tech_categories["backend"] or has_web_caps:
+        app_kind = "web_fullstack" if has_web_caps else "backend_api"
+        app_kind_label = ("Ứng dụng Web" if is_vi else "Web Application") if has_web_caps else ("Dịch vụ Backend API" if is_vi else "Backend API Service")
     else:
         app_kind = "library"
         app_kind_label = "Thư viện / Công cụ CLI" if is_vi else "Library / CLI Tool"
@@ -1401,13 +1589,41 @@ def repo_summary(
         readme_lead = readme_lead[: readme_lead.rfind(".") + 1]
     readme_lead = _re.sub(r"\s+\d+\.$", "", readme_lead).strip()
 
-    # Build specific, concrete domain summary from real code signals (works even with NO README!)
+    # Extract concrete entity/model names from model/schema files, PHP/ORM classes, and SQL CREATE TABLE BEFORE domain matching
+    entity_names: list[str] = []
+    view_titles: list[str] = []
+    for f in files:
+        fl = f.path.lower()
+        if any(k in fl for k in ("model", "schema", "entity", "prisma")):
+            for m in _re.finditer(r"^\s*(?:public\s+|internal\s+|final\s+|abstract\s+)?(?:class|model)\s+([A-Z][A-Za-z0-9_]{2,30})\b", f.content or "", _re.M):
+                ename = m.group(1)
+                if ename not in ("Base", "BaseModel", "Config", "Meta", "Program", "Startup", "Model", "Controller") and ename not in entity_names:
+                    entity_names.append(ename)
+        if fl.endswith(".sql"):
+            for m in _re.finditer(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?[\[\]`\"]?([A-Za-z_][A-Za-z0-9_]*)[\[\]`\"]?", f.content or "", _re.I):
+                tname = m.group(1)
+                if tname and tname not in entity_names:
+                    entity_names.append(tname)
+        if fl.endswith((".html", ".htm", ".php", ".cshtml", ".jsp", ".jsx", ".tsx")) and len(view_titles) < 12 and not is_example_path(f.path):
+            m_t = _re.search(r"<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>", f.content or "", _re.I | _re.S)
+            if m_t:
+                cleaned_t = " ".join(_re.sub(r"<[^>]+>|\{\{[^}]*\}\}|<\?[\s\S]*?\?>", " ", m_t.group(1)).split()).strip()
+                if 3 <= len(cleaned_t) <= 80 and cleaned_t not in view_titles:
+                    view_titles.append(cleaned_t)
+
+    # Build specific, concrete domain summary from ALL real code signals (works even with NO README & any language!)
+    path_corpus = " ".join(
+        f.path.lower() for f in files[:220]
+        if not is_example_path(f.path) and not f.path.lower().endswith((".md", ".txt", ".lock", ".json"))
+    )
     domain_corpus = " ".join([
-        repo.name.lower(),
         (repo.display_name or "").lower(),
-        " ".join(f.path.lower() for f in files[:160]),
-        " ".join(ep.lower() for ep in api_endpoints[:40]),
-        " ".join(s.name.lower() for s in symbols[:40]),
+        (repo.name or "").lower(),
+        path_corpus,
+        " ".join(e.lower() for e in entity_names[:30]),
+        " ".join(ep.lower() for ep in api_endpoints[:50]),
+        " ".join(s.name.lower() for s in symbols[:60]),
+        " ".join(t.lower() for t in view_titles[:12]),
     ])
     domain_profiles = [
         (
@@ -1416,6 +1632,13 @@ def repo_summary(
             "AI codebase intelligence platform for analyzing repositories, mapping features, auditing security, and running cited AI Q&A",
             "Nền tảng Phân tích Mã nguồn",
             "Codebase Intelligence Platform",
+        ),
+        (
+            ("korean", "hangul", "haneul", "topik", "vocab", "vocabulary", "flashcard", "grammar", "pronunciation", "listening", "speaking", "tiếng hàn", "từ vựng", "ngữ pháp"),
+            "ứng dụng học ngoại ngữ (tiếng Hàn / từ vựng & ngữ pháp), hỗ trợ học bài giảng, luyện từ vựng, flashcard, ngữ pháp và làm bài tập kiểm tra",
+            "language learning platform for studying vocabulary, grammar, flashcards, listening/speaking drills, and quizzes",
+            "Nền tảng Học Ngoại ngữ",
+            "Language Learning Platform",
         ),
         (
             ("repair", "quotation", "stockmovement", "printinvoice", "warranty", "technician"),
@@ -1439,14 +1662,14 @@ def repo_summary(
             "Library Management System",
         ),
         (
-            ("product", "cart", "checkout", "ecommerce", "storefront", "payment", "add_to_cart"),
-            "website thương mại điện tử (mua bán sản phẩm), hỗ trợ duyệt danh mục hàng hóa, thêm vào giỏ hàng, đặt đơn và thanh toán trực tuyến",
-            "e-commerce web application for browsing product catalogs, managing shopping carts, placing orders, and payments",
+            ("product", "cart", "checkout", "order", "category", "banner", "review", "ecommerce", "storefront", "payment", "add_to_cart", "coupon", "voucher", "shop"),
+            "website thương mại điện tử (bán hàng trực tuyến), hỗ trợ duyệt danh mục sản phẩm, quản lý giỏ hàng, đặt đơn, đánh giá sản phẩm và trang quản trị cửa hàng",
+            "e-commerce web application for browsing product catalogs, managing shopping carts, placing orders, reviews, and store administration",
             "Website Thương mại Điện tử",
             "E-Commerce Storefront",
         ),
         (
-            ("course", "lesson", "student", "quiz", "enrollment", "classroom"),
+            ("course", "lesson", "student", "quiz", "enrollment", "classroom", "exam", "exercise"),
             "hệ thống học trực tuyến (LMS), cho phép quản lý khóa học, bài giảng, học viên đăng ký và làm bài kiểm tra",
             "online learning management system (LMS) for managing courses, lessons, student enrollments, and quizzes",
             "Hệ thống Học trực tuyến (LMS)",
@@ -1499,20 +1722,26 @@ def repo_summary(
             matched_domain_en = desc_en
             app_kind_label = badge_vi if is_vi else badge_en
 
-    # Extract concrete entity/model names from model/schema files and SQL CREATE TABLE for specificity
-    entity_names: list[str] = []
-    for f in files:
-        fl = f.path.lower()
-        if any(k in fl for k in ("model", "schema", "entity", "prisma")):
-            for m in _re.finditer(r"^\s*(?:public\s+|internal\s+)?(?:class|model)\s+([A-Z][A-Za-z0-9_]{2,30})\b", f.content or "", _re.M):
-                ename = m.group(1)
-                if ename not in ("Base", "BaseModel", "Config", "Meta", "Program", "Startup") and ename not in entity_names:
-                    entity_names.append(ename)
-        if fl.endswith(".sql"):
-            for m in _re.finditer(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?[\[\]`\"]?([A-Za-z_][A-Za-z0-9_]*)[\[\]`\"]?", f.content or "", _re.I):
-                tname = m.group(1)
-                if tname and tname not in entity_names:
-                    entity_names.append(tname)
+    # Secondary domain alignment from detected business capabilities when keyword score tied/missed
+    if not matched_domain_vi and domain_capabilities:
+        cap_fallback_map = {
+            "commerce": ("website thương mại điện tử & bán hàng trực tuyến", "e-commerce web application", "Website Thương mại Điện tử", "E-Commerce Storefront"),
+            "language_learning": ("ứng dụng học ngoại ngữ, từ vựng và ngữ pháp", "language learning web application", "Nền tảng Học Ngoại ngữ", "Language Learning Platform"),
+            "education": ("hệ thống học trực tuyến & quản lý khóa học", "online learning management system", "Hệ thống Học trực tuyến (LMS)", "Learning Management System"),
+            "library": ("hệ thống quản lý thư viện & mượn/trả sách", "library management system", "Hệ thống Quản lý Thư viện", "Library Management System"),
+            "repair_warranty": ("hệ thống quản lý sửa chữa, bảo hành và kho linh kiện", "repair and inventory management system", "Hệ thống Quản lý Sửa chữa & Kho", "Repair & Inventory System"),
+            "healthcare": ("hệ thống quản lý phòng khám & lịch hẹn", "healthcare and clinic system", "Hệ thống Quản lý Phòng khám", "Healthcare & Clinic System"),
+            "booking": ("hệ thống đặt lịch & đặt chỗ trực tuyến", "booking and reservation system", "Hệ thống Đặt lịch & Đặt chỗ", "Booking & Reservation System"),
+            "cms_blog": ("website tin tức & quản trị nội dung (CMS)", "blog and content management system", "Website Tin tức & Blog (CMS)", "Blog & Content Management"),
+        }
+        for cap in domain_capabilities:
+            if cap["id"] in cap_fallback_map:
+                d_vi, d_en, b_vi, b_en = cap_fallback_map[cap["id"]]
+                matched_domain_vi = d_vi
+                matched_domain_en = d_en
+                app_kind_label = b_vi if is_vi else b_en
+                break
+
     entity_note_vi = f" Dữ liệu chính quản lý gồm: {', '.join(entity_names[:6])}." if entity_names else ""
     entity_note_en = f" Primary managed entities: {', '.join(entity_names[:6])}." if entity_names else ""
 
@@ -1743,8 +1972,8 @@ def repo_summary(
     from .llm.registry import get_llm_status as _get_llm_status, get_llm_client as _get_llm_client
     from .llm.mock import MockLLMClient as _MockLLMClient
 
-    _llm_st = _get_llm_status()
-    _llm_client = _get_llm_client()
+    _llm_st = _get_llm_status("overview")
+    _llm_client = _get_llm_client(task="overview")
     _cur_model = _llm_st.get("model") or "none"
     file_by_path = {f.path: f for f in files}
     _cache_key = (snapshot.id, lang, _cur_model)
@@ -1774,7 +2003,7 @@ def repo_summary(
             pass
     if _cache_key in _summary_cache:
         ai_text, ai_used, ai_badge, ai_summary, ai_features = _summary_cache[_cache_key]
-    elif not isinstance(_llm_client, _MockLLMClient):
+    elif enrich and not isinstance(_llm_client, _MockLLMClient):
         subsystems_str = ", ".join(
             f"{d['name']}/ ({d['files']} files)" for d in directory_roles[:6]
         )
@@ -1897,7 +2126,13 @@ def repo_summary(
         except Exception:
             ai_used = False
 
-    # Apply AI-synthesized overview, badge, and verified features whenever static heuristics are missing/generic!
+    # Bounded evidence from declared routes takes priority over generic domain keywords.
+    from .static_features import summarize_read_routes
+    read_profile = summarize_read_routes(
+        ((f.path, f.content or "") for f in files if not is_example_path(f.path)), vi=is_vi,
+    )
+
+    # Apply the AI overview when the static evidence is generic.
     if ai_used and ai_summary:
         if not readme_lead or (is_vi and readme_original) or not matched_domain_vi:
             what_it_does = ai_summary
@@ -1913,6 +2148,22 @@ def repo_summary(
             if af["title"].lower() not in existing_titles:
                 domain_capabilities.append(af)
                 existing_titles.add(af["title"].lower())
+
+    has_write_web_signal = any(
+        (not is_example_path(f.path))
+        and any(tok in (f.content or "").lower() for tok in ("method='post'", 'method="post"', "$_post", "insert into ", "update ", "delete from "))
+        and not f.path.lower().endswith(".sql")
+        for f in files
+    )
+    if read_profile and not has_write_web_signal:
+        what_it_does, read_capabilities, purpose_source = read_profile
+        domain_capabilities = read_capabilities
+        if not matched_domain_vi:
+            app_kind_label = "Ứng dụng Web" if is_vi and read_capabilities else (
+                "Web Application" if read_capabilities else ("Dịch vụ API" if is_vi else "API Service")
+            )
+        ai_text = ""
+        ai_used = False
 
     if not ai_text:
         lang_str = ", ".join(f"{lg['name']} ({lg['percent']}%)" for lg in languages_out[:4]) or "—"
@@ -1946,9 +2197,10 @@ def repo_summary(
     total_files_est = max(snapshot.file_count, (latest_job_row.files_total or snapshot.file_count) if latest_job_row else snapshot.file_count)
 
     findings_rows = list(db.scalars(select(Finding).where(Finding.snapshot_id == snapshot.id).limit(50)).all())
-    fe_files = [f for f in files if any(x in f.path.lower() for x in ("frontend/", "app/", "pages/", "components/", ".tsx", ".jsx", ".vue", ".html"))]
-    api_files = [f for f in files if any(x in (f.content or "") for x in ("@app.", "@router.", "router.", "fetch(", "/api/"))]
-    db_files = [f for f in files if any(x in f.path.lower() for x in ("model", "schema", "migration", ".sql", "prisma", "database"))]
+    architecture_layers, layer_groups = classify_architecture_layers(files, tech_stack, is_vi=is_vi, max_samples=6)
+    fe_files = layer_groups["frontend"]
+    api_files = layer_groups["backend"]
+    db_files = layer_groups["database"]
     sec_files = [f for f in files if any(x in f.path.lower() for x in ("auth", "security", "test", ".env", "config"))]
 
     def _pillar(pid: str, title: str, subset: list[CodeFile], extracted: int, ev_list: list[dict]):
@@ -1982,32 +2234,27 @@ def repo_summary(
         _pillar("security_debt", "4. Bảo mật & Nợ kỹ thuật" if is_vi else "4. Security & Tech Debt", sec_files, len(findings_rows), sec_highlights),
     ]
 
-    # Sơ đồ kiến trúc 4 lớp
-    ext_services = [t for t in tech_stack if t in ("PostgreSQL", "Redis", "Docker", "MySQL")]
-    architecture_layers = [
-        {"id": "frontend", "label": "Frontend UI", "count": len(fe_files), "samples": [f.path for f in fe_files[:3]]},
-        {"id": "backend", "label": "Backend & API", "count": len(api_files), "samples": [f.path for f in api_files[:3]]},
-        {"id": "database", "label": "Database & ORM", "count": len(db_files), "samples": [f.path for f in db_files[:3]]},
-        {"id": "external", "label": "Dịch vụ & Hạ tầng", "count": len(ext_services), "samples": ext_services[:4] or ["chưa xác định"]},
-    ]
+    # Sơ đồ kiến trúc 4 lớp đã được phân tách chính xác bằng classify_architecture_layers ở trên
 
-    # Lưới thẻ chức năng chính có bằng chứng
+    # Lưới thẻ chức năng chính có bằng chứng (ưu tiên không sinh thẻ endpoint rỗng khi đã có phân tích chức năng chi tiết)
     feature_cards = []
-    for pg in ui_pages[:3]:
+    for cap in domain_capabilities[:6]:
+        acts = cap.get("actions") or []
+        first_act = acts[0] if acts else None
         feature_cards.append({
-            "title": f"Giao diện {pg['route']}",
-            "desc": f"Xử lý hiển thị & tương tác người dùng tại route {pg['route']}.",
-            "path": pg["file_path"],
-            "line": 1,
-        })
-    for ep in api_endpoints[:3]:
-        feature_cards.append({
-            "title": f"Endpoint {ep}",
-            "desc": f"Cung cấp dịch vụ xử lý dữ liệu qua {ep}.",
-            "path": api_files[0].path if api_files else "chưa xác định",
-            "line": 1,
+            "title": cap["title"],
+            "desc": cap["desc"],
+            "path": (first_act["path"] if first_act else (cap["files"][0] if cap.get("files") else "chưa xác định")),
+            "line": (first_act.get("line", 1) if first_act else 1),
         })
     if not feature_cards:
+        for pg in ui_pages[:3]:
+            feature_cards.append({
+                "title": f"Giao diện {pg['route']}",
+                "desc": f"Xử lý hiển thị & tương tác người dùng tại route {pg['route']}.",
+                "path": pg["file_path"],
+                "line": 1,
+            })
         for s in symbols[:4]:
             p_path = s.qualified_name.split(":")[0] if ":" in s.qualified_name else "chưa xác định"
             feature_cards.append({
@@ -2039,7 +2286,7 @@ def repo_summary(
     project_profile = {
         "topic": app_kind_label,
         "purpose": what_it_does,
-        "audience": "Kỹ sư phần mềm, người tiếp nhận dự án & nhóm phát triển" if is_vi else "Software engineers & onboarding developers",
+        "audience": "Chưa xác minh vai trò người dùng trong mã đã đọc" if is_vi else "User roles were not verified in the indexed source",
         "problem_solved": f"Tổ chức và vận hành hệ thống {repo.name} với {snapshot.file_count} tệp, {len(api_endpoints)} API và {len(ui_pages)} màn hình." if is_vi else f"Powers {repo.name} across {snapshot.file_count} files.",
     }
 
@@ -2073,6 +2320,7 @@ def repo_summary(
         "code_insights": code_insights,
     }
     try:
+        summary_payload.update(schema_version=5, lang=lang)
         snapshot.summary_json = json.dumps(summary_payload, ensure_ascii=False)
         db.commit()
     except Exception:
@@ -2312,7 +2560,7 @@ async def export_edited_zip(
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snapshot = _read_snapshot(db, repo_id, None)
+    snapshot = _read_snapshot(db, repo_id, request.query_params.get("commit_sha"))
 
     body = {}
     try:
@@ -2326,8 +2574,16 @@ async def export_edited_zip(
             if isinstance(k, str) and isinstance(v, str):
                 edits[k] = v
 
-    files = list(db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all())
-    buf = io.BytesIO()
+    import tempfile
+    from pathlib import PurePosixPath
+    if sum(len(data.encode("utf8")) for data in edits.values())>16*1024*1024:
+        raise HTTPException(413,"Edited files exceed 16 MiB")
+    for path in edits:
+        if not path or path.startswith("/") or ".." in PurePosixPath(path).parts or "\\" in path or ":" in path:
+            raise HTTPException(400,"Invalid archive path")
+    files = db.execute(select(CodeFile.path,CodeFile.content).where(CodeFile.snapshot_id==snapshot.id)
+                       .order_by(CodeFile.path).execution_options(yield_per=64))
+    buf = tempfile.SpooledTemporaryFile(max_size=8*1024*1024)
     written_paths: set[str] = set()
     root_prefix = f"{repo.name}-edited/"
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -2340,11 +2596,42 @@ async def export_edited_zip(
                 zf.writestr(root_prefix + path.lstrip("/"), content.encode("utf-8", errors="replace"))
     buf.seek(0)
     filename = f"{repo.name}-edited.zip"
+    def blocks():
+        with buf:
+            yield from iter(lambda: buf.read(128*1024), b"")
     return StreamingResponse(
-        buf,
+        blocks(),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@app.post("/api/repos/{repo_id}/impact/targets")
+def impact_targets(repo_id: str, payload: QuestionRequest, db: Session = Depends(get_db),
+                   user: Optional[User] = Depends(get_current_user_optional)):
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(404, "Repository not found")
+    repo_access(repo, user)
+    if not payload.commit_sha:
+        raise HTTPException(422, "Revision required")
+    snap = _read_snapshot(db, repo.id, payload.commit_sha)
+    import re
+    words = {w.lower() for w in re.findall(r"\b[A-Za-z_]\w{2,}\b",payload.question)}
+    exact = db.execute(
+        select(CodeFile.path, Symbol.line_start, Symbol.line_end, Symbol.name)
+        .join(Symbol, Symbol.file_id == CodeFile.id)
+        .where(CodeFile.snapshot_id == snap.id, Symbol.snapshot_id == snap.id,
+               func.lower(Symbol.name).in_(words))
+        .order_by(func.length(Symbol.name).desc(), CodeFile.path, Symbol.line_start)
+        .limit(payload.top_k)
+    ).all() if words else []
+    if exact:
+        return [dict(path=p, line_start=a, line_end=b, label=label) for p,a,b,label in exact]
+    _, candidates = retrieve(db, repo.id, payload.question, payload.top_k, snapshot=snap)
+    return [{"path": item.chunk.path, "line_start": item.chunk.line_start,
+             "line_end": item.chunk.line_end, "label": item.chunk.symbol_name or item.chunk.path}
+            for item in candidates if item.score >= settings.min_evidence_score]
 
 
 @app.post("/api/repos/{repo_id}/questions", response_model=AnswerOut)
@@ -2353,7 +2640,7 @@ def ask_question(repo_id: str, payload: QuestionRequest, db: Session = Depends(g
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snapshot, scored = retrieve(db, repo_id, payload.question, payload.top_k)
+    snapshot, scored = retrieve(db, repo_id, payload.question, payload.top_k, snapshot=_read_snapshot(db, repo_id, payload.commit_sha))
     if not snapshot:
         raise HTTPException(status_code=409, detail="Repository has no completed snapshot")
     kept = [x for x in scored if x.score >= settings.min_evidence_score]
@@ -2478,7 +2765,7 @@ def code_edit(repo_id: str, payload: CodeEditRequest, db: Session = Depends(get_
     if replacement is None:
         if not payload.instruction.strip():
             raise HTTPException(status_code=422, detail="Enter an edit instruction")
-        if not all((settings.llm_base_url, settings.llm_api_key, settings.llm_model)):
+        if not get_llm_status()["configured"]:
             raise HTTPException(status_code=503, detail="LLM not configured; manual replacement remains available")
         try:
             replacement = propose_edit(row.path, row.content, payload.line_start, payload.line_end, payload.instruction)
@@ -2637,6 +2924,19 @@ def export_docx(repo_id: str, db: Session = Depends(get_db), user: Optional[User
     )
 
 
+@app.get("/api/repos/{repo_id}/importance")
+def file_importance(repo_id: str, commit_sha: str | None = None, limit: int = Query(default=10, ge=1, le=50),
+                    db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    from .file_importance import snapshot_importance
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repo_access(repo, user)
+    snapshot = _read_snapshot(db, repo_id, commit_sha)
+    return {"commit_sha": snapshot.commit_sha, **snapshot_importance(db, snapshot.id, limit)}
+
+
 @app.get("/api/repos/{repo_id}/graph")
 def graph(repo_id: str, focus: str | None = None, commit_sha: str | None = None, limit: int = Query(default=500, ge=1, le=2000), db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
     repo = db.get(Repository, repo_id)
@@ -2647,6 +2947,7 @@ def graph(repo_id: str, focus: str | None = None, commit_sha: str | None = None,
     query = select(Dependency).where(Dependency.snapshot_id == snapshot.id)
     if focus:
         query = query.where((Dependency.source_path == focus) | (Dependency.target_path == focus))
+    edge_count = db.scalar(select(func.count()).select_from(query.subquery()))
     deps = db.scalars(query.order_by(Dependency.source_path, Dependency.target_path, Dependency.id).limit(limit)).all()
     # Lightweight path index also covers isolated files and nodes outside the edge budget.
     paths = select(CodeFile.path).where(CodeFile.snapshot_id == snapshot.id).union(
@@ -2661,7 +2962,7 @@ def graph(repo_id: str, focus: str | None = None, commit_sha: str | None = None,
         "id": d.id, "source": d.source_path, "target": d.target_path,
         "kind": d.kind, "evidence_type": d.evidence_type, "confidence": d.confidence,
     } for d in deps]
-    return {"snapshot_sha": snapshot.commit_sha, "nodes": nodes, "edges": edges, "all_paths": all_paths}
+    return {"snapshot_sha": snapshot.commit_sha, "nodes": nodes, "edges": edges, "all_paths": all_paths, "edge_count": edge_count}
 
 
 @app.post("/api/repos/{repo_id}/impact")
@@ -2672,31 +2973,42 @@ def impact(repo_id: str, payload: ImpactRequest, db: Session = Depends(get_db), 
     repo_access(repo, user)
     snapshot = _read_snapshot(db, repo_id, payload.commit_sha)
     deps = db.scalars(select(Dependency).where(Dependency.snapshot_id == snapshot.id)).all()
-    reverse: dict[str, set[str]] = {}
-    for dep in deps:
-        reverse.setdefault(dep.target_path, set()).add(dep.source_path)
-    if payload.target_path not in reverse and payload.target_path not in {d.source_path for d in deps}:
-        if not db.scalar(select(CodeFile.id).where(CodeFile.snapshot_id == snapshot.id, CodeFile.path == payload.target_path)):
-            raise HTTPException(status_code=404, detail="Target path does not exist in dependency graph")
-    from .change_planner import impact_paths
-    paths = impact_paths(payload.target_path, ((d.source_path, d.target_path) for d in deps), payload.depth)
-    return {
-        "target_path": payload.target_path,
-        "max_depth": payload.depth,
-        "affected": sorted(p["affected_path"] for p in paths),
-        "paths": paths,
-    }
+    code_files = db.scalars(select(CodeFile).where(CodeFile.snapshot_id == snapshot.id)).all()
+    known_paths = {f.path for f in code_files} | {d.source_path for d in deps} | {d.target_path for d in deps}
+    if payload.target_path not in known_paths:
+        raise HTTPException(status_code=404, detail="Target path does not exist in dependency graph")
+    file_id_to_path = {f.id: f.path for f in code_files}
+    syms = db.scalars(select(Symbol).where(Symbol.snapshot_id == snapshot.id)).all()
+    stored_symbols = [
+        {
+            "path": file_id_to_path.get(s.file_id) or (s.qualified_name.split(":")[0] if ":" in s.qualified_name else ""),
+            "name": s.name,
+            "kind": s.kind,
+            "line_start": s.line_start,
+            "line_end": s.line_end,
+        }
+        for s in syms
+    ]
+    from .deep_impact import analyze_deep_impact
+    return analyze_deep_impact(
+        target_path=payload.target_path,
+        depth=payload.depth,
+        files=[(f.path, f.language or "text", f.content or "") for f in code_files],
+        stored_deps=[(d.source_path, d.target_path, d.kind or "import") for d in deps],
+        stored_symbols=stored_symbols,
+        commit_sha=snapshot.commit_sha,
+        line_start=payload.line_start,
+        line_end=payload.line_end,
+    )
 
 
 @app.get("/api/repos/{repo_id}/findings")
-def findings(repo_id: str, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+def findings(repo_id: str, commit_sha: str | None = None, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snapshot = latest_snapshot(db, repo_id)
-    if not snapshot:
-        raise HTTPException(status_code=409, detail="Repository has no completed snapshot")
+    snapshot = _read_snapshot(db, repo_id, commit_sha)
     rows = db.scalars(
         select(Finding).where(Finding.snapshot_id == snapshot.id).order_by(Finding.severity.desc(), Finding.kind.asc())
     ).all()
@@ -2888,32 +3200,119 @@ def get_metrics(db: Session = Depends(get_db), user: Optional[User] = Depends(ge
     }
 
 
+def _analysis_data(db, repo, snap):
+    from .analysis_view import analyze
+    files = db.execute(select(CodeFile.path, CodeFile.language, CodeFile.content)
+                       .where(CodeFile.snapshot_id == snap.id).order_by(CodeFile.path)).all()
+    deps = db.execute(select(Dependency.source_path, Dependency.target_path, Dependency.kind)
+                      .where(Dependency.snapshot_id == snap.id)).all()
+    raw = db.scalar(select(AnalysisJob.skipped_files_json).where(
+        AnalysisJob.snapshot_id == snap.id, AnalysisJob.repository_id == repo.id
+    ).order_by(AnalysisJob.created_at.desc()).limit(1))
+    count = None
+    if raw:
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            count = sum(data.values()) if all(isinstance(v,int) for v in data.values()) else len(data)
+    facts = analyze(files, deps, repo.display_name or repo.name, count)
+    try:
+        rich = snapshot_summary(db, repo, snap, "vi", enrich=False) or {}
+    except Exception:
+        rich = {}
+    ov = dict(facts.get("overview") or {})
+    if rich.get("app_kind_label"):
+        ov["domain"] = rich["app_kind_label"]
+    if rich.get("what_it_does"):
+        ov["what_it_does"] = rich["what_it_does"]
+    caps = rich.get("domain_capabilities") or []
+    if caps:
+        ov["highlights"] = [c["title"] for c in caps[:6] if isinstance(c, dict) and c.get("title")]
+    if rich.get("purpose_source"):
+        ov["source"] = {"path": rich["purpose_source"], "line_start": 1, "line_end": 1, "label": rich["purpose_source"]}
+    if not ov.get("entities") and rich.get("project_profile"):
+        pass
+    facts["overview"] = ov
+    return facts
+
+
+@app.get("/api/repos/{repo_id}/analysis")
+def analysis_view(repo_id: str, commit_sha: str, db: Session = Depends(get_db),
+                  user: Optional[User] = Depends(get_current_user_optional)):
+    repo = db.get(Repository, repo_id)
+    if not repo or repo.deleted_at:
+        raise HTTPException(404, "Repository not found")
+    repo_access(repo, user)
+    snap = _read_snapshot(db, repo_id, commit_sha)
+    return _analysis_data(db, repo, snap)
+
+
+def _report_summary(db, repo, snap):
+    summary = dict(snapshot_summary(db,repo,snap) or {})
+    facts = _analysis_data(db,repo,snap)
+    summary["analysis_name"] = facts["name"]
+    summary["analysis_issues"] = facts["issues"]
+    summary["analysis_metrics"] = (f"{len(facts['files'])} tệp · {facts['lines']} dòng · "
+        f"{len(facts['features'])} nhóm chức năng · {facts['route_count']} route · "
+        f"{facts['api_count']} API · {facts['tables']} bảng · {len(facts['issues'])} cảnh báo")
+    ov = facts.get("overview") or {}
+    existing_profile = dict(summary.get("project_profile") or {})
+    best_purpose = ov.get("what_it_does") or summary.get("what_it_does") or existing_profile.get("purpose") or ""
+    if not best_purpose and facts.get("summary"):
+        entry = facts["summary"]
+        best_purpose = f"{entry['label']} ({entry['path']}:{entry['line_start']})"
+    summary["project_profile"] = {
+        "topic": ov.get("domain") or existing_profile.get("topic") or summary.get("app_kind_label") or "Dự án phần mềm",
+        "purpose": best_purpose,
+        "audience": ", ".join(ov.get("audience") or []) or (", ".join(r["label"] for r in facts["roles"]) if facts["roles"] else existing_profile.get("audience") or "Người dùng & Nhóm phát triển"),
+        "problem_solved": (
+            f"{len(facts['features'])} nhóm chức năng · {facts['route_count']} route · "
+            f"{facts['api_count']} API có bằng chứng · {facts['tables']} bảng dữ liệu."
+        ),
+    }
+    if facts["features"]:
+        summary["feature_cards"] = [
+            dict(
+                title=g["name"],
+                desc=g["description"],
+                path=(g["routes"][0]["path"] if g.get("routes") else (g["handlers"][0]["path"] if g.get("handlers") else "chưa xác định")),
+                line=(g["routes"][0]["line_start"] if g.get("routes") else (g["handlers"][0]["line_start"] if g.get("handlers") else 1)),
+                routes=[r["label"].replace("@WebServlet ", "").replace("PHP ", "") for r in g.get("routes", [])[:6]],
+                calls=list(dict.fromkeys(v["label"] for v in g.get("calls", []) if v.get("label", "").endswith("()")))[:4],
+                tables=list(dict.fromkeys(t["label"] for t in g.get("tables", [])))[:6],
+            )
+            for g in facts["features"]
+        ]
+    return summary
+
+
 @app.get("/api/repos/{repo_id}/export/preview")
 def export_report_preview(
     repo_id: str,
     template: str = Query(default="academic"),
     sections: str = Query(default=""),
+    commit_sha: str | None = None,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_current_user_optional),
 ):
-    """Trả về dữ liệu xem trước theo trang A4 khớp 100% với bản tải về."""
+    """Return the report sections for preview."""
     from .report_builder import build_report_data
 
     repo = db.get(Repository, repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snap = _read_snapshot(db, repo_id, None)
+    snap = _read_snapshot(db, repo_id, commit_sha)
     sec_list = [s.strip() for s in sections.split(",") if s.strip()] if sections else None
-    return build_report_data(db, repo, snap, template=template, selected_sections=sec_list)
+    return build_report_data(db, repo, snap, template=template, selected_sections=sec_list, summary=_report_summary(db, repo, snap))
 
 
 @app.get("/api/repos/{repo_id}/export/report")
 def export_report_file(
     repo_id: str,
-    format: str = Query(default="docx"),
+    format: str = Query(default="pdf", pattern="^(pdf|docx|md|markdown)$"),
     template: str = Query(default="academic"),
     sections: str = Query(default=""),
+    commit_sha: str | None = None,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -2925,9 +3324,9 @@ def export_report_file(
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snap = _read_snapshot(db, repo_id, None)
+    snap = _read_snapshot(db, repo_id, commit_sha)
     sec_list = [s.strip() for s in sections.split(",") if s.strip()] if sections else None
-    data = build_report_data(db, repo, snap, template=template, selected_sections=sec_list)
+    data = build_report_data(db, repo, snap, template=template, selected_sections=sec_list, summary=_report_summary(db, repo, snap))
 
     fmt = format.strip().lower()
     if fmt == "md" or fmt == "markdown":
@@ -2950,7 +3349,7 @@ def export_report_file(
 
 @app.get("/api/repos/{repo_id}/feature-evidence")
 def feature_evidence(repo_id: str, commit_sha: str|None = None, db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
-    from .static_features import extract_routes
+    from .static_features import build_view_inventory, extract_routes
     repo = db.get(Repository, repo_id)
     if not repo: raise HTTPException(404, "Repository not found")
     repo_access(repo, user)
@@ -2980,7 +3379,9 @@ def feature_evidence(repo_id: str, commit_sha: str|None = None, db: Session = De
                 *[{"stage": "data_layer_candidate", "path": dbp, "verified": "inferred"} for dbp in db_targets[:2]],
             ]
             routes.append(r)
-    return {"commit_sha": snap.commit_sha, "files_scanned": scanned, "truncated": scanned < len(rows) or len(routes)>500, "routes": routes[:500], "scope": "static Python & JS/TS route extraction with import-resolved dependency hops"}
+    paths = db.scalars(select(CodeFile.path).where(CodeFile.snapshot_id == snap.id)).all()
+    views = build_view_inventory(paths, routes)
+    return {"commit_sha": snap.commit_sha, "files_scanned": scanned, "truncated": scanned < len(rows) or len(routes) > 500, "routes": routes[:500], "views": views, "scope": "static Python & JS/TS route extraction with import-resolved dependency hops"}
 
 
 @app.get("/api/repos/{repo_id}/pulls")
@@ -3030,10 +3431,7 @@ def create_evidence_note(repo_id: str, payload: EvidenceNoteCreate, db: Session 
     row = db.scalar(select(CodeFile).where(CodeFile.snapshot_id == snap.id, CodeFile.path == payload.path))
     if not row:
         raise HTTPException(status_code=404, detail="File not found in analyzed snapshot")
-    lines = (row.content or "").splitlines()
-    if not 1 <= payload.line_start <= payload.line_end <= max(1, len(lines)):
-        raise HTTPException(status_code=422, detail="Invalid line range for file in snapshot")
-    snippet = "\n".join(lines[payload.line_start - 1 : min(payload.line_end, payload.line_start + 39)])[:4000]
+    snippet = "\n".join(payload.excerpt(row.content or ""))
     url = evidence_url(repo, snap.commit_sha, row.path, payload.line_start, payload.line_end)
     item = EvidenceNote(
         repository_id=repo.id,
@@ -3062,6 +3460,19 @@ def create_evidence_note(repo_id: str, payload: EvidenceNoteCreate, db: Session 
     }
 
 
+@app.patch("/api/repos/{repo_id}/notes/{note_id}")
+def edit_note(repo_id: str, note_id: str, payload: EvidenceNoteUpdate,
+              db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    item = db.get(EvidenceNote, note_id)
+    if not item or item.repository_id != repo_id or item.user_id != user.id:
+        raise HTTPException(404, "Note not found")
+    if not payload.note.strip():
+        raise HTTPException(422, "Empty note")
+    item.note = payload.note.strip()
+    db.commit()
+    return {"id": note_id, "note": item.note}
+
+
 @app.delete("/api/repos/{repo_id}/notes/{note_id}")
 def delete_evidence_note(repo_id: str, note_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     item = db.get(EvidenceNote, note_id)
@@ -3076,21 +3487,21 @@ def delete_evidence_note(repo_id: str, note_id: str, db: Session = Depends(get_d
 # Essential User Capabilities: Share Link, Onboarding, Security Audit, E2E Flows & Single-Model AI Tasks
 # ---------------------------------------------------------------------------
 
-def _load_snapshot_intel_data(db: Session, repo_id: str, commit_sha: str | None = None):
+def _load_snapshot_intel_data(db: Session, repo_id: str, commit_sha: str | None = None, *, with_symbols=True):
     snap = _read_snapshot(db, repo_id, commit_sha)
     file_rows = db.execute(
         select(CodeFile.path, CodeFile.language, CodeFile.content)
         .where(CodeFile.snapshot_id == snap.id)
         .order_by(CodeFile.path)
-        .limit(1200)
-    ).all()
+        .execution_options(yield_per=128)
+    )
     files = [(p, lg or "text", c or "") for p, lg, c in file_rows]
     sym_rows = db.execute(
         select(Symbol, CodeFile.path)
         .join(CodeFile, Symbol.file_id == CodeFile.id)
         .where(Symbol.snapshot_id == snap.id)
         .limit(4000)
-    ).all()
+    ).all() if with_symbols else []
     symbols = []
     for sym, path in sym_rows:
         sym.path = path
@@ -3168,7 +3579,7 @@ def get_repo_security_audit(
     if not repo or repo.deleted_at:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snap, files, _symbols, _deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    snap, files, _symbols, _deps = _load_snapshot_intel_data(db, repo_id, commit_sha, with_symbols=False)
     return scan_security_audit(files, snap.commit_sha, lang=lang)
 
 
@@ -3186,8 +3597,9 @@ def get_repo_e2e_flows(
     if not repo or repo.deleted_at:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
-    return extract_e2e_flows(files, deps, snap.commit_sha)
+    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha, with_symbols=False)
+    from .static_calculations import add_calculations
+    return add_calculations(extract_e2e_flows(files, deps, snap.commit_sha),files)
 
 
 @app.post("/api/repos/{repo_id}/ai-task")
@@ -3313,7 +3725,7 @@ def get_repo_coverage(
     if not repo or repo.deleted_at:
         raise HTTPException(status_code=404, detail="Repository not found")
     repo_access(repo, user)
-    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha)
+    snap, files, _symbols, deps = _load_snapshot_intel_data(db, repo_id, commit_sha, with_symbols=False)
     job = db.scalar(
         select(AnalysisJob)
         .where(AnalysisJob.snapshot_id == snap.id)
@@ -3350,9 +3762,12 @@ def get_repo_erd(
     files = list(
         db.scalars(
             select(CodeFile)
-            .where(CodeFile.snapshot_id == snap.id)
+            .where(CodeFile.snapshot_id == snap.id, or_(
+                CodeFile.path.ilike("%.sql"), CodeFile.path.ilike("%.prisma"),
+                CodeFile.path.ilike("%.py"), CodeFile.path.ilike("%.cs"), CodeFile.path.ilike("%.java"),
+                CodeFile.path.ilike("%.php"),
+            ))
             .order_by(CodeFile.path)
-            .limit(1200)
         ).all()
     )
     payload = extract_erd_from_files(files, lang=lang)

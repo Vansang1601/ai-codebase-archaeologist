@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type E2EFlowItem, type Repo, type RepoSummary, type SourceLocation } from "../../lib/api";
+import { api, type CoveragePack, type E2EFlowItem, type Repo, type RepoSummary, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import Icon, { type IconName } from "./Icon";
 import { ReadView, useRead } from "./WorkspaceUI";
@@ -11,6 +11,7 @@ const CAP_ICONS: Record<string, IconName> = {
   repair_warranty: "cpu",
   library: "file",
   commerce: "zap",
+  language_learning: "overview",
   education: "overview",
   healthcare: "shield",
   cms_blog: "file",
@@ -33,6 +34,16 @@ interface FlowNode {
   highlight?: boolean;
 }
 
+interface FeatureAction {
+  title: string;
+  detail: string;
+  role?: string;
+  path: string;
+  line?: number;
+  route?: string;
+  methods?: string[];
+}
+
 interface FeatureRow {
   id: string;
   title: string;
@@ -42,6 +53,11 @@ interface FeatureRow {
   sourceCount: number;
   files: string[];
   line?: number;
+  audience?: string;
+  actions?: FeatureAction[];
+  routes?: string[];
+  tables?: string[];
+  layers?: { logic?: string[]; ui?: string[]; data?: string[] };
   flow: [FlowNode, FlowNode, FlowNode];
 }
 
@@ -66,10 +82,7 @@ function pickByPattern(files: string[], patterns: RegExp[], exclude: Set<string>
 
 function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
   const rows: FeatureRow[] = [];
-  const uiFiles = (data.ui_pages ?? []).map((p) => p.file_path).filter(Boolean);
-  const layerDataFiles = (data.architecture_layers ?? [])
-    .filter((l) => /data|db|model|storage|persist/i.test(`${l.id} ${l.label}`))
-    .flatMap((l) => l.samples ?? []);
+  const unknown = vi ? "Chưa có bằng chứng" : "No evidence";
   const caps = data.domain_capabilities ?? [];
 
   for (const cap of caps) {
@@ -78,23 +91,17 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
 
     const entryPath =
       pickByPattern(files, [/page\.|view|screen|component|frontend|ui|cli|main\.|app\.|index\./], used) ||
-      files[0] ||
-      uiFiles[0] ||
-      data.key_files?.[0] ||
       "";
     if (entryPath) used.add(entryPath);
 
     const processPath =
       pickByPattern(files, [/api|route|router|controller|handler|service|engine|worker|auth|search|core|logic/], used) ||
-      files.find((f) => !used.has(f)) ||
-      entryPath;
+      "";
     if (processPath) used.add(processPath);
 
     const dataPath =
       pickByPattern(files, [/db|model|schema|query|queries|repo|store|migration|sql|prisma|cache|config/], used) ||
-      files.find((f) => !used.has(f)) ||
-      layerDataFiles.find((f) => !used.has(f)) ||
-      processPath;
+      "";
 
     const status: FeatureRow["status"] = files.length >= 1 ? "code" : "docs";
 
@@ -110,14 +117,17 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
       status,
       sourceCount: Math.max(cap.count || 0, files.length),
       files,
+      audience: cap.audience,
+      actions: cap.actions,
+      routes: cap.routes,
+      tables: cap.tables,
+      layers: cap.layers,
       flow: [
         {
           stage: vi ? "ĐIỂM VÀO" : "ENTRY",
           title: entryPath
             ? shortLabel(entryPath, vi ? "Điểm vào" : "Entrypoint")
-            : vi
-              ? "Giao diện / Lệnh gọi"
-              : "UI / Invocation",
+            : unknown,
           path: entryPath,
           icon: "file",
         },
@@ -125,9 +135,7 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
           stage: vi ? "XỬ LÝ" : "PROCESS",
           title: processPath
             ? shortLabel(processPath, vi ? "Xử lý chính" : "Core handler")
-            : vi
-              ? "Xử lý nghiệp vụ"
-              : "Business handler",
+            : unknown,
           path: processPath,
           icon: "cpu",
           highlight: true,
@@ -136,9 +144,7 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
           stage: vi ? "DỮ LIỆU" : "DATA",
           title: dataPath
             ? shortLabel(dataPath, vi ? "Lưu trữ / Dữ liệu" : "Data layer")
-            : vi
-              ? "Dữ liệu / Kết quả"
-              : "Data / Output",
+            : unknown,
           path: dataPath,
           icon: "layers",
         },
@@ -146,13 +152,14 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
     });
   }
 
-  const cards = data.feature_cards ?? [];
+  const cards = rows.length >= 2 ? [] : (data.feature_cards ?? []);
   const isPureUiCard = (c: { title: string; path: string }) => {
     const t = (c.title || "").trim().toLowerCase();
     const p = (c.path || "").trim().toLowerCase();
     if (
       t.startsWith("giao diện ") ||
       t.startsWith("trang ") ||
+      t.startsWith("endpoint route ") ||
       t.startsWith("ui page") ||
       t.startsWith("web page") ||
       t.startsWith("page ")
@@ -171,7 +178,6 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
     if (rows.some((r) => r.files.includes(card.path) && r.title.toLowerCase() === card.title.toLowerCase())) {
       continue;
     }
-    const secondary = layerDataFiles[0] || data.key_files?.find((k) => k !== card.path) || card.path;
     rows.push({
       id: `card-${card.path}:${card.line}:${card.title}`,
       title: card.title,
@@ -184,9 +190,8 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
       flow: [
         {
           stage: vi ? "ĐIỂM VÀO" : "ENTRY",
-          title: uiFiles[0] ? shortLabel(uiFiles[0], card.title) : shortLabel(card.path, card.title),
-          path: uiFiles[0] || card.path,
-          line: uiFiles[0] ? 1 : card.line,
+          title: unknown,
+          path: "",
           icon: "file",
         },
         {
@@ -199,8 +204,8 @@ function buildFeatureRows(data: RepoSummary, vi: boolean): FeatureRow[] {
         },
         {
           stage: vi ? "DỮ LIỆU" : "DATA",
-          title: shortLabel(secondary, vi ? "Dữ liệu" : "Data"),
-          path: secondary,
+          title: unknown,
+          path: "",
           icon: "layers",
         },
       ],
@@ -224,10 +229,11 @@ export default function ProjectSummary({
   const sha = repo.snapshot!.commit_sha;
   const read = useRead(useCallback(() => api.summary(repo.id, locale, sha), [repo.id, locale, sha]));
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [expandedRowIds, setExpandedRowIds] = useState<string[]>([]);
   const [showSkipped, setShowSkipped] = useState(false);
   const [realFlows, setRealFlows] = useState<E2EFlowItem[]>([]);
   const [selectedFlowIdx, setSelectedFlowIdx] = useState(0);
+  const [coverage, setCoverage] = useState<CoveragePack | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -244,10 +250,18 @@ export default function ProjectSummary({
       .catch(() => {
         if (alive) setRealFlows([]);
       });
+    api
+      .coverage(repo.id, locale, sha)
+      .then((cov) => {
+        if (alive) setCoverage(cov);
+      })
+      .catch(() => {
+        if (alive) setCoverage(null);
+      });
     return () => {
       alive = false;
     };
-  }, [repo.id, sha]);
+  }, [repo.id, locale, sha]);
 
   function openSource(path: string, line?: number) {
     if (!path || !onOpen) return;
@@ -283,9 +297,18 @@ export default function ProjectSummary({
         }
         const skippedFiles = Array.from(skippedMap.entries()).map(([path, reason]) => ({ path, reason }));
 
-        const filesRead = data.kpi?.files_read ?? repo.snapshot?.file_count ?? 0;
-        const filesTotal = Math.max(filesRead, data.kpi?.total_files ?? filesRead + skippedFiles.length);
-        const skippedCount = Math.max(skippedFiles.length, filesTotal - filesRead);
+        const filesRead = coverage?.files_read ?? data.kpi?.files_read ?? repo.snapshot?.file_count ?? 0;
+        const filesTotal = Math.max(
+          filesRead,
+          coverage?.files_total ?? data.kpi?.total_files ?? filesRead + skippedFiles.length
+        );
+        const skippedCount = Math.max(coverage?.skipped_count ?? 0, skippedFiles.length, filesTotal - filesRead);
+        const parsedSyntaxCount = coverage
+          ? coverage.languages.reduce((sum, item) => sum + (item.ast_mode !== "source_only" ? item.files : 0), 0)
+          : null;
+        const fullAstCount = coverage
+          ? coverage.languages.reduce((sum, item) => sum + (item.ast_mode === "full_ast" ? item.files : 0), 0)
+          : 0;
         const verifiedCount = rows.filter((r) => r.status === "code").length;
         const techPills = (data.technologies?.length ? data.technologies : data.languages.map((l) => l.name)).slice(0, 7);
         const layers = (data.architecture_layers ?? []).filter((layer) => layer.count > 0);
@@ -299,7 +322,6 @@ export default function ProjectSummary({
           <div className="jewel-overview-stack">
             {/* 1. Glossy Project Hero Card */}
             <section className="jewel-hero-card">
-              <div className="jewel-hero-visual" aria-hidden="true" />
               <div className="jewel-hero-main">
                 <div className="jewel-hero-copy">
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -364,6 +386,20 @@ export default function ProjectSummary({
                     </strong>{" "}
                     {vi ? "tệp đã đọc" : "files read"}
                   </span>
+                  {parsedSyntaxCount !== null && (
+                    <span
+                      title={
+                        vi
+                          ? `${fullAstCount} tệp phân tích AST đầy đủ, ${parsedSyntaxCount - fullAstCount} tệp phân tích tĩnh, ${Math.max(0, filesRead - parsedSyntaxCount)} tệp chỉ đọc văn bản`
+                          : `${fullAstCount} full AST, ${parsedSyntaxCount - fullAstCount} static syntax, ${Math.max(0, filesRead - parsedSyntaxCount)} text-only`
+                      }
+                    >
+                      <strong>
+                        {parsedSyntaxCount.toLocaleString(locale)}/{filesRead.toLocaleString(locale)}
+                      </strong>{" "}
+                      {vi ? "tệp phân tích cú pháp" : "syntax-parsed"}
+                    </span>
+                  )}
                   <span>
                     <strong>
                       {verifiedCount}/{Math.max(rows.length, verifiedCount)}
@@ -375,11 +411,7 @@ export default function ProjectSummary({
                       <span>{vi ? "Mô tả từ:" : "Docs:"}</span>
                       {sourceButton(data.purpose_source)}
                     </span>
-                  ) : (
-                    <span className="jewel-status-pill is-warn" style={{ fontSize: 12 }}>
-                      {vi ? "Không có README · Đọc trực tiếp từ mã nguồn" : "No README · Inferred from code"}
-                    </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <button
@@ -399,17 +431,70 @@ export default function ProjectSummary({
               </div>
             </section>
 
-            {/* Expandable Skipped Files Drawer */}
+            {/* Expandable Skipped Files & Parse Coverage Drawer */}
             {showSkipped && (
-              <section className="jewel-skipped-panel" aria-label={vi ? "Danh sách tệp bỏ qua" : "Skipped files"}>
+              <section className="jewel-skipped-panel" aria-label={vi ? "Phạm vi quét và tệp bỏ qua" : "Scan coverage and skipped files"}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                   <strong style={{ fontSize: 15 }}>
-                    {vi ? "Phạm vi quét & tệp bỏ qua" : "Scan coverage & skipped files"}
+                    {vi ? "Phạm vi đọc tệp, phân tích cú pháp & tệp bỏ qua" : "File reading, syntax parsing & skipped files"}
                   </strong>
                   <button type="button" className="jewel-ghost-btn" onClick={() => setShowSkipped(false)}>
                     {vi ? "Đóng" : "Close"}
                   </button>
                 </div>
+                {coverage && (
+                  <div style={{ display: "grid", gap: 8, marginTop: 8, marginBottom: 10, fontSize: 13.5 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
+                      <span>
+                        <strong>{filesRead.toLocaleString(locale)}/{filesTotal.toLocaleString(locale)}</strong>{" "}
+                        {vi ? "tệp đọc được nội dung" : "files read"}
+                      </span>
+                      <span>
+                        <strong>{(parsedSyntaxCount ?? 0).toLocaleString(locale)}</strong>{" "}
+                        {vi ? "tệp phân tích cú pháp (AST/tĩnh)" : "syntax-parsed (AST/static)"}
+                      </span>
+                      <span>
+                        <strong>{Math.max(0, filesRead - (parsedSyntaxCount ?? 0)).toLocaleString(locale)}</strong>{" "}
+                        {vi ? "tệp chỉ đọc văn bản" : "text-only"}
+                      </span>
+                      <span>
+                        <strong>{skippedCount.toLocaleString(locale)}</strong>{" "}
+                        {vi ? "tệp bị bỏ qua / lỗi" : "skipped / error"}
+                      </span>
+                    </div>
+                    {coverage.languages.length > 0 && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {coverage.languages.slice(0, 10).map((item) => (
+                          <span key={item.language} className="jewel-tech-pill" style={{ fontSize: 12 }}>
+                            {item.language}: {item.files} ·{" "}
+                            {item.ast_mode === "full_ast"
+                              ? vi ? "AST đầy đủ" : "full AST"
+                              : item.ast_mode === "tree_sitter_ast"
+                                ? vi ? "AST (Tree-sitter)" : "Tree-sitter AST"
+                                : item.ast_mode === "static_regex"
+                                  ? vi ? "phân tích tĩnh" : "static parse"
+                                  : vi ? "chỉ đọc văn bản" : "text only"}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {coverage.skipped_reasons && Object.keys(coverage.skipped_reasons).length > 0 && (
+                      <div className="muted" style={{ fontSize: 13 }}>
+                        {vi ? "Lý do bỏ qua: " : "Skip reasons: "}
+                        {Object.entries(coverage.skipped_reasons)
+                          .map(([reason, count]) => `${reason} (${count})`)
+                          .join(" · ")}
+                      </div>
+                    )}
+                    {coverage.limitations.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: 18, color: "var(--muted)", fontSize: 13 }}>
+                        {coverage.limitations.map((lim) => (
+                          <li key={lim}>{lim}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 {skippedFiles.length > 0 ? (
                   <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: 14 }}>
                     {skippedFiles.slice(0, 20).map((sf) => (
@@ -433,91 +518,262 @@ export default function ProjectSummary({
               </section>
             )}
 
-            {/* 2. Clean, Code-First Discovered Features Table */}
+            {/* 2. Prominent, Evidence-Backed Core System Features Breakdown */}
             <section className="jewel-card">
               <div className="jewel-card-head">
                 <div>
                   <h2>{vi ? "Chức năng chính của hệ thống" : "Core System Features"}</h2>
                   <p>
                     {vi
-                      ? "Tóm tắt các chức năng thực tế của dự án và tệp mã nguồn xử lý trực tiếp — bấm vào tệp bất kỳ để đọc code."
-                      : "Concrete capabilities implemented by this project and their primary source files — click any file to open its code."}
+                      ? "Phân tích chi tiết từng nhóm chức năng thực tế từ mã nguồn: thao tác cụ thể, vai trò sử dụng, tuyến xử lý, bảng dữ liệu và tệp code dẫn chứng."
+                      : "Detailed code-grounded breakdown of each system feature: concrete user actions, roles, routes, database tables, and source files."}
                   </p>
                 </div>
-                {onSwitchTab && (
-                  <button type="button" className="jewel-ghost-btn" onClick={() => onSwitchTab("features")}>
-                    {vi
-                      ? `Mở bản đồ chức năng (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`
-                      : `Open Feature Map (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`}
-                  </button>
-                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  {rows.slice(0, 10).some((r) => r.files.length > 3 || (r.actions?.length ?? 0) > 3) && (() => {
+                    const expandableIds = rows.slice(0, 10).filter((r) => r.files.length > 3 || (r.actions?.length ?? 0) > 3).map((r) => r.id);
+                    const allOpen = expandableIds.every((id) => expandedRowIds.includes(id));
+                    return (
+                      <button
+                        type="button"
+                        className="jewel-ghost-btn"
+                        onClick={() => setExpandedRowIds(allOpen ? [] : expandableIds)}
+                      >
+                        {allOpen
+                          ? (vi ? "Thu gọn tất cả" : "Collapse all")
+                          : (vi ? "Mở rộng tất cả" : "Expand all")}
+                      </button>
+                    );
+                  })()}
+                  {onSwitchTab && (
+                    <button type="button" className="jewel-ghost-btn" onClick={() => onSwitchTab("features")}>
+                      {vi
+                        ? `Mở bản đồ chức năng (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`
+                        : `Open Feature Map (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {rows.length > 0 ? (
-                <div style={{ overflowX: "auto" }}>
-                  <table className="jewel-feature-table">
-                    <thead>
-                      <tr>
-                        <th>{vi ? "CHỨC NĂNG" : "FEATURE"}</th>
-                        <th>{vi ? "CHỨC NĂNG LÀM GÌ" : "WHAT IT DOES"}</th>
-                        <th>{vi ? "TỆP CODE XỬ LÝ" : "SOURCE CODE FILES"}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.slice(0, 8).map((row, idx) => {
-                        const isSel = idx === safeIdx;
-                        const isOpen = expandedRowId === row.id;
-                        const visibleFiles = isOpen ? row.files : row.files.slice(0, 3);
-                        return (
-                          <tr
-                            key={row.id}
-                            className={`jewel-feature-row${isSel ? " is-selected" : ""}`}
-                            onClick={() => setSelectedIdx(idx)}
-                          >
-                            <td style={{ whiteSpace: "nowrap" }}>
-                              <div className="jewel-feat-cell">
-                                <span className="jewel-feat-icon">
-                                  <Icon name={row.icon} size={16} />
-                                </span>
-                                <span>{row.title}</span>
+                <div style={{ display: "grid", gap: 14 }}>
+                  {rows.slice(0, 10).map((row, idx) => {
+                    const isSel = idx === safeIdx;
+                    const isOpen = expandedRowIds.includes(row.id);
+                    const actions = row.actions ?? [];
+                    const visibleActions = isOpen ? actions : actions.slice(0, 3);
+                    const visibleFiles = isOpen ? row.files : row.files.slice(0, 4);
+                    const hasMore = actions.length > 3 || row.files.length > 4;
+                    return (
+                      <article
+                        key={row.id}
+                        onClick={() => setSelectedIdx(idx)}
+                        style={{
+                          padding: "16px 18px",
+                          borderRadius: 14,
+                          border: isSel ? "1.5px solid rgba(46, 229, 157, 0.55)" : "1px solid var(--border)",
+                          background: isSel ? "rgba(16, 185, 129, 0.08)" : "var(--well, rgba(255,255,255,0.02))",
+                          display: "grid",
+                          gap: 12,
+                          transition: "border-color 0.16s ease, background 0.16s ease",
+                        }}
+                      >
+                        {/* Top Feature Identity Row */}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                            <span
+                              className="jewel-feat-icon"
+                              style={{ width: 34, height: 34, borderRadius: 10, flexShrink: 0 }}
+                            >
+                              <Icon name={row.icon} size={18} />
+                            </span>
+                            <div>
+                              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, letterSpacing: "-0.01em" }}>
+                                {row.title}
+                              </h3>
+                              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+                                {row.audience && (
+                                  <span
+                                    className="jewel-status-pill"
+                                    style={{ fontSize: 12, padding: "2px 9px" }}
+                                  >
+                                    {row.audience}
+                                  </span>
+                                )}
+                                <small className="muted">
+                                  {actions.length > 0
+                                    ? `${actions.length} ${vi ? "thao tác cụ thể" : "actions"} · `
+                                    : ""}
+                                  {row.sourceCount} {vi ? "tệp mã nguồn" : "source files"}
+                                  {(row.routes?.length ?? 0) > 0
+                                    ? ` · ${row.routes!.length} ${vi ? "tuyến" : "routes"}`
+                                    : ""}
+                                  {(row.tables?.length ?? 0) > 0
+                                    ? ` · ${row.tables!.length} ${vi ? "bảng dữ liệu" : "DB tables"}`
+                                    : ""}
+                                </small>
                               </div>
-                            </td>
-                            <td>
-                              <div>{row.desc}</div>
-                            </td>
-                            <td onClick={(e) => e.stopPropagation()}>
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                                {visibleFiles.map((fp) => (
+                            </div>
+                          </div>
+
+                          {hasMore && (
+                            <button
+                              type="button"
+                              className="jewel-ghost-btn"
+                              aria-expanded={isOpen}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedRowIds((cur) =>
+                                  cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id]
+                                );
+                              }}
+                              style={{ fontSize: 12.5, padding: "5px 11px" }}
+                            >
+                              {isOpen
+                                ? (vi ? "Thu gọn chi tiết" : "Show less")
+                                : (vi ? `Xem đủ chi tiết (${row.sourceCount} tệp)` : `Expand details (${row.sourceCount})`)}
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Specific Code-Backed Summary */}
+                        <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.55, opacity: 0.94 }}>
+                          {row.desc}
+                        </p>
+
+                        {/* Concrete Sub-Actions Grid */}
+                        {visibleActions.length > 0 && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                              gap: 8,
+                            }}
+                          >
+                            {visibleActions.map((act, ai) => (
+                              <div
+                                key={`${act.path}:${act.title}:${ai}`}
+                                style={{
+                                  padding: "10px 12px",
+                                  borderRadius: 10,
+                                  border: "1px solid var(--border)",
+                                  background: "var(--surface, rgba(6, 20, 24, 0.45))",
+                                  display: "grid",
+                                  gap: 5,
+                                }}
+                              >
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                                  <strong style={{ fontSize: 14, color: "var(--text)" }}>
+                                    {act.title}
+                                  </strong>
+                                  {act.role && (
+                                    <span
+                                      style={{
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        padding: "2px 7px",
+                                        borderRadius: 999,
+                                        border: "1px solid var(--border)",
+                                        color: act.role === "Admin" ? "#fbbf24" : "var(--jewel-mint)",
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {act.role}
+                                    </span>
+                                  )}
+                                </div>
+                                <small className="muted" style={{ fontSize: 12.5, lineHeight: 1.4 }}>
+                                  {act.detail}
+                                </small>
+                                <div>
                                   <button
-                                    key={fp}
                                     type="button"
                                     className="jewel-ghost-btn"
-                                    style={{ padding: "4px 10px", fontSize: 12.5, color: "var(--jewel-mint)" }}
-                                    onClick={() => openSource(fp, row.line)}
-                                    title={fp}
+                                    style={{ padding: "3px 9px", fontSize: 12, color: "var(--jewel-mint)" }}
+                                    onClick={() => openSource(act.path, act.line || 1)}
+                                    title={act.path}
                                   >
-                                    <Icon name="file" size={12} />
-                                    <span>{fp.split("/").slice(-2).join("/")}</span>
-                                    <Icon name="upRight" size={11} />
+                                    <Icon name="file" size={11} />
+                                    <span>{act.path.split("/").slice(-2).join("/")}</span>
+                                    <Icon name="upRight" size={10} />
                                   </button>
-                                ))}
-                                {row.files.length > 3 && (
-                                  <button
-                                    type="button"
-                                    className="jewel-aqua-link"
-                                    style={{ fontSize: 12.5 }}
-                                    onClick={() => setExpandedRowId((cur) => (cur === row.id ? null : row.id))}
-                                  >
-                                    {isOpen ? (vi ? "Thu gọn" : "Less") : `+${row.files.length - 3} ${vi ? "tệp" : "more"}`}
-                                  </button>
-                                )}
+                                </div>
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Tables & Source Files Strip */}
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: 8,
+                            alignItems: "center",
+                            paddingTop: 8,
+                            borderTop: "1px dashed var(--border)",
+                          }}
+                        >
+                          {(row.tables?.length ?? 0) > 0 && (
+                            <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 5, alignItems: "center", marginRight: 6 }}>
+                              <small className="muted" style={{ fontWeight: 600 }}>
+                                {vi ? "Bảng dữ liệu:" : "Tables:"}
+                              </small>
+                              {row.tables!.slice(0, isOpen ? 8 : 4).map((tb) => (
+                                <code
+                                  key={tb}
+                                  style={{
+                                    fontSize: 12,
+                                    padding: "2px 7px",
+                                    borderRadius: 6,
+                                    border: "1px solid var(--border)",
+                                  }}
+                                >
+                                  {tb}
+                                </code>
+                              ))}
+                            </div>
+                          )}
+
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                            <small className="muted" style={{ fontWeight: 600 }}>
+                              {vi ? "Tệp mã nguồn:" : "Files:"}
+                            </small>
+                            {visibleFiles.map((fp) => (
+                              <button
+                                key={fp}
+                                type="button"
+                                className="jewel-ghost-btn"
+                                style={{ padding: "3px 9px", fontSize: 12, color: "var(--jewel-mint)" }}
+                                onClick={() => openSource(fp, row.line)}
+                                title={fp}
+                              >
+                                <Icon name="file" size={11} />
+                                <span>{fp.split("/").slice(-2).join("/")}</span>
+                                <Icon name="upRight" size={10} />
+                              </button>
+                            ))}
+                            {!isOpen && row.files.length > 4 && (
+                              <button
+                                type="button"
+                                className="jewel-aqua-link"
+                                style={{ fontSize: 12.5 }}
+                                onClick={() =>
+                                  setExpandedRowIds((cur) =>
+                                    cur.includes(row.id) ? cur : [...cur, row.id]
+                                  )
+                                }
+                              >
+                                +{row.files.length - 4} {vi ? "tệp" : "more"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="muted" style={{ margin: 0 }}>
@@ -654,8 +910,8 @@ export default function ProjectSummary({
                     <h2>
                       {!insights.has_readme
                         ? vi
-                          ? "Bản đồ Cấu trúc & Giải mã Chi tiết (Không có README)"
-                          : "Architecture Map & Deep Code Breakdown (No README)"
+                          ? "Bản đồ Cấu trúc & Giải mã Chi tiết"
+                          : "Architecture Map & Deep Code Breakdown"
                         : vi
                           ? "Bản đồ Cấu trúc, Phân hệ & Cách Khởi chạy"
                           : "Architecture Map, Subsystems & Setup"}

@@ -1,0 +1,33 @@
+{
+  "type": "softmax intent classifier, not Qwen",
+  "synthetic": true,
+  "seed": 20261213,
+  "epochs": 6,
+  "training": 20000,
+  "classes": {
+    "guide": 700,
+    "code": 700,
+    "overview": 700,
+    "report": 700,
+    "library": 700,
+    "research": 700,
+    "features": 700,
+    "dependencies": 700,
+    "timeline": 700,
+    "findings": 700,
+    "erd": 700,
+    "ai": 700,
+    "home": 700,
+    "profile": 700,
+    "security": 700,
+    "discovery": 700,
+    "explain": 2200,
+    "diagnose": 2200,
+    "optimize": 2200,
+    "tests": 2200
+  },
+  "held_out_templates": 292,
+  "correct": 292,
+  "shared_concepts": true,
+  "model_sha256": "e8ed270f3da9955d61df52ec757bd4ff72c33bf558d8204142dffeeb89db65ab"
+}

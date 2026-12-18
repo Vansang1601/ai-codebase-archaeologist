@@ -2,6 +2,11 @@
 from __future__ import annotations
 import argparse,hashlib,json,random,re
 from pathlib import Path
+from itertools import combinations
+
+
+def read_rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
 
 
 def validate(row):
@@ -17,6 +22,34 @@ def validate(row):
     if not ids or any(i<1 or i>len(row['evidence']) for i in ids):raise ValueError('Invalid answer citations')
     # Structural only: reviewer must check actual snapshot, rights and redaction independently.
     return row
+
+
+def validate_partition(splits, *, strict=False):
+    """Validate all examples and compare every evidence block across partitions."""
+    identities = {}
+    seen_ids = set()
+    for name, rows in splits.items():
+        if not rows:
+            raise ValueError(f"Empty split: {name}")
+        files, snippets, repositories, groups = set(), set(), set(), set()
+        for row in rows:
+            validate(row)
+            repo = row["repository"].strip().lower().rstrip("/").removesuffix(".git")
+            if strict:
+                if not row.get("id") or row["id"] in seen_ids:
+                    raise ValueError("Missing or duplicate example ID")
+                seen_ids.add(row["id"])
+                groups.add((row.get("source_family") or repo).strip().casefold().rstrip("/").removesuffix(".git"))
+            repositories.add(repo)
+            for evidence in row["evidence"] if strict else row["evidence"][:1]:
+                files.add((repo, evidence["path"].replace("\\", "/").casefold()))
+                snippets.add(" ".join(evidence["content"].casefold().split()))
+        identities[name] = (files, snippets, repositories, groups)
+    for (left, a), (right, b) in combinations(identities.items(), 2):
+        if a[0] & b[0]:
+            raise ValueError(f"Source-file leakage across {left} and {right}")
+        if strict and any(a[i] & b[i] for i in (1, 2, 3)):
+            raise ValueError(f"Evidence, repository or source-family leakage across {left} and {right}")
 
 
 def split(rows,seed=42):

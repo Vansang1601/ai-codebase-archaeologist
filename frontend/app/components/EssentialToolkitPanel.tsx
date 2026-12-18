@@ -617,10 +617,12 @@ export default function EssentialToolkitPanel({
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {coverage.languages.map((lg) => (
                   <span key={lg.language} className="jewel-tech-chip">
-                    {lg.language}: {lg.files} ({lg.ast_mode === "full_ast" ? "AST" : "Regex/Static"})
+                    {lg.language}: {lg.files} ({lg.ast_mode === "full_ast" ? "AST" : lg.ast_mode === "static_regex" ? (vi ? "Quy tắc tĩnh" : "Static rules") : (vi ? "Đọc mã" : "Source reading")})
                   </span>
                 ))}
               </div>
+              {coverage.skipped_count > 0 && <p className="muted">{coverage.skipped_count} {vi ? "tệp bị bỏ qua hoặc không đọc được" : "files skipped or unreadable"}</p>}
+              {!!coverage.excluded_dirs && <p className="muted">{coverage.excluded_dirs} {vi ? "thư mục đã loại khỏi phạm vi quét" : "directories excluded from scanning"}</p>}
               {coverage.limitations.length > 0 && (
                 <ul className="muted" style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 4 }}>
                   {coverage.limitations.map((lim, idx) => (

@@ -3,17 +3,41 @@ import hashlib
 import json
 import math
 import re
-from collections import Counter
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
+from threading import Lock
+from time import monotonic
 from urllib.parse import quote
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .models import Chunk, Snapshot, Repository, Dependency, CodeFile
-from .intelligence import Candidate, rank_candidates, valid_source_slice
+from .intelligence import Candidate, Ranked, rank_candidates, valid_source_slice
 from .semantic import unpack, embed_batch, model_name
 
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
 VECTOR_DIM = 256
+_RANK_TTL = 90
+_RANK_LIMIT = 128
+_rank_lock = Lock()
+_rank_cache: OrderedDict[tuple, tuple[float, tuple[Ranked, ...]]] = OrderedDict()
+
+
+def _cached_ranks(key):
+    with _rank_lock:
+        item = _rank_cache.get(key)
+        if item and item[0] > monotonic():
+            _rank_cache.move_to_end(key)
+            return item[1]
+        _rank_cache.pop(key, None)
+        return None
+
+
+def _remember_ranks(key, ranks):
+    with _rank_lock:
+        _rank_cache[key] = (monotonic() + _RANK_TTL, tuple(ranks))
+        _rank_cache.move_to_end(key)
+        while len(_rank_cache) > _RANK_LIMIT:
+            _rank_cache.popitem(last=False)
 
 # Preserve existing worker hash algorithm for backward compatibility.
 def tokenize(text: str) -> list[str]:
@@ -58,25 +82,49 @@ def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot
     snapshot = snapshot if snapshot is not None else latest_snapshot(db,repo_id)
     if snapshot is None or snapshot.repository_id != repo_id or snapshot.status!='ready': return None,[]
     _junk_suffixes = (".cache.js", ".min.js", ".min.css", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", ".map", ".bundle.js")
-    raw_rows=db.scalars(select(Chunk).where(Chunk.snapshot_id==snapshot.id).order_by(Chunk.id).limit(1800)).all()
-    rows=[ch for ch in raw_rows if not ch.path.lower().endswith(_junk_suffixes) and len(ch.content or '') <= 12000]
-    if not rows:
-        rows = raw_rows[:400]
-    qvec=hash_vector(question); docs=[]; by_id={}; model=model_name(); parsed=[]
-    for ch in rows:
-        try: h,sem=unpack(ch.vector_json,model)
-        except (ValueError,TypeError):h,sem=[],None
-        parsed.append((ch,h,sem))
-    qsem=None
-    if model and parsed and all(sem is not None for _,_,sem in parsed):
-        try:qsem=embed_batch([question],model)[0]
-        except Exception:qsem=None  # degrade to the preserved hash baseline, never mix spaces
-    for ch,h,sem in parsed:
-        v=cosine(qsem,sem) if qsem is not None else cosine(qvec,h)
-        docs.append(Candidate(ch.id,ch.path,ch.symbol_name or '',ch.content,v));by_id[ch.id]=ch
-    edges=db.execute(select(Dependency.source_path,Dependency.target_path).where(Dependency.snapshot_id==snapshot.id)).all()
-    # Oversample to allow malformed or stale source ranges to be discarded.
-    ranked=rank_candidates(question,docs,edges,top_k=min(50,max(1,top_k)*4),semantic=qsem is not None)
+    key = (repo_id, snapshot.id, model_name(), top_k, hashlib.sha256(question.encode()).digest())
+    ranked = _cached_ranks(key)
+    if ranked is None:
+        # Stream every chunk. Only keep the strongest candidates per batch for global reranking.
+        model = model_name()
+        qvec = hash_vector(question)
+        qsem = None
+        if model:
+            try:
+                qsem = embed_batch([question], model)[0]
+            except (OSError, ValueError, IndexError, KeyError):
+                pass
+        edges = db.execute(select(Dependency.source_path, Dependency.target_path)
+                           .where(Dependency.snapshot_id == snapshot.id)).all()
+        stream = db.scalars(select(Chunk).where(Chunk.snapshot_id==snapshot.id)
+                            .order_by(Chunk.id).execution_options(yield_per=256))
+        pool = []
+        semantic = False
+        for batch in stream.partitions(256):
+            candidates = []
+            for chunk in batch:
+                if chunk.path.lower().endswith(_junk_suffixes) or len(chunk.content or "") > 12000:
+                    continue
+                try:
+                    hashed, embedding = unpack(chunk.vector_json, model)
+                except (ValueError,TypeError):
+                    hashed, embedding = [], None
+                use_sem = bool(qsem and embedding and len(qsem)==len(embedding))
+                semantic |= use_sem
+                score = cosine(qsem, embedding) if use_sem else cosine(qvec, hashed)
+                candidates.append(Candidate(chunk.id,chunk.path,chunk.symbol_name or "",chunk.content,score))
+            pool.extend(candidates)
+            if len(pool)>768:
+                winners = {r.id for r in rank_candidates(question,pool,edges,top_k=256,semantic=semantic)}
+                pool = [d for d in pool if d.id in winners]
+        ranked = rank_candidates(question,pool,edges,top_k=min(50,max(1,top_k)*4),semantic=semantic)
+        if not model or qsem is not None:
+            _remember_ranks(key,ranked)
+    if not ranked:
+        return snapshot, []
+    by_id = {ch.id:ch for ch in db.scalars(select(Chunk).where(
+        Chunk.snapshot_id==snapshot.id,Chunk.id.in_([r.id for r in ranked])))}
+    ranked = [r for r in ranked if r.id in by_id]
     ids={by_id[x.id].file_id for x in ranked}
     files={f.id:f for f in db.scalars(select(CodeFile).where(CodeFile.snapshot_id==snapshot.id,CodeFile.id.in_(ids))).all()} if ids else {}
     kept=[]; seen=set()

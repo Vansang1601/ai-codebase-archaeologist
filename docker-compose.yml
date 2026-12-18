@@ -34,7 +34,9 @@ services:
         condition: service_healthy
 
   worker:
-    build: ./parser-worker
+    build:
+      context: .
+      dockerfile: parser-worker/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:

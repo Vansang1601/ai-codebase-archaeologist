@@ -23,6 +23,8 @@ export default function RepositoryLibrary() {
   const vi = locale === "vi";
   const router = useRouter();
 
+  const [destination,setDestination]=useState("");
+  useEffect(()=>{const tab=new URLSearchParams(window.location.search).get("tab"); if(tab==="toolkit"||tab==="overview")setDestination("&tab="+tab)},[]);
   const [rows, setRows] = useState<Repo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -343,10 +345,17 @@ export default function RepositoryLibrary() {
             const isTrash = tab === "trash";
             return (
               <div key={r.id} className={`lib-card${viewMode === "grid" ? " grid" : ""}`}>
-                <Link href={`/repos/${r.id}?from=library`} className="lib-card-main">
+                <Link href={`/repos/${r.id}?from=library${destination}`} className="lib-card-main">
                   <span className="repo-symbol"><Icon name="repository" size={20} /></span>
                   <div className="row-details">
-                    <strong><span>{r.owner} / </span>{r.name}</strong>
+                    <strong style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span><span>{r.owner} / </span>{r.name}</span>
+                      {r.snapshot && (
+                        <span className="lib-tag-chip" title={vi ? "Nhánh và phiên bản commit đang lập chỉ mục" : "Indexed branch and commit SHA"}>
+                          {r.snapshot.branch || "main"} · {r.snapshot.commit_sha.slice(0, 7)}
+                        </span>
+                      )}
+                    </strong>
                     <small>
                       {isTrash ? (
                         <span style={{ color: "var(--warning)" }}>

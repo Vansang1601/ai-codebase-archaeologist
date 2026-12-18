@@ -181,10 +181,14 @@ class PullRequest(Base):
 
 
 class ChatMessage(Base):
+    title: Mapped[str | None] = mapped_column(String(120),nullable=True)
+    provenance: Mapped[str | None] = mapped_column(String(24),nullable=True)
     """Lưu lịch sử hội thoại Chatbox theo từng dự án (project_id) và người dùng."""
     __tablename__ = "chat_messages"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     project_id: Mapped[str] = mapped_column(String(64), index=True)
+    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
     intent: Mapped[str] = mapped_column(String(32), default="project")

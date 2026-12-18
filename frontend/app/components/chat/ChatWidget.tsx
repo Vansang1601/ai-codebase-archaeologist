@@ -1,33 +1,57 @@
 "use client";
+import ArchieMascot from "./ArchieMascot";
+import { readChatEvents } from "../../../lib/chatStream";
+import { automaticNavigation, chatNavigation, type ChatNavigation } from "../../../lib/chatNavigation";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken, type EvidenceItem, type Repo, type SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { messageOf } from "../WorkspaceUI";
 import type { OrbState } from "./AIOrb";
-import ChatFace from "./ChatFace";
 import ChatWindow, { type ChatSessionItem } from "./ChatWindow";
 import type { ChatBubbleMsg } from "./MessageBubble";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
+
+function chatAccount(): string {
+  try {
+    const session=getToken();
+    if (session?.startsWith("cookie:")) return session.slice(7);
+    const encoded = session?.split(".")[1];
+    if (!encoded) return "";
+    const claims = JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")));
+    return typeof claims.sub === "string" ? claims.sub : "";
+  } catch {
+    return "";
+  }
+}
+
 interface ChatWidgetProps {
   repo: Repo | null;
+  source?: SourceLocation | null;
   repos?: Repo[];
   signedIn?: boolean;
   onSelectRepo?: (id: string) => void;
   isOpen: boolean;
   onOpenSource: (source: SourceLocation) => void;
+  onNavigate?: (action: ChatNavigation) => void;
   onCitations: (sources: SourceLocation[]) => void;
   onToggle: (open: boolean) => void;
+  queuedPrompt?: { id: number; text: string } | null;
+  onConsumePrompt?: () => void;
 }
 
 export default function ChatWidget({
   repo,
+  source,
   isOpen,
   onToggle,
   onOpenSource,
+  onNavigate,
   onCitations,
+  queuedPrompt,
+  onConsumePrompt,
 }: ChatWidgetProps) {
   const { locale } = useI18n();
   const projectKey = repo?.id ?? "general";
@@ -41,143 +65,139 @@ export default function ChatWidget({
   const [statusText, setStatusText] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
 
+  const hasSent = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Tải danh sách lịch sử các đoạn chat từ localStorage + PostgreSQL theo từng dự án
+  // undefined follows the reader, null explicitly releases the selection.
+  const [pinned, setPinned] = useState<SourceLocation | null | undefined>(undefined);
+  const currentSource = pinned ?? null;
+  const live = useRef({ isOpen, activeSessionId, onNavigate });
   useEffect(() => {
-    let alive = true;
-    const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
-    const legacyKey = `archaeologist_chat_${projectKey}`;
-    let loadedSessions: ChatSessionItem[] = [];
-    try {
-      const raw = localStorage.getItem(sessionsKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) loadedSessions = parsed;
-      } else {
-        const legacy = localStorage.getItem(legacyKey);
-        if (legacy) {
-          const parsedLegacy = JSON.parse(legacy);
-          if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
-            const firstUser = parsedLegacy.find((m: ChatBubbleMsg) => m.role === "user");
-            loadedSessions = [
-              {
-                id: `sess-${Date.now()}`,
-                title: (firstUser?.content || "Đoạn chat trước").slice(0, 60),
-                updatedAt: new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" }),
-                messages: parsedLegacy,
-              },
-            ];
-          }
-        }
-      }
-    } catch {}
+    live.current = { isOpen, activeSessionId, onNavigate };
+  }, [isOpen, activeSessionId, onNavigate]);
+  useEffect(() => {
+    setPinned(undefined);
+  }, [source?.path, source?.commit_sha, source?.line_start, source?.line_end, activeSessionId, projectKey]);
+  useEffect(() => () => { abortRef.current?.abort(); }, [projectKey, repo?.snapshot?.commit_sha]);
 
-    if (loadedSessions.length > 0) {
-      setSessions(loadedSessions);
-      setActiveSessionId(loadedSessions[0].id);
-      setMessages(loadedSessions[0].messages);
-    } else {
-      const freshId = `sess-${Date.now()}`;
-      setSessions([]);
-      setActiveSessionId(freshId);
-      setMessages([]);
+  const version = repo?.snapshot?.commit_sha;
+  const [refresh,setRefresh]=useState(0);
+  const launcher=useRef<HTMLButtonElement>(null);
+  const wasOpen=useRef(false);
+  useEffect(()=>{
+    if(wasOpen.current&&!isOpen)launcher.current?.focus();
+    wasOpen.current=isOpen;
+  },[isOpen]);
+  useEffect(()=>{
+    if(!window.BroadcastChannel)return;
+    const channel=new BroadcastChannel("arch-chat-changed");
+    channel.onmessage=()=>{abortRef.current?.abort();setRefresh(n=>n+1)};
+    return ()=>channel.close();
+  },[]);
+  function notifyTabs(){
+    if(!window.BroadcastChannel)return;
+    const channel=new BroadcastChannel("arch-chat-changed");channel.postMessage("reload");channel.close();
+  }
+  const [scope, setScope] = useState("");
+  const drafts = useRef(new Map<string, string>());
+  const [workspaceError, setWorkspaceError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const account = window.location.pathname==="/login"?"":chatAccount();
+    const storageKey = account && "archie:history:" + account + ":" + projectKey + ":" + (version ?? "current");
+    hasSent.current = false;
+    drafts.current.clear();
+    function restore(entries: ChatSessionItem[]) {
+      setSessions(entries);
+      setActiveSessionId(entries[0]?.id ?? crypto.randomUUID());
+      setMessages(entries[0]?.messages ?? []);
+      setQuestion("");
+      setScope(storageKey || "");
     }
 
-    api
-      .chatHistory(projectKey)
-      .then((res) => {
-        if (!alive) return;
-        const dbMsgs = (res.messages || []).map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          evidence: m.evidence || [],
-        }));
-        if (dbMsgs.length > 0 && loadedSessions.length === 0) {
-          const firstUser = dbMsgs.find((m) => m.role === "user");
-          const sItem: ChatSessionItem = {
-            id: `db-${projectKey}`,
-            title: (firstUser?.content || "Lịch sử hội thoại").slice(0, 60),
-            updatedAt: new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" }),
-            messages: dbMsgs,
+    restore([]);
+    if (account) {
+      api.chatHistory(projectKey, version).then(({ messages: saved }) => {
+        if (!active || hasSent.current || saved.length === 0) return;
+        const groups = new Map<string, ChatSessionItem>();
+        for (const { id, role, content, evidence, session_id, created_at, title,provenance } of saved) {
+          if (!session_id || !created_at) continue;
+          const key = session_id || "legacy";
+          const entry = groups.get(key) ?? {
+            id: key, title: title || content.slice(0, 64),
+            updatedAt: created_at ? new Date(created_at).toLocaleString("vi-VN") : "",
+            messages: [],
           };
-          setSessions([sItem]);
-          setActiveSessionId(sItem.id);
-          setMessages(dbMsgs);
+          if (created_at) entry.updatedAt = new Date(created_at).toLocaleString("vi-VN",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+          entry.messages.push({ id, role, content, evidence,provenance,timestamp:created_at||undefined });
+          groups.set(key, entry);
         }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [projectKey, locale]);
+        if (groups.size) restore([...groups.values()].reverse());
+      }, () => {if(active)setWorkspaceError("Không tải được lịch sử. Vui lòng thử lại.");});
+    }
+    return () => { active = false; };
+  }, [projectKey, version,refresh]);
 
   useEffect(() => {
-    if (!activeSessionId || messages.length === 0) return;
-    const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
-    const firstUser = messages.find((m) => m.role === "user");
+    if (!queuedPrompt?.text) return;
+    setQuestion(queuedPrompt.text);
+    onConsumePrompt?.();
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [queuedPrompt, onConsumePrompt]);
+
+  useEffect(() => {
+    const complete = messages.filter((m) => !m.streaming);
+    if (!activeSessionId || !complete.length) return;
+    const firstUser = complete.find((m) => m.role === "user");
     const title = (firstUser?.content || (locale === "vi" ? "Đoạn chat mới" : "New chat")).slice(0, 64);
-    const nowStr = new Date().toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", { hour: "2-digit", minute: "2-digit" });
+    const updatedAt = new Date().toLocaleString(locale === "vi" ? "vi-VN" : "en-US", {day:"2-digit",month:"2-digit",year:"numeric", hour: "2-digit", minute: "2-digit" });
     setSessions((prev) => {
-      const idx = prev.findIndex((s) => s.id === activeSessionId);
-      const updatedItem: ChatSessionItem = {
-        id: activeSessionId,
-        title,
-        updatedAt: nowStr,
-        messages: messages.slice(-40),
-      };
-      const next = idx >= 0 ? [updatedItem, ...prev.filter((s) => s.id !== activeSessionId)] : [updatedItem, ...prev];
-      const trimmed = next.slice(0, 20);
-      try {
-        localStorage.setItem(sessionsKey, JSON.stringify(trimmed));
-      } catch {}
-      return trimmed;
+      const old = prev.find(s=>s.id===activeSessionId);
+      const updated = { id: activeSessionId, title:old?.title || title, updatedAt:old?.messages.at(-1)?.id===complete.at(-1)?.id?old!.updatedAt:updatedAt, messages:complete };
+      return [updated, ...prev.filter((item) => item.id !== activeSessionId)].slice(0, 100);
     });
-  }, [messages, activeSessionId, projectKey, locale]);
+  }, [messages, activeSessionId, locale]);
 
   const handleNewSession = useCallback(() => {
     if (busy) return;
-    const freshId = `sess-${Date.now()}`;
-    setActiveSessionId(freshId);
+    hasSent.current = true;
+    drafts.current.set(activeSessionId, question);
+    setActiveSessionId(crypto.randomUUID());
     setMessages([]);
     setQuestion("");
-  }, [busy]);
+  }, [activeSessionId, busy, question]);
 
-  const handleSelectSession = useCallback(
-    (sid: string) => {
-      const found = sessions.find((s) => s.id === sid);
-      if (!found) return;
-      setActiveSessionId(found.id);
-      setMessages(found.messages);
-    },
-    [sessions]
-  );
+  const handleSelectSession = useCallback((id: string) => {
+    if (busy || id === activeSessionId) return;
+    const item = sessions.find((session) => session.id === id);
+    if (!item) return;
+    hasSent.current = true;
+    drafts.current.set(activeSessionId, question);
+    setActiveSessionId(id);
+    setQuestion(drafts.current.get(id) ?? "");
+    setMessages(item.messages);
+  }, [activeSessionId, busy, question, sessions]);
 
-  const handleDeleteSession = useCallback(
-    (sid: string) => {
-      const sessionsKey = `archaeologist_chat_sessions_${projectKey}`;
-      setSessions((prev) => {
-        const next = prev.filter((s) => s.id !== sid);
-        try {
-          localStorage.setItem(sessionsKey, JSON.stringify(next));
-        } catch {}
-        if (sid === activeSessionId) {
-          if (next.length > 0) {
-            setActiveSessionId(next[0].id);
-            setMessages(next[0].messages);
-          } else {
-            setActiveSessionId(`sess-${Date.now()}`);
-            setMessages([]);
-          }
-        }
-        return next;
-      });
-    },
-    [activeSessionId, projectKey]
-  );
+  async function handleDeleteSession(id: string) {
+    if (busy || id==="legacy") return;
+    try {
+      if (scope) await api.clearChatHistory(projectKey, version, id);
+      notifyTabs();
+      drafts.current.delete(id);
+      const remaining = sessions.filter((item) => item.id !== id);
+      setSessions(remaining);
+      if (id === activeSessionId) {
+        setActiveSessionId(remaining[0]?.id ?? crypto.randomUUID());
+        setMessages(remaining[0]?.messages ?? []);
+        setQuestion(remaining[0] ? drafts.current.get(remaining[0].id) ?? "" : "");
+      }
+    } catch (cause) {
+      setWorkspaceError(messageOf(cause, locale));
+    }
+  }
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
@@ -199,123 +219,143 @@ export default function ChatWidget({
   }, [isOpen, onToggle]);
 
   const sendMessage = useCallback(
-    async (overrideText?: string) => {
+    async (overrideText?: string, selected?: SourceLocation, allowMove = true, regenerateFrom?: number) => {
       const text = (overrideText ?? question).trim();
-      if (!text || busy) return;
+      if (!text || busy || abortRef.current) return;
+      hasSent.current = true;
+      setWorkspaceError("");
+      if (selected) setPinned(selected);
+      const focus = selected ?? currentSource;
+      const sha = focus?.commit_sha ?? repo?.snapshot?.commit_sha;
+      const at = window.location.href;
+      let moved = false;
 
       const userId = "u-" + Date.now();
       const assistantId = "a-" + Date.now();
-      const historySnapshot = messages.slice(-6).map((m) => ({ role: m.role, content: m.content }));
+      const prior = regenerateFrom === undefined ? messages : messages.slice(0, regenerateFrom);
+      const historySnapshot = prior.slice(-6).filter((m) => m.content.trim())
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
 
-      setMessages((prev) => [
-        ...prev,
-        { id: userId, role: "user", content: text },
-        { id: assistantId, role: "assistant", content: "", streaming: true },
+      setMessages([
+        ...prior,
+        { id: userId,timestamp:new Date().toISOString(), role: "user", content: text, source: focus },
+        { id: assistantId,timestamp:new Date().toISOString(), role: "assistant", content: "", streaming: true },
       ]);
       if (!overrideText) setQuestion("");
       setBusy(true);
       setOrbState("thinking");
-      setStatusText("Đang phân tích câu hỏi...");
+      setStatusText(locale === "vi" ? "Đang xử lý câu hỏi…" : "Processing your question…");
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
 
+      let ended = false;
       try {
-        const token = getToken();
+        const supportOnly=window.location.pathname==="/login";
+        const token = supportOnly?null:getToken();
         const res = await fetch(`${API_BASE}/api/chat`, {
-          method: "POST",
+          method: "POST",credentials:supportOnly?"omit":"same-origin",
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(token && !token.startsWith("cookie:") ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
+            mode:supportOnly?"web":"auto",
             project_id: repo?.id ?? null,
+            session_id: activeSessionId || undefined,
             message: text,
             stream: true,
             history: historySnapshot,
+            locale,
+            commit_sha: sha,
+            source_path: focus?.path,
+            selection: focus?.line_start ? {
+              path: focus.path,
+              line_start: focus.line_start,
+              line_end: focus.line_end ?? focus.line_start,
+              selected_text:focus.selected_text,start_column:focus.start_column,end_column:focus.end_column,
+            } : undefined,
           }),
           signal: ctrl.signal,
         });
 
         if (!res.ok || !res.body) {
+          if (res.status === 503) throw new Error(locale === "vi"
+            ? "AI chưa sẵn sàng. Kiểm tra kết nối mô hình hoặc thử lại sau."
+            : "AI is unavailable. Check the model connection or try again later.");
           throw new Error(`Lỗi máy chủ (${res.status})`);
         }
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentEvent = "message";
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-
-          for (const raw of lines) {
-            const line = raw.trimEnd();
-            if (!line) continue;
-            if (line.startsWith("event:")) {
-              currentEvent = line.slice(6).trim();
-              continue;
+        for await (const { type: currentEvent, data } of readChatEvents(res.body)) {
+          if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          const patch = (data.patch as { patch?: unknown } | undefined)?.patch;
+          if (currentEvent === "status") {
+            setStatusText(typeof data.message === "string" ? data.message : "");
+          } else if (currentEvent === "evidence") {
+            const evs: EvidenceItem[] = Array.isArray(data.evidence) ? data.evidence : [];
+            onCitations(
+              evs.map((e) => ({
+                path: e.path,
+                commit_sha: e.commit_sha,
+                line_start: e.line_start,
+                line_end: e.line_end,
+              }))
+            );
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, evidence: evs } : m))
+            );
+          } else if (currentEvent === "delta") {
+            setOrbState("streaming");
+            setStatusText(locale === "vi" ? "Đang trả lời…" : "Responding…");
+            const delta = typeof data.text === "string" ? data.text : "";
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content + delta } : m
+              )
+            );
+          } else if (currentEvent === "done") {
+            ended = true;
+            const move = automaticNavigation(data, repo?.id, sha);
+            const note = data.partial_selection ? (locale === "vi"
+              ? "\n\n*Đoạn chọn dài. Chỉ các dòng trong trích dẫn đã được gửi cho AI.*"
+              : "\n\n*Only the cited excerpt of your selection was sent to AI.*") : "";
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: (typeof data.answer === "string" ? data.answer : m.content) + note,
+                      patch: typeof patch === "string" ? patch : undefined,
+                      provenance: data.warning || data.mode==="static" || data.intent==="website"?"static":data.grounded?"grounded":"unverified",
+                      navigation: chatNavigation(data.navigation_action, repo?.id),
+                      streaming: false }
+                  : m
+              )
+            );
+            if (allowMove && move && !moved && live.current.isOpen && window.location.href === at &&
+                activeSessionId === live.current.activeSessionId && abortRef.current === ctrl) {
+              moved = true;
+              live.current.onNavigate?.(move);
             }
-            if (!line.startsWith("data:")) continue;
-            try {
-              const data = JSON.parse(line.slice(5).trim());
-              if (currentEvent === "status") {
-                setStatusText(data.message || "");
-              } else if (currentEvent === "evidence") {
-                const evs: EvidenceItem[] = data.evidence || [];
-                onCitations(
-                  evs.map((e) => ({
-                    path: e.path,
-                    commit_sha: e.commit_sha,
-                    line_start: e.line_start,
-                    line_end: e.line_end,
-                  }))
-                );
-                setMessages((prev) =>
-                  prev.map((m) => (m.id === assistantId ? { ...m, evidence: evs } : m))
-                );
-              } else if (currentEvent === "delta") {
-                setOrbState("streaming");
-                setStatusText("Đang trả lời...");
-                const delta = data.text || "";
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId ? { ...m, content: m.content + delta } : m
-                  )
-                );
-              } else if (currentEvent === "done") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId
-                      ? { ...m, content: data.answer || m.content, streaming: false }
-                      : m
-                  )
-                );
-              } else if (currentEvent === "error") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantId
-                      ? { ...m, content: `⚠️ ${data.message || "Không thể kết nối AI."}`, streaming: false }
-                      : m
-                  )
-                );
-              }
-            } catch {}
+          } else if (currentEvent === "error") {
+            ended = true;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: `⚠️ ${typeof data.message === "string" ? data.message : "Không thể kết nối AI."}`, streaming: false }
+                  : m
+              )
+            );
           }
         }
+        if (!ended) throw new Error(locale === "vi" ? "Kết nối kết thúc trước khi có câu trả lời đầy đủ." : "The connection ended before the reply was complete.");
       } catch (err: any) {
-        const aborted = err?.name === "AbortError";
+        const aborted = ctrl.signal.aborted || err?.name === "AbortError";
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
               ? {
                   ...m,
                   content: aborted
-                    ? (m.content ? m.content + "\n\n*(Đã dừng tạo câu trả lời)*" : "*(Đã dừng)*")
+                    ? (m.content + (locale === "vi" ? "\n\nĐã dừng." : "\n\nStopped."))
                     : `⚠️ ${messageOf(err, locale)}`,
                   streaming: false,
                 }
@@ -329,7 +369,7 @@ export default function ChatWidget({
         setStatusText("");
       }
     },
-    [busy, locale, messages, onCitations, question, repo?.id]
+    [activeSessionId, busy, currentSource, locale, messages, onCitations, question, repo?.id, repo?.snapshot?.commit_sha]
   );
 
   function handleStop() {
@@ -337,40 +377,43 @@ export default function ChatWidget({
   }
 
   function handleRegenerate() {
-    const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    if (lastUser) void sendMessage(lastUser.content);
+    const index = messages.findLastIndex((m) => m.role === "user");
+    const lastUser = messages[index];
+    if (lastUser) void sendMessage(lastUser.content, lastUser.source ?? undefined, false, index);
   }
 
-  async function handleClearHistory() {
+  async function handleClearHistory(all=false) {
     try {
-      await api.clearChatHistory(projectKey);
+      if(scope) {if(all)await api.clearAllChats();else await api.clearChatHistory(projectKey,version);notifyTabs()}
+      hasSent.current = true;
+      drafts.current.clear();
+      setSessions([]);
       setMessages([]);
-    } catch {}
+      setQuestion("");
+      setActiveSessionId(crypto.randomUUID());
+    } catch (cause) {
+      setWorkspaceError(messageOf(cause, locale));
+    }
   }
 
   // Lắng nghe sự kiện hỏi nhanh từ các component khác
   useEffect(() => {
     function onExternalAsk(ev: Event) {
-      const custom = ev as CustomEvent<{ prompt?: string }>;
+      const custom = ev as CustomEvent<{ prompt?: string; draft?:string; repoId?:string; selected?: SourceLocation }>;
+      const {draft,repoId,selected}=custom.detail;
+      if (selected && (repoId!==repo?.id || selected.commit_sha!==repo?.snapshot?.commit_sha)) return;
+      if (draft!==undefined && selected) {
+        onToggle(true);setFullscreen(false);setPinned(selected);setQuestion(draft);
+        requestAnimationFrame(()=>inputRef.current?.focus());
+        return;
+      }
       if (!custom.detail?.prompt) return;
       onToggle(true);
-      void sendMessage(custom.detail.prompt);
+      void sendMessage(custom.detail.prompt, custom.detail.selected, false);
     }
     window.addEventListener("archaeologist:ask", onExternalAsk);
     return () => window.removeEventListener("archaeologist:ask", onExternalAsk);
-  }, [onToggle, sendMessage]);
-
-  const quickPrompts = repo
-    ? [
-        "Dự án này làm về gì và gồm các chức năng nào?",
-        "Luồng API và cơ sở dữ liệu hoạt động ra sao?",
-        "Những tệp nào quan trọng nhất cần đọc trước?",
-      ]
-    : [
-        "Xin chào, bạn giúp được gì cho tôi?",
-        "So sánh FastAPI và Express khi làm Backend?",
-        "Cách đọc hiểu nhanh một dự án mới nhận?",
-      ];
+  }, [onToggle, sendMessage, repo]);
 
   const latestEvidence =
     [...messages].reverse().find((m) => m.evidence && m.evidence.length > 0)?.evidence ?? [];
@@ -379,26 +422,12 @@ export default function ChatWidget({
     return (
       <button
         type="button"
-        className="chat-orb-trigger"
+        ref={launcher} className="chat-orb-trigger"
         onClick={() => onToggle(true)}
-        aria-label={locale === "vi" ? "Mở trợ lý AI Codebase" : "Open AI Codebase Assistant"}
-        title={locale === "vi" ? "Trợ lý AI Codebase" : "AI Codebase Assistant"}
-        style={{
-          width: 60,
-          height: 60,
-          padding: 0,
-          borderRadius: "50%",
-          overflow: "hidden",
-          border: "2px solid rgba(46, 229, 157, 0.58)",
-          boxShadow: "0 10px 28px rgba(4, 18, 20, 0.65), 0 0 22px rgba(46, 229, 157, 0.34)",
-          background: "#061418",
-        }}
+        aria-label={locale === "vi" ? "Mở trò chuyện với Archie" : "Open Archie"}
+        title={locale === "vi" ? "Archie" : "Archie"}
       >
-        <img
-          src="/ai-assistant-3d.jpg"
-          alt={locale === "vi" ? "Trợ lý AI" : "AI Assistant"}
-          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scale(1.12)" }}
-        />
+        <ArchieMascot size={64} />
       </button>
     );
   }
@@ -411,12 +440,20 @@ export default function ChatWidget({
       activeSessionId={activeSessionId}
       onSelectSession={handleSelectSession}
       onNewSession={handleNewSession}
+      onRenameSession={async (id)=>{
+        const title=window.prompt(locale==="vi"?"Đổi tên hội thoại":"Rename conversation",sessions.find(item=>item.id===id)?.title)?.trim();
+        if(!title || title.length>120 || busy) return;
+        try {
+          if(scope) await api.renameSession(projectKey,version,id,title);
+          notifyTabs();setSessions(prev=>prev.map(item=>item.id===id?{...item,title}:item));
+        } catch(cause) { setWorkspaceError(messageOf(cause,locale)); }
+      }}
       onDeleteSession={handleDeleteSession}
       orbState={orbState}
-      statusText={statusText}
+      statusText={workspaceError || statusText}
       fullscreen={fullscreen}
       onToggleFullscreen={() => setFullscreen((f) => !f)}
-      onClearHistory={handleClearHistory}
+      accountHistory={!!scope} onClearHistory={handleClearHistory}
       onClose={() => onToggle(false)}
       question={question}
       setQuestion={setQuestion}
@@ -424,9 +461,11 @@ export default function ChatWidget({
       onStop={handleStop}
       onRegenerate={handleRegenerate}
       busy={busy}
-      quickPrompts={quickPrompts}
+      focus={currentSource}
+      clearFocus={() => setPinned(null)}
       activeEvidence={latestEvidence}
       onOpenSource={onOpenSource}
+      onNavigate={onNavigate}
       scrollRef={scrollRef}
       inputRef={inputRef}
     />

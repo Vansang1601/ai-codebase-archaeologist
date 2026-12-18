@@ -1,3 +1,4 @@
+@layer sheet11 {
 /* Holographic lidar scan transition from the toggle origin across light/dark themes */
 @media (prefers-reduced-motion: no-preference) {
   html[data-theme-peel]::view-transition-group(root),
@@ -146,7 +147,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .guide-page .motion-grid > * {
-    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease, border-color 280ms ease, background-color 280ms ease !important;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease, border-color 280ms ease, background-color 280ms ease;
   }
 
   .guide-page .motion-grid > [data-arrived]:nth-child(1) { --card-delay: 0ms; }
@@ -158,11 +159,11 @@
 
   @media (hover: hover) and (pointer: fine) {
     .guide-page .motion-grid > :hover {
-      transform: translateY(-5px) !important;
-      border-color: rgba(46, 229, 157, 0.52) !important;
+      transform: translateY(-5px);
+      border-color: rgba(46, 229, 157, 0.52);
       box-shadow:
         0 16px 34px -14px rgba(16, 185, 129, 0.32),
-        inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+        inset 0 1px 0 rgba(255, 255, 255, 0.2);
     }
 
     .guide-page .motion-grid > :hover .workflow-icon {
@@ -187,7 +188,7 @@
 
   .guide-faq-item:hover {
     transform: translateX(4px);
-    border-color: rgba(46, 229, 157, 0.42) !important;
+    border-color: rgba(46, 229, 157, 0.42);
   }
 
   .guide-faq-item[open] > p {
@@ -198,4 +199,5 @@
     from { opacity: 0; transform: translateY(-6px); }
     to { opacity: 1; transform: translateY(0); }
   }
+}
 }

@@ -1,0 +1,24 @@
+{
+  "candidates": 3000,
+  "by_split": {
+    "train": 1655,
+    "validation": 8,
+    "test": 1337
+  },
+  "outcomes": {
+    "pending_semantic_review": 1332,
+    "pending_non_python_evidence": 496,
+    "proof_verified_heldout_preserved": 605,
+    "accepted_static_proof": 360,
+    "pending_repeated_fact_pattern": 42,
+    "pending_task_balance": 165
+  },
+  "verified_train_by_proof": {
+    "architecture_inheritance": 82,
+    "source_return_expression": 120,
+    "exception_localization": 26,
+    "test_contract": 120,
+    "dependency_edge": 12
+  },
+  "runtime_test_results_generated": 0
+}

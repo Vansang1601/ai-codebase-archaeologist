@@ -1,10 +1,11 @@
 FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates unar && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
-COPY requirements.txt .
+COPY parser-worker/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY pytest.ini .
-COPY worker ./worker
-COPY tests ./tests
+COPY parser-worker/pytest.ini .
+COPY parser-worker/worker ./worker
+COPY parser-worker/tests ./tests
+COPY backend/app/flow_graph.py backend/app/static_features.py ./backend/app/
 CMD ["python", "-m", "worker.main"]

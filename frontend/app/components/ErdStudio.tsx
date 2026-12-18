@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ErdPack, type ErdTable, type Repo, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import {FullScreen,useCanvasPan} from "./CanvasTools";
 import Icon from "./Icon";
 import { messageOf } from "./WorkspaceUI";
 
@@ -10,30 +11,30 @@ const GROUP_STYLES: Record<string, { border: string; headerBg: string; accent: s
   auth: {
     border: "rgba(16, 185, 129, 0.55)",
     headerBg: "rgba(16, 185, 129, 0.22)",
-    accent: "#2EE59D",
+    accent: "var(--accent)",
     badge: "AUTH",
   },
   core: {
     border: "rgba(34, 211, 238, 0.52)",
     headerBg: "rgba(34, 211, 238, 0.18)",
-    accent: "#22D3EE",
+    accent: "var(--accent)",
     badge: "CORE",
   },
   transaction: {
     border: "rgba(252, 211, 77, 0.55)",
     headerBg: "rgba(245, 158, 11, 0.20)",
-    accent: "#FCD34D",
+    accent: "var(--warn)",
     badge: "BIZ",
   },
   system: {
     border: "rgba(129, 140, 248, 0.50)",
     headerBg: "rgba(99, 102, 241, 0.18)",
-    accent: "#A5B4FC",
+    accent: "var(--accent)",
     badge: "SYS",
   },
 };
 
-const CARD_W = 264;
+const CARD_W = 296;
 const HEADER_H = 44;
 const ROW_H = 24;
 const MAX_VISIBLE_COLS = 10;
@@ -70,6 +71,7 @@ export default function ErdStudio({
   const [viewMode, setViewMode] = useState<"diagram" | "mermaid">("diagram");
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [hoveredName, setHoveredName] = useState<string | null>(null);
+  const pan=useCanvasPan();
   const [zoom, setZoom] = useState<number>(1);
   const [copied, setCopied] = useState(false);
 
@@ -83,7 +85,7 @@ export default function ErdStudio({
         if (!alive) return;
         setData(res);
         if (res.tables.length > 0) {
-          setSelectedName((cur) => (cur && res.tables.some((t) => t.name === cur) ? cur : res.tables[0].name));
+          setSelectedName(cur=>cur && res.tables.some(t=>t.name===cur)?cur:null);
         } else {
           setSelectedName(null);
         }
@@ -122,7 +124,7 @@ export default function ErdStudio({
 
   // Compute balanced grid layout for SVG ERD canvas
   const layout = useMemo(() => {
-    const colsPerRow = filteredTables.length <= 2 ? Math.max(1, filteredTables.length) : filteredTables.length <= 6 ? 3 : 4;
+    const colsPerRow = Math.max(1, Math.ceil(Math.sqrt(filteredTables.length * 1.4)));
     const boxes: NodeBox[] = [];
     const colHeights = new Array(colsPerRow).fill(PAD);
 
@@ -184,7 +186,8 @@ export default function ErdStudio({
   function downloadSvg() {
     if (!svgRef.current) return;
     const serializer = new XMLSerializer();
-    const raw = serializer.serializeToString(svgRef.current);
+    const styles=getComputedStyle(svgRef.current);
+    const raw = serializer.serializeToString(svgRef.current).replace(/var\((--[\w-]+)\)/g,(_,name)=>styles.getPropertyValue(name).trim());
     const blob = new Blob([raw], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -205,17 +208,13 @@ export default function ErdStudio({
   }
 
   return (
-    <div className="jewel-overview-stack">
+    <div className="jewel-overview-stack" data-canvas>
       {/* Header & Controls */}
       <section className="jewel-card" style={{ display: "grid", gap: 14 }}>
         <div className="jewel-card-head">
           <div>
-            <h2>{vi ? "Lược đồ Cơ sở dữ liệu (ERD Tự động)" : "Automated Database Schema (ERD Studio)"}</h2>
-            <p>
-              {vi
-                ? "Tự động đọc bảng, cột, khóa chính (PK) và khóa ngoại (FK) trực tiếp từ mã nguồn (.sql, SQLAlchemy, Prisma, EF Core, Java). Di chuột hoặc bấm vào một bảng để soi quan hệ cha/con và mở thẳng dòng code định nghĩa."
-                : "Automatically extracts tables, columns, primary keys (PK), and foreign keys (FK) directly from source (.sql, SQLAlchemy, Prisma, EF Core, Java). Hover or click any table to highlight relationships and jump to its code."}
-            </p>
+            <h2>{vi ? "Cơ sở dữ liệu (ERD)" : "Automated Database Schema (ERD Studio)"}</h2>
+            <FullScreen/>
           </div>
           {data && (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -298,7 +297,7 @@ export default function ErdStudio({
                     type="button"
                     className="jewel-ghost-btn"
                     style={{ padding: "5px 9px", fontSize: 12.5 }}
-                    onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+                    onClick={() => setZoom((z) => Math.max(0.1, Number((z - 0.15).toFixed(2))))}
                     title={vi ? "Thu nhỏ" : "Zoom out"}
                   >
                     −
@@ -307,15 +306,18 @@ export default function ErdStudio({
                     type="button"
                     className="jewel-ghost-btn"
                     style={{ padding: "5px 9px", fontSize: 12.5 }}
-                    onClick={() => setZoom(1)}
+                    onClick={() => {
+                      const area=svgRef.current?.parentElement;
+                      if(area)setZoom(Math.min(1,area.clientWidth/layout.width,innerHeight*.72/layout.height));
+                    }}
                   >
-                    {Math.round(zoom * 100)}%
+                    Căn vừa · {Math.round(zoom * 100)}%
                   </button>
                   <button
                     type="button"
                     className="jewel-ghost-btn"
                     style={{ padding: "5px 9px", fontSize: 12.5 }}
-                    onClick={() => setZoom((z) => Math.min(1.45, Number((z + 0.15).toFixed(2))))}
+                    onClick={() => setZoom((z) => Math.min(3, Number((z + 0.15).toFixed(2))))}
                     title={vi ? "Phóng to" : "Zoom in"}
                   >
                     +
@@ -366,6 +368,22 @@ export default function ErdStudio({
               ? "Hệ thống chỉ vẽ ERD khi tìm thấy bằng chứng thực tế trong mã nguồn (.sql CREATE TABLE, SQLAlchemy, Prisma, C# Entity Framework hoặc Java Model) — không tự phỏng đoán bảng."
               : "ERD diagrams are only generated from verified schema definitions (.sql DDL, SQLAlchemy, Prisma, EF Core, or Java models)."}
           </p>
+          {!!data?.observed_tables?.length && (
+            <>
+              <strong>{vi ? "Tên bảng xuất hiện trong truy vấn PHP" : "Table names observed in PHP queries"}</strong>
+              <p className="muted" style={{ margin: 0 }}>
+                {vi ? "Truy vấn chỉ xác nhận tên được tham chiếu. Cần schema để xác nhận cột, kiểu và quan hệ."
+                  : "Queries show the names referenced. Schema evidence is required for columns, types, and relationships."}
+              </p>
+              {data.observed_tables.map((item) => (
+                <button key={item.name} type="button" className="jewel-ghost-btn" disabled={!onOpen}
+                  onClick={() => onOpen?.({ path: item.path, commit_sha: data.commit_sha || sha,
+                    line_start: item.line_start, line_end: item.line_start })}>
+                  <code>{item.name} · {item.path}:{item.line_start}</code>
+                </button>
+              ))}
+            </>
+          )}
         </section>
       ) : viewMode === "mermaid" ? (
         <section className="jewel-card" style={{ display: "grid", gap: 12 }}>
@@ -380,9 +398,9 @@ export default function ErdStudio({
               margin: 0,
               padding: 16,
               borderRadius: 12,
-              background: "rgba(4, 16, 18, 0.72)",
+              background: "var(--bar)",
               border: "1px solid var(--jewel-border)",
-              color: "#E2FDF7",
+              color: "var(--fg)",
               fontSize: 13,
               lineHeight: 1.6,
               overflowX: "auto",
@@ -395,20 +413,20 @@ export default function ErdStudio({
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: selectedTable ? "minmax(0, 1fr) 340px" : "minmax(0, 1fr)",
+            gridTemplateColumns: selectedTable ? "repeat(auto-fit, minmax(min(340px, 100%), 1fr))" : "minmax(0, 1fr)",
             gap: 16,
             alignItems: "start",
           }}
         >
           {/* Interactive SVG ERD Canvas */}
           <section
-            className="jewel-card"
+            className="jewel-card" {...pan}
             style={{
               padding: 0,
               overflow: "auto",
               maxHeight: "74vh",
               background:
-                "radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.08), transparent 45%), rgba(6, 20, 24, 0.78)",
+                "radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.08), transparent 45%), var(--code)",
             }}
           >
             <svg
@@ -417,17 +435,17 @@ export default function ErdStudio({
               width={Math.round(layout.width * zoom)}
               height={Math.round(layout.height * zoom)}
               viewBox={`0 0 ${layout.width} ${layout.height}`}
-              style={{ display: "block", minWidth: "100%" }}
+              style={{ display: "block", marginInline:"auto", maxWidth:"none",cursor:"grab",userSelect:"none" }}
             >
               <defs>
                 <pattern id="erd-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
                   <circle cx="2" cy="2" r="1" fill="rgba(46, 229, 157, 0.14)" />
                 </pattern>
                 <marker id="erd-many" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
-                  <path d="M 0 6 L 10 1 M 0 6 L 10 6 M 0 6 L 10 11" stroke="#22D3EE" strokeWidth="1.5" fill="none" />
+                  <path d="M 0 6 L 10 1 M 0 6 L 10 6 M 0 6 L 10 11" stroke="var(--accent)" strokeWidth="1.5" fill="none" />
                 </marker>
                 <marker id="erd-one" viewBox="0 0 10 12" refX="5" refY="6" markerWidth="8" markerHeight="9" orient="auto">
-                  <path d="M 4 1 L 4 11 M 7 1 L 7 11" stroke="#2EE59D" strokeWidth="1.5" fill="none" />
+                  <path d="M 4 1 L 4 11 M 7 1 L 7 11" stroke="var(--accent)" strokeWidth="1.5" fill="none" />
                 </marker>
               </defs>
 
@@ -458,7 +476,7 @@ export default function ErdStudio({
                     <path
                       d={pathD}
                       fill="none"
-                      stroke={isHighlighted && activeName ? "#22D3EE" : "rgba(46, 229, 157, 0.55)"}
+                      stroke={isHighlighted && activeName ? "var(--accent)" : "rgba(46, 229, 157, 0.55)"}
                       strokeWidth={isHighlighted && activeName ? 2.2 : 1.5}
                       markerStart="url(#erd-many)"
                       markerEnd="url(#erd-one)"
@@ -481,13 +499,16 @@ export default function ErdStudio({
                     onMouseEnter={() => setHoveredName(box.table.name)}
                     onMouseLeave={() => setHoveredName(null)}
                     onClick={() => setSelectedName(box.table.name)}
+                    onDoubleClick={()=>openTableCode(box.table)}
+                    role="button" tabIndex={0} aria-label={box.table.name}
+                    onKeyDown={event=>{if(event.key==="Enter")openTableCode(box.table)}}
                   >
                     <rect
                       width={box.w}
                       height={box.h}
                       rx={12}
-                      fill="#0B2222"
-                      stroke={isSelected ? "#2EE59D" : st.border}
+                      fill="var(--pane)"
+                      stroke={isSelected ? "var(--accent)" : st.border}
                       strokeWidth={isSelected ? 2.4 : 1.2}
                     />
                     <path
@@ -497,14 +518,14 @@ export default function ErdStudio({
                     <text
                       x={12}
                       y={27}
-                      fill="#F2FDFB"
+                      fill="var(--fg)"
                       fontSize="13.5"
                       fontWeight="700"
                       fontFamily="Be Vietnam Pro, Inter, sans-serif"
                     >
                       {box.table.name.length > 20 ? box.table.name.slice(0, 19) + "…" : box.table.name}
                     </text>
-                    <rect x={box.w - 58} y={13} width={46} height={18} rx={6} fill="rgba(0,0,0,0.32)" />
+                    <rect x={box.w - 58} y={13} width={46} height={18} rx={6} fill="var(--pane)" />
                     <text
                       x={box.w - 35}
                       y={26}
@@ -520,21 +541,25 @@ export default function ErdStudio({
                     {box.visibleCols.map((col, idx) => {
                       const cy = HEADER_H + 18 + idx * ROW_H;
                       return (
-                        <g key={col.name}>
+                        <g key={col.name} onClick={event=>{
+                          if (!col.line_start) return;
+                          event.stopPropagation();
+                          onOpen?.({path:box.table.path,commit_sha:sha,line_start:col.line_start,line_end:col.line_start});
+                        }}><title>{col.name} · {col.type}</title>
                           {col.is_pk && (
-                            <text x={11} y={cy} fill="#FCD34D" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono, monospace">
+                            <text x={11} y={cy} fill="var(--warn)" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono, monospace">
                               PK
                             </text>
                           )}
                           {!col.is_pk && col.is_fk && (
-                            <text x={11} y={cy} fill="#22D3EE" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono, monospace">
+                            <text x={11} y={cy} fill="var(--accent)" fontSize="10" fontWeight="700" fontFamily="JetBrains Mono, monospace">
                               FK
                             </text>
                           )}
                           <text
                             x={col.is_pk || col.is_fk ? 34 : 12}
                             y={cy}
-                            fill={col.is_pk ? "#FEF3C7" : col.is_fk ? "#CFFAFE" : "#D6EAE4"}
+                            fill={col.is_pk ? "var(--warn)" : col.is_fk ? "var(--accent)" : "var(--fg)"}
                             fontSize="12"
                             fontFamily="JetBrains Mono, monospace"
                           >
@@ -544,7 +569,7 @@ export default function ErdStudio({
                             x={box.w - 11}
                             y={cy}
                             textAnchor="end"
-                            fill="#7FA79F"
+                            fill="var(--muted)"
                             fontSize="10.5"
                             fontFamily="JetBrains Mono, monospace"
                           >
@@ -558,7 +583,7 @@ export default function ErdStudio({
                       <text
                         x={12}
                         y={HEADER_H + 18 + MAX_VISIBLE_COLS * ROW_H}
-                        fill="#7FA79F"
+                        fill="var(--muted)"
                         fontSize="11"
                         fontFamily="Be Vietnam Pro, sans-serif"
                       >
@@ -621,9 +646,10 @@ export default function ErdStudio({
                       }}
                     >
                       <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                        {c.is_pk && <strong style={{ color: "#FCD34D", fontSize: 10.5 }}>PK</strong>}
-                        {!c.is_pk && c.is_fk && <strong style={{ color: "#22D3EE", fontSize: 10.5 }}>FK</strong>}
-                        <code style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</code>
+                        {c.is_pk && <strong style={{ color: "var(--warn)", fontSize: 10.5 }}>PK</strong>}
+                        {!c.is_pk && c.is_fk && <strong style={{ color: "var(--accent)", fontSize: 10.5 }}>FK</strong>}
+                        <button type="button" className="quiet small" onClick={()=>onOpen?.({path:selectedTable.path,commit_sha:sha,line_start:c.line_start||selectedTable.line_start,line_end:c.line_start||selectedTable.line_start})}>{c.name}</button>
+                        {c.unique&&<small>UQ</small>}{c.indexed&&<small>IDX</small>}{c.nullable&&<small>NULL</small>}
                       </span>
                       <code className="muted" style={{ fontSize: 11.5, flexShrink: 0 }}>
                         {c.type}
@@ -652,7 +678,10 @@ export default function ErdStudio({
                         onClick={() => setSelectedName(r.to_table)}
                       >
                         <code>{r.from_column}</code>
-                        <span style={{ color: "var(--jewel-aqua)" }}>→ {r.to_table}</span>
+                        <span style={{ color: "var(--jewel-aqua)" }}>
+                          → {r.to_table}.{r.to_column} · {r.cardinality} · {r.evidence_type === "inferred"
+                            ? (vi ? "Suy luận" : "Inferred") : (vi ? "Khai báo" : "Declared")}
+                        </span>
                       </button>
                     ))}
                   </div>

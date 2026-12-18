@@ -248,10 +248,10 @@ const I18nContext = createContext<I18nContextType>({
 });
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("en");
+  const [locale, setLocaleState] = useState<Locale>("vi");
 
   useEffect(() => {
-    // Check cookie or localStorage for preferred locale; default is en
+    // Check cookie or localStorage for preferred locale; default is vi
     const match = document.cookie.match(/(^| )NEXT_LOCALE=([^;]+)/);
     const cookieLoc = match ? match[2] : null;
     const stored = (cookieLoc || localStorage.getItem("preferred_locale")) as Locale | null;

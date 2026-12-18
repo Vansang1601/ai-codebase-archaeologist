@@ -145,220 +145,9 @@ def mask_secret_in_line(line: str) -> str:
 # 1. Cross-Layer E2E Flow Linker (Frontend -> API -> Database)
 # ---------------------------------------------------------------------------
 
-_FE_FETCH_RE = re.compile(r"""\bfetch\(\s*(?:`[^`]*?`|\$\{[^}]+\}|)['"]?((?:https?:\/\/[^'"`\s]+)?\/api\/[^'"`\s)]+)""", re.IGNORECASE)
-_FE_TEMPLATE_FETCH_RE = re.compile(r"""\bfetch\(\s*`[^`]*?(\/api\/[^`]+)`""")
-_FE_REQUEST_RE = re.compile(r"""\b(?:request|apiClient|http)\s*(?:<[^>]*>)?\(\s*[`'"](\/api\/[^`'"]+)[`'"]""")
-_FE_AXIOS_RE = re.compile(r"""\baxios\.(get|post|put|patch|delete)\(\s*[`'"](\/api\/[^`'"]+)[`'"]""", re.IGNORECASE)
-_FE_METHOD_NEAR_RE = re.compile(r"""method\s*:\s*['"](GET|POST|PUT|PATCH|DELETE)['"]""", re.IGNORECASE)
-
-_DB_SELECT_RE = re.compile(r"""\bselect\(\s*([A-Z][A-Za-z0-9_]+)""")
-_DB_SESSION_RE = re.compile(r"""\bdb\.(?:get|query)\(\s*([A-Z][A-Za-z0-9_]+)""")
-_DB_PRISMA_RE = re.compile(r"""\bprisma\.([A-Za-z_][A-Za-z0-9_]*)\.""")
-_DB_SQL_RE = re.compile(r"""\b(?:FROM|INTO|UPDATE)\s+([a-zA-Z_][a-zA-Z0-9_]{2,})""")
+from .flow_graph import extract_e2e_flows, _normalize_api_path
 
 
-def _normalize_api_path(raw: str) -> str:
-    p = (raw or "").strip()
-    if "://" in p:
-        idx = p.find("/api/")
-        p = p[idx:] if idx >= 0 else p
-    p = p.split("?", 1)[0].split("#", 1)[0]
-    # Normalize template interpolations ${...}, FastAPI {id}, Flask <id>, Express :id, Next [id]
-    p = re.sub(r"\$\{[^}]+\}", "{param}", p)
-    p = re.sub(r"\{[^}]+\}", "{param}", p)
-    p = re.sub(r"<[^>:]+(?::[^>]+)?>", "{param}", p)
-    p = re.sub(r"/:[A-Za-z_][A-Za-z0-9_]*", "/{param}", p)
-    p = re.sub(r"/\[[^\]]+\]", "/{param}", p)
-    return "/" + p.strip("/")
-
-
-def extract_e2e_flows(
-    files: list[tuple[str, str, str]],
-    deps: list[tuple[str, str]],
-    commit_sha: str,
-) -> dict:
-    """Link Frontend API calls -> Backend route handlers -> Database models/tables."""
-    file_map = {p: c for p, _, c in files}
-    adj: dict[str, list[str]] = defaultdict(list)
-    for src, dst in deps:
-        adj[src].append(dst)
-
-    # 1. Extract all backend HTTP routes
-    backend_routes: list[dict] = []
-    for path, lang, content in files:
-        if lang not in ("python", "typescript", "javascript"):
-            continue
-        for r in extract_routes(path, content):
-            norm_route = _normalize_api_path(r["route"])
-            backend_routes.append({**r, "norm_route": norm_route})
-
-    # 2. Extract frontend HTTP /api/... callers
-    frontend_calls: list[dict] = []
-    for path, lang, content in files:
-        norm_p = path.replace("\\", "/").lower()
-        if not norm_p.endswith((".ts", ".tsx", ".js", ".jsx", ".vue")):
-            continue
-        if norm_p.endswith("route.ts") or norm_p.endswith("route.js"):
-            continue
-        if any(seg in norm_p.split("/") for seg in ("test", "tests", "__tests__")):
-            continue
-
-        seen_call: set[tuple[int, str]] = set()
-        lines = content.splitlines()
-
-        def _add_fe_call(line_no: int, raw_url: str, method: str) -> None:
-            norm_u = _normalize_api_path(raw_url)
-            if not norm_u.startswith("/api/"):
-                return
-            key = (line_no, norm_u)
-            if key in seen_call:
-                return
-            seen_call.add(key)
-            snippet = lines[line_no - 1].strip()[:180] if 1 <= line_no <= len(lines) else ""
-            frontend_calls.append({
-                "path": path,
-                "line_start": line_no,
-                "line_end": min(len(lines), line_no + 2),
-                "norm_route": norm_u,
-                "raw_route": raw_url.split("?", 1)[0],
-                "method": method.upper() if method else "",
-                "snippet": snippet,
-            })
-
-        for pat, explicit_method in (
-            (_FE_AXIOS_RE, True),
-            (_FE_REQUEST_RE, False),
-            (_FE_TEMPLATE_FETCH_RE, False),
-            (_FE_FETCH_RE, False),
-        ):
-            for m in pat.finditer(content):
-                line_no = content[: m.start()].count("\n") + 1
-                if explicit_method:
-                    method = m.group(1).upper()
-                    raw_url = m.group(2)
-                else:
-                    raw_url = m.group(1)
-                    window = content[m.start(): m.start() + 220]
-                    mm = _FE_METHOD_NEAR_RE.search(window)
-                    method = mm.group(1).upper() if mm else "GET"
-                _add_fe_call(line_no, raw_url, method)
-
-    # Index DB model definitions across repo so we can locate model path + line
-    model_defs: dict[str, tuple[str, int]] = {}
-    model_def_re = re.compile(r"^\s*(?:class|model|interface)\s+([A-Z][A-Za-z0-9_]+)", re.M)
-    for path, lang, content in files:
-        pl = path.lower()
-        if any(k in pl for k in ("model", "schema", "entity", "prisma", "database", "db")):
-            for m in model_def_re.finditer(content):
-                name = m.group(1)
-                if name not in model_defs:
-                    ln = content[: m.start()].count("\n") + 1
-                    model_defs[name] = (path, ln)
-
-    # Group frontend calls by normalized route
-    fe_by_route: dict[str, list[dict]] = defaultdict(list)
-    for fc in frontend_calls:
-        fe_by_route[fc["norm_route"]].append(fc)
-
-    flows: list[dict] = []
-    cross_edges: list[tuple[str, str]] = []
-    seen_cross: set[tuple[str, str]] = set()
-    matched_fe_count = 0
-    db_linked_count = 0
-
-    for r in backend_routes[:250]:
-        b_path = r["path"]
-        b_content = file_map.get(b_path, "")
-        b_lines = b_content.splitlines()
-        h_start = max(1, int(r.get("handler_line_start") or r["line_start"]))
-        h_end = min(len(b_lines), int(r.get("handler_line_end") or min(len(b_lines), h_start + 35)))
-        handler_slice = "\n".join(b_lines[h_start - 1 : h_end])
-
-        # Find touched DB models in handler slice or imported DB modules
-        touched_models: list[dict] = []
-        seen_models: set[str] = set()
-        for pat in (_DB_SELECT_RE, _DB_SESSION_RE, _DB_PRISMA_RE):
-            for m in pat.finditer(handler_slice):
-                m_name = m.group(1)
-                if m_name in ("HTTPException", "Session", "Request", "Response", "Query", "Depends"):
-                    continue
-                if m_name not in seen_models:
-                    seen_models.add(m_name)
-                    m_path, m_line = model_defs.get(m_name, (b_path, h_start + handler_slice[: m.start()].count("\n")))
-                    touched_models.append({"name": m_name, "path": m_path, "line_start": m_line})
-
-        if not touched_models:
-            for m in _DB_SQL_RE.finditer(handler_slice):
-                tbl = m.group(1)
-                if tbl.lower() not in ("select", "where", "values", "table") and tbl not in seen_models:
-                    seen_models.add(tbl)
-                    touched_models.append({"name": tbl, "path": b_path, "line_start": h_start + handler_slice[: m.start()].count("\n")})
-
-        # Also check imported DB/model files
-        if not touched_models:
-            for imp in adj.get(b_path, [])[:6]:
-                if any(k in imp.lower() for k in ("model", "schema", "database", "db", "prisma", "sql")):
-                    touched_models.append({"name": posixpath.basename(imp), "path": imp, "line_start": 1})
-
-        # Match frontend callers
-        candidates_fe = fe_by_route.get(r["norm_route"], [])
-        r_methods = set(r.get("methods") or [])
-        fe_match = None
-        if candidates_fe:
-            fe_match = next((c for c in candidates_fe if not r_methods or c["method"] in r_methods), candidates_fe[0])
-            matched_fe_count += 1
-            if fe_match["path"] != b_path and (fe_match["path"], b_path) not in seen_cross:
-                seen_cross.add((fe_match["path"], b_path))
-                cross_edges.append((fe_match["path"], b_path))
-
-        if touched_models:
-            db_linked_count += 1
-
-        verified = (
-            "full_stack" if (fe_match and touched_models)
-            else "frontend_api" if fe_match
-            else "backend_db" if touched_models
-            else "api_only"
-        )
-        flows.append({
-            "id": f"{','.join(r_methods) or 'API'}:{r['route']}:{b_path}:{r['line_start']}",
-            "methods": list(r_methods) or ["API"],
-            "route": r["route"],
-            "norm_route": r["norm_route"],
-            "verified": verified,
-            "frontend": {
-                "path": fe_match["path"],
-                "line_start": fe_match["line_start"],
-                "line_end": fe_match["line_end"],
-                "snippet": fe_match["snippet"],
-            } if fe_match else None,
-            "backend": {
-                "path": b_path,
-                "handler": r["handler"],
-                "line_start": r["line_start"],
-                "line_end": r["handler_line_end"],
-            },
-            "data_models": touched_models[:4],
-        })
-
-    # Put richest full_stack flows first
-    rank = {"full_stack": 0, "frontend_api": 1, "backend_db": 2, "api_only": 3}
-    flows.sort(key=lambda fl: (rank.get(fl["verified"], 9), fl["route"]))
-
-    return {
-        "commit_sha": commit_sha,
-        "summary": {
-            "total_routes": len(backend_routes),
-            "matched_frontend_calls": matched_fe_count,
-            "db_linked_routes": db_linked_count,
-            "cross_layer_edges_count": len(cross_edges),
-        },
-        "cross_layer_edges": [{"source": s, "target": t, "kind": "api_call"} for s, t in cross_edges],
-        "flows": flows[:150],
-    }
-
-
-# ---------------------------------------------------------------------------
 # 2. Real-World Security & Secret Exposure Audit
 # ---------------------------------------------------------------------------
 
@@ -1299,7 +1088,7 @@ _DYN_IMP_RE = re.compile(r"""\b(?:import\(|__import__\(|importlib\.import_module
 def build_coverage_report(
     files: list[tuple[str, str, str]],
     deps: list[tuple[str, str]],
-    skipped_files: dict[str, str],
+    skipped_files: dict[str, int],
     commit_sha: str,
     lang: str = "vi",
 ) -> dict:
@@ -1343,10 +1132,15 @@ def build_coverage_report(
                 else:
                     external_imports += 1
 
+    from .architecture_layers import infer_file_language
+
     e2e = extract_e2e_flows(files, deps, commit_sha)
-    lang_counts = Counter(lg for _, lg, _ in files)
+    lang_counts = Counter(infer_file_language(p, lg) for p, lg, _ in files)
     files_read = len(files)
-    files_total = files_read + len(skipped_files)
+    counts = {key: value for key, value in skipped_files.items() if type(value) is int and value > 0}
+    excluded_dirs = counts.pop("excluded_dir", 0)
+    skipped_count = sum(counts.values())
+    files_total = files_read + skipped_count
 
     limitations: list[str] = []
     if dynamic_imports > 0:
@@ -1366,7 +1160,9 @@ def build_coverage_report(
         "commit_sha": commit_sha,
         "files_read": files_read,
         "files_total": files_total,
-        "skipped_count": len(skipped_files),
+        "skipped_count": skipped_count,
+        "skipped_reasons": counts,
+        "excluded_dirs": excluded_dirs,
         "imports": {
             "local_resolved": local_resolved,
             "local_total": local_resolved + len(local_unresolved),
@@ -1380,8 +1176,24 @@ def build_coverage_report(
             "db_linked": e2e["summary"]["db_linked_routes"],
         },
         "languages": [
-            {"language": lg, "files": cnt, "ast_mode": "full_ast" if lg == "python" else "static_regex"}
-            for lg, cnt in lang_counts.most_common(10)
+            {
+                "language": lg,
+                "files": cnt,
+                "ast_mode": (
+                    "full_ast"
+                    if lg == "python"
+                    else "tree_sitter_ast"
+                    if lg in {
+                        "php", "blade", "java", "csharp", "go", "rust", "ruby", "kotlin",
+                        "scala", "swift", "dart", "lua", "c", "cpp", "css", "scss", "html",
+                        "sql", "shell", "r", "elixir", "groovy", "haskell", "perl", "zig",
+                    }
+                    else "static_regex"
+                    if lg in {"javascript", "typescript"}
+                    else "source_only"
+                ),
+            }
+            for lg, cnt in lang_counts.most_common()
         ],
         "limitations": limitations,
     }

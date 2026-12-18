@@ -1,0 +1,122 @@
+{
+  "Click": {
+    "repo": "https://github.com/pallets/click.git",
+    "revision": "934813e4d421071a1b3db3973c02fe2721359a6e",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/pallets/click.git",
+    "notice": "LICENSES/Click.txt",
+    "notice_sha256": "757302fe7c41e7026fa46d3315ea8604ed5295fc95c2256d9b38adac43f6fbe5"
+  },
+  "2048": {
+    "repo": "https://github.com/gabrielecirulli/2048.git",
+    "revision": "478b6ec346e3787f589e4af751378d06ded4cbbc",
+    "split": "validation",
+    "license": "MIT",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/gabrielecirulli/2048.git",
+    "notice": "LICENSES/2048.txt",
+    "notice_sha256": "6da90d623a9fe2ee8993f5239e3bcf03fdeb5d36bfa0622d2a57cb25ade0402c"
+  },
+  "Flask": {
+    "repo": "https://github.com/pallets/flask.git",
+    "revision": "ab8149664182b662453a563161aa89013c806dc9",
+    "split": "test",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/pallets/flask.git",
+    "notice": "LICENSES/Flask.txt",
+    "notice_sha256": "4631ec0db5fd90a547e336817264c6798214338146f8ac94b4a57f96ee8c9ec4"
+  },
+  "RealWorld": {
+    "repo": "https://github.com/gothinkster/realworld.git",
+    "revision": "4248dbe042138a357578c15a655a38c12abba353",
+    "split": "test",
+    "license": "MIT",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/gothinkster/realworld.git",
+    "notice": "LICENSES/RealWorld.txt",
+    "notice_sha256": "39ef0f6ae5f47873b76b66929d001003fe85710ed26b42e28bb853757810276c"
+  },
+  "chi": {
+    "repo": "https://github.com/go-chi/chi.git",
+    "revision": "71307f9b7e4e9527638bc951c42b782cd1560331",
+    "split": "train",
+    "license": "MIT",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/go-chi/chi.git",
+    "notice": "LICENSES/chi.txt",
+    "notice_sha256": "37808a0b0de20e89268beac2d5cd0443646640025d66669574ad71c2abf72d4c"
+  },
+  "express": {
+    "repo": "https://github.com/expressjs/express.git",
+    "revision": "cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4",
+    "split": "test",
+    "license": "MIT",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/expressjs/express.git",
+    "notice": "LICENSES/express.txt",
+    "notice_sha256": "3df0132f30cd7cca33e738a679f4e51f74430c8e0a76a6547e25c192d6d74cad"
+  },
+  "itsdangerous": {
+    "repo": "https://github.com/pallets/itsdangerous.git",
+    "revision": "096c8d42545d3b68ea21a4f890fb2b2d8979c0bd",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/pallets/itsdangerous.git",
+    "notice": "LICENSES/itsdangerous.txt",
+    "notice_sha256": "b3f7620467c0781acabb70d6b4932a46949f21aa1dbb932f75a6abdc0221900e"
+  },
+  "httpx": {
+    "repo": "https://github.com/encode/httpx.git",
+    "revision": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.md",
+    "source_family": "https://github.com/encode/httpx.git",
+    "notice": "LICENSES/httpx.txt",
+    "notice_sha256": "eb237e056a490d1f290e4dfa3cc342a04c64a89701385f86a847cdbe4d21957d"
+  },
+  "pytest": {
+    "repo": "https://github.com/pytest-dev/pytest.git",
+    "revision": "b55ab2aabb68c0ce94c3903139b062d0c2790152",
+    "split": "train",
+    "license": "MIT",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/pytest-dev/pytest.git",
+    "notice": "LICENSES/pytest.txt",
+    "notice_sha256": "0cc5ea2ce3cbae09ce9581e64a70bff7b74fef07f6b295597ab6a2cdead840d1"
+  },
+  "jinja": {
+    "repo": "https://github.com/pallets/jinja.git",
+    "revision": "15206881c006c79667fe5154fe80c01c65410679",
+    "split": "train",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.txt",
+    "source_family": "https://github.com/pallets/jinja.git",
+    "notice": "LICENSES/jinja.txt",
+    "notice_sha256": "648f89f9f453977f9ad8af2b1f06fb313c49b9b73a33f485ab5b436975a04186"
+  },
+  "starlette": {
+    "repo": "https://github.com/encode/starlette.git",
+    "revision": "4a811767bcba6e933bf7a8b48edef5993ce8948e",
+    "split": "validation",
+    "license": "BSD-3-Clause",
+    "license_path": "LICENSE.md",
+    "source_family": "https://github.com/encode/starlette.git",
+    "notice": "LICENSES/starlette.txt",
+    "notice_sha256": "38184b047d9c147baaa1b78de5ccbddb838965582493f1d83f7846242c7d4682"
+  },
+  "requests": {
+    "repo": "https://github.com/psf/requests.git",
+    "revision": "0e322af87745eff34caffe4df68456ebc20d9068",
+    "split": "test",
+    "license": "Apache-2.0",
+    "license_path": "LICENSE",
+    "source_family": "https://github.com/psf/requests.git",
+    "notice": "LICENSES/requests.txt",
+    "notice_sha256": "88046bf22d5b4f4b8cc85079ae6aae5424a3a1999db952ed152828ff325b2c6d"
+  }
+}

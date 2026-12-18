@@ -73,6 +73,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # ---------------------------------------------------------------------------
 
 class RegisterRequest(BaseModel):
+    code: str | None = None
     email: str
     name: str | None = None
     password: str | None = None
@@ -87,17 +88,17 @@ class LoginRequest(BaseModel):
 def _hash_password(password: str) -> str:
     import hashlib
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
-    return f"pbkdf2_sha256${salt}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 600_000)
+    return f"pbkdf2_v2${salt}${dk.hex()}"
 
 
 def _verify_password(password: str, stored: str) -> bool:
     import hashlib, hmac
     parts = (stored or "").split("$")
-    if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
+    if len(parts) != 3 or parts[0] not in ("pbkdf2_sha256", "pbkdf2_v2"):
         return False
     _, salt, expected = parts
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 600_000 if parts[0] == "pbkdf2_v2" else 120_000).hex()
     return hmac.compare_digest(dk, expected)
 
 
@@ -197,6 +198,8 @@ def auth_status(request: Request):
         oauth_warnings.append(f"Request origin ({origin}) differs from PUBLIC_URL ({settings.public_url.rstrip('/')})")
 
     return {
+        "email_verification": is_prod,
+        "smtp_ready": bool(settings.smtp_host and settings.smtp_from),
         "auth_configured": bool(settings.auth_secret),
         "github_oauth_configured": gh_oauth_ok,
         "google_oauth_configured": google_oauth_ok,
@@ -365,6 +368,10 @@ def _build_session_redirect(origin: str, jwt_token: str, next_path: str = "/libr
     """Redirect to /login with the JWT fragment and set the session cookie."""
     safe_next = _safe_next_path(next_path, default="/library")
     query = f"?next={quote(safe_next, safe='/?=&')}" if safe_next != "/library" else ""
+    if get_settings().environment.lower() == "production":
+        response = RedirectResponse(url=origin + safe_next, status_code=302)
+        _cookie(response, jwt_token)
+        return response
     response = RedirectResponse(url=f"{origin}/login{query}#session_token={jwt_token}", status_code=302)
     response.set_cookie(
         key="session_token",
@@ -527,7 +534,8 @@ def _exchange_oauth_profile(
             avatar_url = gh_user.get("avatar_url")
             email = gh_user.get("email")
 
-            if not email:
+            if settings.environment.lower()=="production" or not email:
+                email = None
                 emails_resp = client.get("https://api.github.com/user/emails", headers=gh_headers)
                 emails = _safe_json(emails_resp) if emails_resp.status_code == 200 else []
                 if isinstance(emails, list):
@@ -535,7 +543,9 @@ def _exchange_oauth_profile(
                     primary_verified = next((e["email"] for e in valid_emails if e.get("primary") and e.get("verified")), None)
                     primary_any = next((e["email"] for e in valid_emails if e.get("primary")), None)
                     any_verified = next((e["email"] for e in valid_emails if e.get("verified")), None)
-                    email = primary_verified or primary_any or any_verified or (valid_emails[0]["email"] if valid_emails else None)
+                    email = primary_verified or any_verified
+                    if settings.environment.lower() != "production":
+                        email = email or primary_any or (valid_emails[0]["email"] if valid_emails else None)
                 if not email:
                     uid = provider_id or "0"
                     email = f"{uid}+{login}@users.noreply.github.com"
@@ -574,6 +584,8 @@ def _exchange_oauth_profile(
                 raise HTTPException(status_code=400, detail="google_profile_failed")
             raw_pid = g_user.get("sub") if g_user.get("sub") is not None else g_user.get("id")
             provider_id = str(raw_pid) if raw_pid is not None else None
+            if settings.environment.lower()=="production" and g_user.get("email_verified") is not True:
+                raise HTTPException(400, "google_unverified_email")
             email = g_user.get("email")
             name = g_user.get("name")
             avatar_url = g_user.get("picture")
@@ -656,6 +668,7 @@ def oauth_callback(
     provider: str,
     payload: OAuthCallbackRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     """API-mode OAuth code exchange (called from frontend JS, not browser redirect)."""
@@ -667,9 +680,13 @@ def oauth_callback(
 
     callback_url = payload.redirect_uri
     link_user_id: str | None = None
+    if not payload.state and settings.environment.lower()=="production":
+        raise HTTPException(400,"invalid_state")
     if payload.state:
         state_data = _decode_oauth_state(payload.state, provider, settings)
-        callback_url = callback_url or state_data.get("callback_url")
+        if callback_url and callback_url != state_data.get("callback_url"):
+            raise HTTPException(400,"invalid_callback")
+        callback_url = state_data.get("callback_url")
         link_user_id = state_data.get("link_user_id")
 
     try:
@@ -691,6 +708,9 @@ def oauth_callback(
     jwt_token = create_access_token(user.id, tenant_id, db=db, request=request)
     db.commit()
     log_auth_event(db, "oauth_success", user_id=user.id, provider=provider, request=request)
+    if settings.environment.lower()=="production":
+        _cookie(response,jwt_token)
+        jwt_token=""
     return TokenResponse(access_token=jwt_token, user_id=user.id, tenant_id=tenant_id)
 
 
@@ -788,7 +808,7 @@ def create_magic_link(
 
     settings = get_settings()
     is_prod = settings.environment.lower() == "production"
-    if (is_prod or not settings.allow_dev_login) and not current_user:
+    if is_prod or not settings.allow_dev_login:
         raise HTTPException(
             status_code=403,
             detail="Magic-link generation requires an active session when dev login is disabled",
@@ -848,12 +868,12 @@ def verify_magic_link(
 # POST /api/auth/register - dev only
 # ---------------------------------------------------------------------------
 @router.post("/register", response_model=TokenResponse)
-def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
-    """Create user + personal tenant (development only)."""
+def register(payload: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    """Production accounts require proof of email ownership and a password."""
     check_rate_limit("register", request, max_hits=10, window_seconds=60)
 
     settings = get_settings()
-    if settings.environment.lower() == "production" or (not settings.allow_dev_login and not payload.password):
+    if (settings.environment.lower() == "production" or not settings.allow_dev_login) and not payload.password:
         raise HTTPException(status_code=403, detail="Development registration is disabled in production")
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="AUTH_SECRET not configured")
@@ -862,6 +882,10 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Invalid email address")
 
+    if settings.environment.lower()=="production":
+        _check_allowed_email_domain(email,settings)
+        _require_code(email,"register",payload.code,"")
+        _require_password(payload.password)
     existing = db.scalar(select(User).where(User.email == email))
     if existing:
         raise HTTPException(status_code=409, detail="User already exists")
@@ -885,6 +909,9 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     token = create_access_token(user.id, tenant.id, db=db, request=request)
     db.commit()
     log_auth_event(db, "login_success", user_id=user.id, provider="dev_register", request=request)
+    if settings.environment.lower()=="production":
+        _cookie(response, token)
+        token = ""
     return TokenResponse(access_token=token, user_id=user.id, tenant_id=tenant.id)
 
 
@@ -892,12 +919,12 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
 # POST /api/auth/login - dev only
 # ---------------------------------------------------------------------------
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    """Dev login by email (development only)."""
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    """Authenticate by password. Passwordless development sign-in is explicitly gated."""
     check_rate_limit("dev_login", request, max_hits=10, window_seconds=60)
 
     settings = get_settings()
-    if settings.environment.lower() == "production" or (not settings.allow_dev_login and not payload.password):
+    if (settings.environment.lower() == "production" or not settings.allow_dev_login) and not payload.password:
         raise HTTPException(status_code=403, detail="Development login is disabled in production")
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="AUTH_SECRET not configured")
@@ -905,11 +932,17 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
     if not user:
+        if settings.environment.lower()=="production":
+            raise HTTPException(401,"Invalid email or password")
         log_auth_event(db, "login_failed", provider="password_login", request=request, success=False,
                        detail="user_not_found")
         db.commit()
         raise HTTPException(status_code=404, detail="User not found")
 
+    if settings.environment.lower()=="production" or not settings.allow_dev_login:
+        _check_allowed_email_domain(email,settings)
+        if not user.password_hash:
+            raise HTTPException(401,"Invalid email or password")
     if user.password_hash:
         if not payload.password or not _verify_password(payload.password, user.password_hash):
             log_auth_event(db, "login_failed", user_id=user.id, provider="password_login", request=request, success=False, detail="invalid_password")
@@ -926,6 +959,9 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     token = create_access_token(user.id, membership.tenant_id, db=db, request=request)
     db.commit()
     log_auth_event(db, "login_success", user_id=user.id, provider="dev_login", request=request)
+    if settings.environment.lower()=="production":
+        _cookie(response, token)
+        token = ""
     return TokenResponse(access_token=token, user_id=user.id, tenant_id=membership.tenant_id)
 
 
@@ -947,6 +983,7 @@ def logout(
                        detail=f"jti={jti[:8]}")
         db.commit()
     response.delete_cookie(key="session_token", path="/")
+    response.delete_cookie(key="arch_account", path="/")
     return {"detail": "Logged out successfully"}
 
 
@@ -1010,6 +1047,8 @@ def update_profile(
     if payload.email is not None:
         new_email = payload.email.strip().lower()
         if new_email and new_email != user.email:
+            if get_settings().environment.lower()=="production":
+                raise HTTPException(400,"Email change requires verification")
             import re
             if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", new_email):
                 raise HTTPException(status_code=400, detail="Địa chỉ email không đúng định dạng.")
@@ -1243,3 +1282,99 @@ def list_github_repos(user: User = Depends(get_current_user), db: Session = Depe
             "message": f"GitHub App authentication error: {str(exc)}",
             "repositories": [],
         }
+
+
+def _cookie(response, token):
+    settings = get_settings()
+    claims = jwt.decode(token, settings.auth_secret, algorithms=[ALGORITHM])
+    ttl = max(0, int(claims["exp"] - time.time()))
+    response.set_cookie("session_token",token,max_age=ttl,secure=True,httponly=True,samesite="lax")
+    response.set_cookie("arch_account",claims["sub"],max_age=ttl,secure=True,samesite="lax")
+
+
+class EmailAction(BaseModel):
+    email: str
+    purpose: str = "reset"
+    code: str | None = None
+    password: str | None = None
+
+
+def _require_password(password):
+    if not password or not 12 <= len(password) <= 256:
+        raise HTTPException(422,"Mật khẩu cần từ 12 đến 256 ký tự.")
+
+
+def _mail_code(email, purpose, version, offset=0):
+    import hmac
+    settings = get_settings()
+    if not settings.auth_secret:
+        raise HTTPException(503,"AUTH_SECRET is required")
+    # Stateless, purpose-bound. Rotation of the password invalidates reset codes.
+    slot = int(time.time() // 300) - offset
+    msg = f"mail-v1|{slot}|{purpose}|{email}|{version}".encode()
+    digest = hmac.digest(settings.auth_secret.encode(), msg, "sha256")
+    return str(int.from_bytes(digest, "big") % 100000000).zfill(8)
+
+
+def _require_code(email,purpose,code,version):
+    if not code or not code.isascii() or not any(
+        secrets.compare_digest(code,_mail_code(email,purpose,version,i)) for i in (0,1)
+    ):
+        raise HTTPException(400,"Mã xác nhận không hợp lệ hoặc đã hết hạn.")
+
+
+def _send_code(email,code,purpose):
+    import smtplib, ssl
+    from email.message import EmailMessage
+    cfg = get_settings()
+    mail = EmailMessage()
+    mail["From"], mail["To"] = cfg.smtp_from, email
+    action = "đăng ký" if purpose=="register" else "đặt lại mật khẩu"
+    mail["Subject"] = f"Archaeologist · Xác nhận {action}"
+    mail.set_content(f"Mã {action} của bạn là {code}. Vui lòng dùng trong 5 phút. Không chia sẻ mã này.")
+    context = ssl.create_default_context()
+    try:
+        with (smtplib.SMTP_SSL(cfg.smtp_host,cfg.smtp_port,timeout=10,context=context)
+              if cfg.smtp_ssl else smtplib.SMTP(cfg.smtp_host,cfg.smtp_port,timeout=10)) as smtp:
+            if not cfg.smtp_ssl:
+                smtp.starttls(context=context)
+            if cfg.smtp_user:
+                smtp.login(cfg.smtp_user,cfg.smtp_password)
+            smtp.send_message(mail)
+    except (OSError,smtplib.SMTPException):
+        raise HTTPException(503,"Không thể gửi thư xác nhận.") from None
+
+
+@router.post("/email-code")
+def email_code(payload: EmailAction, request: Request, db: Session=Depends(get_db)):
+    import re
+    check_rate_limit("email-code",request,max_hits=4,window_seconds=300)
+    email = payload.email.lower().strip()
+    cfg = get_settings()
+    if payload.purpose not in ("register","reset") or not re.fullmatch(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}",email):
+        raise HTTPException(422,"Email không hợp lệ.")
+    if not cfg.smtp_host or not cfg.smtp_from:
+        raise HTTPException(503,"Chưa cấu hình SMTP_HOST và SMTP_FROM.")
+    _check_allowed_email_domain(email,cfg)
+    user = db.scalar(select(User).where(User.email==email))
+    if (payload.purpose=="register" and not user) or (payload.purpose=="reset" and user):
+        version = (user.id + (user.password_hash or "")) if user else ""
+        _send_code(email,_mail_code(email,payload.purpose,version),payload.purpose)
+    return {"status":"accepted"}
+
+
+@router.post("/reset-password")
+def reset_password(payload: EmailAction, request: Request, db: Session=Depends(get_db)):
+    from sqlalchemy import update
+    check_rate_limit("reset",request,max_hits=5,window_seconds=600)
+    email = payload.email.lower().strip()
+    _require_password(payload.password)
+    user = db.scalar(select(User).where(User.email==email).with_for_update())
+    if not user:
+        raise HTTPException(400,"Mã xác nhận không hợp lệ hoặc đã hết hạn.")
+    _require_code(email,"reset",payload.code,user.id+(user.password_hash or ""))
+    user.password_hash = _hash_password(payload.password)
+    db.execute(update(AuthSession).where(AuthSession.user_id==user.id,AuthSession.revoked_at.is_(None))
+               .values(revoked_at=_dt.datetime.now(_dt.timezone.utc)))
+    db.commit()
+    return {"status":"reset"}

@@ -323,3 +323,19 @@ def test_zip_upload_skips_macosx_and_summary_infers_specific_domain():
     roles = data["code_insights"]["directory_roles"]
     assert any("sub_dirs" in r for r in roles)
 
+    payload = {
+        "message": "open backend/routers/books.py",
+        "project_id": repo_id,
+        "commit_sha": sha,
+        "stream": False,
+    }
+    navigation = client.post("/api/chat", headers=headers, json=payload)
+    assert navigation.status_code == 200, navigation.text
+    assert navigation.json()["navigation_action"] == {
+        "kind": "source", "repository_id": repo_id, "path": "backend/routers/books.py",
+        "commit_sha": sha, "line_start": 1, "line_end": 1,
+    }
+    other = _make_user("zip_domain_other_tenant@example.com")
+    denied = client.post("/api/chat", headers=_auth_header(other["access_token"]), json=payload)
+    assert denied.status_code == 403, denied.text
+

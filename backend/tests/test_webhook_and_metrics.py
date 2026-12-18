@@ -117,6 +117,7 @@ def test_llm_synthesize_includes_multi_turn_history(monkeypatch):
             return FakeResp()
 
     s = llm.get_settings()
+    monkeypatch.setattr(s, "llm_provider", "openai_compatible")
     monkeypatch.setattr(s, "llm_base_url", "https://example.com/v1")
     monkeypatch.setattr(s, "llm_api_key", "sk-test")
     monkeypatch.setattr(s, "llm_model", "test-model")

@@ -3,21 +3,19 @@
 import Link from "next/link";
 import ArchitectureFigure from "../../components/ArchitectureFigure";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, saveRepoShareToken, type JobInfo, type Repo, type SourceLocation } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
-import { Ask, Contributors, Files, Graph, Timeline } from "../../components/RepoPanels";
-import ProjectSummary from "../../components/ProjectSummary";
+import { Contributors, Files, Timeline } from "../../components/RepoPanels";
+import LearningPanel from "../../components/LearningPanel";
 import Icon, { type IconName } from "../../components/Icon";
 import ReportExportModal from "../../components/ReportExportModal";
-import FeatureEvidencePanel from "../../components/FeatureEvidencePanel";
 import ErdStudio from "../../components/ErdStudio";
-import EssentialToolkitPanel from "../../components/EssentialToolkitPanel";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf } from "../../components/WorkspaceUI";
 
-type MainTab = "overview" | "features" | "erd" | "toolkit" | "code" | "ai";
-type CodeSubTab = "ide" | "graph" | "contributors";
+type MainTab = "overview" | "features" | "architecture" | "code" | "graph" | "erd" | "discovery" | "findings" | "handoff" | "report";
+type CodeSubTab = "ide" | "contributors";
 
 const ANALYSIS_STAGES = [
   { key: "cloning", en: "Clone & Fetch", vi: "Tải mã nguồn", tier: 0 },
@@ -29,7 +27,8 @@ const ANALYSIS_STAGES = [
 ] as const;
 
 function stageIndexFromPhase(phase?: string): number {
-  if (!phase || phase === "queued" || phase === "claimed") return 0;
+  if (!phase || ["queued", "claimed", "recovered", "extracting"].includes(phase)) return 0;
+  if (phase === "filtering" || phase === "inserting") return 1;
   const idx = ANALYSIS_STAGES.findIndex((s) => s.key === phase);
   if (idx >= 0) return idx;
   if (phase === "completed" || phase === "snapshot_reused") return 5;
@@ -49,27 +48,27 @@ function ongoing(status?: string) {
 
 function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab; toolkitMode?: "onboarding" | "security" } {
   switch ((raw || "").toLowerCase()) {
+    case "architecture":return {main:"architecture",sub:"ide"};
+    case "handoff":return {main:"handoff",sub:"ide"};
+    case "plan":
     case "toolkit":
     case "onboarding":
-      return { main: "toolkit", sub: "ide", toolkitMode: "onboarding" };
+      return { main: "discovery", sub: "ide", toolkitMode: "onboarding" };
     case "security":
     case "secrets":
-      return { main: "toolkit", sub: "ide", toolkitMode: "security" };
+      return { main: "findings", sub: "ide", toolkitMode: "security" };
     case "features":
       return { main: "features", sub: "ide" };
     case "code":
     case "timeline":
       return { main: "code", sub: "ide" };
-    case "dependencies":
-    case "graph":
-      return { main: "code", sub: "graph" };
+    case "dependencies":case "graph":return {main:"graph",sub:"ide"};
+    case "discovery": case "impact": return {main:"discovery", sub:"ide"};
     case "erd":
     case "schema":
-    case "discovery":
       return { main: "erd", sub: "ide" };
-    case "ai":
-    case "ask":
-      return { main: "ai", sub: "ide" };
+    case "findings":
+      return { main: "findings", sub: "ide" };
     default:
       return { main: "overview", sub: "ide" };
   }
@@ -78,17 +77,20 @@ function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab; to
 function Workspace({ id }: { id: string }) {
   const { t, locale } = useI18n();
   const vi = locale === "vi";
+  const [analysisName,setAnalysisName]=useState("");
   const [repo, setRepo] = useState<Repo | null>(null);
   const [job, setJob] = useState<JobInfo | null>(null);
   const [tab, setTab] = useState<MainTab>("overview");
-  const [toolkitMode, setToolkitMode] = useState<"onboarding" | "security">("onboarding");
   const [codeSubtab, setCodeSubtab] = useState<CodeSubTab>("ide");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [timelineRequest, setTimelineRequest] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const chat = useChat();
   const { setOpen: setChatOpen, setWorkspace, pending, setPending } = chat;
   const [location, setLocation] = useState<SourceLocation | null>(null);
   const [cited, setCited] = useState<SourceLocation[]>([]);
   const [editedFiles, setEditedFiles] = useState<Record<string, string>>({});
+  const streamingJob = useRef("");
   const [zipBusy, setZipBusy] = useState(false);
   const [zipErr, setZipErr] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
@@ -96,74 +98,113 @@ function Workspace({ id }: { id: string }) {
   const [shareCopied, setShareCopied] = useState(false);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`arch_edits_${id}`);
-      if (raw) setEditedFiles(JSON.parse(raw));
-    } catch {}
-  }, [id]);
+    setEditedFiles({});
+  }, [id, repo?.snapshot?.commit_sha]);
 
-  // Honor ?tab= and persist ?share= token on mount
+  const navigateWorkspace = useCallback((target: string) => {
+    if (target === "report") {
+      setReportOpen(true);
+      return;
+    }
+    if (target === "ai" || target === "ask") {
+      setChatOpen(true);
+      return;
+    }
+    const mapped = mapInitialTab(target);
+    window.scrollTo({top:0,behavior:"instant"});
+    setTab(mapped.main);
+    const url=new URL(window.location.href);
+    url.searchParams.set("tab",mapped.main);
+    window.history.replaceState(window.history.state,"",url);
+    setCodeSubtab(mapped.sub);
+    if (target === "timeline") setTimelineRequest((value) => value + 1);
+  }, [setChatOpen]);
+
+  // Honor ?tab=, persist ?share= token on mount, and listen for topbar tab jumps
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const shareTok = params.get("share");
     if (shareTok) {
       saveRepoShareToken(id, shareTok);
     }
-    const mapped = mapInitialTab(params.get("tab"));
-    setTab(mapped.main);
-    setCodeSubtab(mapped.sub);
-    if (mapped.toolkitMode) setToolkitMode(mapped.toolkitMode);
-  }, [id]);
+    navigateWorkspace(params.get("tab") ?? "overview");
+    const onTabEvent = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (typeof next === "string" && next) navigateWorkspace(next);
+    };
+    window.addEventListener("arch-workspace-tab", onTabEvent);
+    return () => window.removeEventListener("arch-workspace-tab", onTabEvent);
+  }, [id, navigateWorkspace]);
+
+  useEffect(() => {
+    if (timelineRequest && tab === "code" && codeSubtab === "ide") {
+      document.getElementById("repo-timeline")?.setAttribute("open","");
+      document.getElementById("repo-timeline")?.scrollIntoView({ block: "start" });
+    }
+  }, [timelineRequest, tab, codeSubtab, repo?.snapshot?.id]);
 
   const handleApplyEdit = useCallback(
     (path: string, content: string) => {
       setEditedFiles((prev) => {
         const next = { ...prev, [path]: content };
-        try {
-          localStorage.setItem(`arch_edits_${id}`, JSON.stringify(next));
-        } catch {}
         return next;
       });
     },
-    [id]
+    []
   );
 
+  useEffect(()=>{
+    const impact=(ev:Event)=>{
+      const {repoId,selected}=(ev as CustomEvent<{repoId:string;selected:SourceLocation}>).detail;
+      if(repoId!==id || selected.commit_sha!==repo?.snapshot?.commit_sha)return;
+      setLocation(selected);
+      navigateWorkspace("discovery");
+    };
+    window.addEventListener("arch-impact",impact);
+    return ()=>window.removeEventListener("arch-impact",impact);
+  },[id,repo?.snapshot?.commit_sha,navigateWorkspace]);
   const openSource = useCallback(
     (source: SourceLocation) => {
+      if(source.commit_sha!==repo?.snapshot?.commit_sha)return;
       setLocation(source);
-      setTab("code");
+      navigateWorkspace("code");
       setCodeSubtab("ide");
       setChatOpen(false);
       if (typeof window !== "undefined") {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     },
-    [setChatOpen]
+    [setChatOpen,repo?.snapshot?.commit_sha,navigateWorkspace]
   );
+
+  useEffect(()=>{
+    setLocation(previous=>previous?.commit_sha===repo?.snapshot?.commit_sha?previous:null);
+    setCited(prev=>prev.filter(item=>item.commit_sha===repo?.snapshot?.commit_sha));
+  },[repo?.snapshot?.commit_sha,id]);
 
   // Share this page's repository with the site-wide chat so citations open here.
   useEffect(() => {
     if (!repo?.snapshot) return;
-    setWorkspace({ repo, onOpenSource: openSource, onCitations: setCited });
+    setWorkspace({ repo, source: location, onOpenSource: openSource, onCitations: setCited, onNavigateTab: navigateWorkspace });
     return () => setWorkspace(null);
-  }, [repo, openSource, setWorkspace]);
+  }, [repo, location, openSource, setWorkspace, navigateWorkspace]);
 
   // A citation opened from the chat on another page lands here already selected.
   useEffect(() => {
     if (!pending || pending.repoId !== id || !repo?.snapshot) return;
+    if(pending.source.commit_sha!==repo.snapshot.commit_sha){setPending(null);setZipErr(vi?"Mã đã đổi phiên bản. Hãy chọn lại dòng.":"Revision changed. Select the source again.");return}
     setLocation(pending.source);
     setCited(pending.cited);
     setTab("code");
     setCodeSubtab("ide");
     setPending(null);
-  }, [pending, id, repo, setPending]);
+  }, [pending, id, repo, setPending,vi]);
 
   const [revision, setRevision] = useState(0);
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
   const [error, setError] = useState("");
   const [liveElapsed, setLiveElapsed] = useState(0);
 
@@ -185,13 +226,17 @@ function Workspace({ id }: { id: string }) {
     return () => clearInterval(timer);
   }, [activeJobId, activeJobStatus, activeJobElapsed]);
 
-  const navItems: Array<{ id: MainTab; label: string; icon: IconName }> = [
-    { id: "overview", label: vi ? "Tổng quan" : "Overview", icon: "overview" },
-    { id: "features", label: vi ? "Chức năng & Luồng" : "Features & Flows", icon: "layers" },
-    { id: "erd", label: vi ? "Lược đồ Dữ liệu (ERD)" : "Database ERD", icon: "graph" },
-    { id: "toolkit", label: vi ? "Tiếp quản & Bảo mật" : "Onboarding & Security", icon: "shield" },
-    { id: "code", label: vi ? "Mã nguồn & lịch sử" : "Code & History", icon: "code" },
-    { id: "ai", label: vi ? "Nghiên cứu & Giải mã" : "Comprehension Lab", icon: "inspect" },
+  const navItems: Array<{id:MainTab;label:string;icon:IconName;group?:string}> = [
+    {id:"overview", label:vi?"Tổng quan":"Overview", icon:"overview", group:vi?"Khám phá dự án":"Explore"},
+    {id:"features", label:vi?"Phân tích chức năng":"Features", icon:"layers"},
+    {id:"architecture", label:vi?"Kiến trúc hệ thống":"Architecture", icon:"graph"},
+    {id:"code", label:vi?"Trình đọc mã nguồn":"Source reader", icon:"code", group:vi?"Mã nguồn":"Source"},
+    {id:"graph", label:vi?"Sơ đồ phụ thuộc":"Dependencies", icon:"graph"},
+    {id:"erd", label:vi?"Cơ sở dữ liệu (ERD)":"Database (ERD)", icon:"layers"},
+    {id:"discovery", label:vi?"Phân tích tác động":"Impact", icon:"inspect", group:vi?"Phân tích nâng cao":"Advanced"},
+    {id:"findings", label:vi?"Chất lượng mã":"Code quality", icon:"shield"},
+    {id:"handoff", label:vi?"Ghi chú":"Notes", icon:"file", group:vi?"Tài liệu":"Documents"},
+    {id:"report", label:vi?"Xuất báo cáo":"Export", icon:"file"},
   ];
 
   useEffect(() => {
@@ -213,7 +258,7 @@ function Workspace({ id }: { id: string }) {
         setJob(related);
         setError("");
         if (ongoing(data.status) || ongoing(related?.status)) {
-          timer = setTimeout(refresh, 1800);
+          timer = setTimeout(refresh, streamingJob.current === related?.id ? 30000 : 3000);
         }
       } catch (err) {
         if (current) setError(messageOf(err, locale));
@@ -248,6 +293,7 @@ function Workspace({ id }: { id: string }) {
     if (!job?.id || !ongoing(job.status)) return;
     const base = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
     const es = new EventSource(`${base}/api/jobs/${encodeURIComponent(job.id)}/stream`);
+    es.onopen = () => { streamingJob.current=job.id; };
     es.addEventListener("progress", (ev) => {
       try {
         const next = JSON.parse((ev as MessageEvent).data) as JobInfo;
@@ -258,8 +304,8 @@ function Workspace({ id }: { id: string }) {
         }
       } catch {}
     });
-    es.onerror = () => es.close();
-    return () => es.close();
+    es.onerror = () => { streamingJob.current=""; es.close(); };
+    return () => { streamingJob.current=""; es.close(); };
   }, [job?.id, job?.status]);
 
   async function handleCancelChoice(mode: "keep" | "abort") {
@@ -315,7 +361,7 @@ function Workspace({ id }: { id: string }) {
     setZipBusy(true);
     setZipErr("");
     try {
-      await api.downloadEditedZip(repo.id, editedFiles, repo.name);
+      await api.downloadEditedZip(repo.id, editedFiles, repo.name,repo.snapshot?.commit_sha);
     } catch (e) {
       setZipErr(messageOf(e, locale));
     } finally {
@@ -426,7 +472,7 @@ function Workspace({ id }: { id: string }) {
           <div>
             <div className="jewel-sb-head">
               {!sidebarCollapsed && (
-                <span className="jewel-sb-kicker">{vi ? "KHÁM PHÁ DỰ ÁN" : "EXPLORE PROJECT"}</span>
+                <span className="jewel-sb-kicker">{analysisName || repo.display_name || repo.name}</span>
               )}
               <button
                 type="button"
@@ -440,27 +486,27 @@ function Workspace({ id }: { id: string }) {
             </div>
 
             <nav className="jewel-sb-nav" aria-label={vi ? "Các màn hình dự án" : "Workspace views"}>
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="jewel-sb-item"
-                  aria-current={tab === item.id ? "page" : undefined}
-                  onClick={() => setTab(item.id)}
-                  title={item.label}
-                >
-                  <Icon name={item.icon} size={17} />
-                  {!sidebarCollapsed && <span>{item.label}</span>}
+              {navItems.map(item => <div className="nav-entry" key={item.id}>
+                {item.group && !sidebarCollapsed && <h2>{item.group}</h2>}
+                <button type="button" className="jewel-sb-item" data-tab={item.id}
+                  aria-current={tab === item.id ? "page" : undefined} title={item.label}
+                  onClick={() => navigateWorkspace(item.id)}>
+                  <Icon name={item.icon} size={17}/><span>{item.label}</span>
                 </button>
-              ))}
+              </div>)}
             </nav>
+            <button type="button" className="jewel-sb-item jewel-sb-ask" data-ask-archie
+              title={vi ? "Mở trợ lý AI Archie để hỏi về dự án này" : "Open Archie AI to ask about this project"}
+              onClick={() => setChatOpen(true)}>
+              <Icon name="sparkles" size={17}/><span>{vi ? "Hỏi AI Archie" : "Ask Archie AI"}</span>
+            </button>
           </div>
 
           {!sidebarCollapsed && (
             <div className="jewel-sb-version">
               <span className="jewel-sb-version-title">{vi ? "PHIÊN BẢN ĐANG XEM" : "ACTIVE SNAPSHOT"}</span>
               <span className="jewel-sb-version-repo" title={`${repo.owner}/${repo.name}`}>
-                {repo.owner}/{repo.name}
+                {analysisName || repo.display_name || repo.name}
               </span>
               <span className="jewel-sb-version-sha">
                 {branchName} · {shortSha}
@@ -474,7 +520,7 @@ function Workspace({ id }: { id: string }) {
         </aside>
 
         {/* Right Main Content Column */}
-        <div style={{ minWidth: 0 }}>
+        <div className="workspace-content" style={{ minWidth: 0 }}>
           {/* Compact Breadcrumb & Actions Strip */}
           <div className="jewel-ws-topbar">
             <div className="jewel-breadcrumb">
@@ -484,7 +530,7 @@ function Workspace({ id }: { id: string }) {
               <span>›</span>
               <strong>{activeNav.label}</strong>
               <span>/</span>
-              <span>{repo.display_name || repo.name}</span>
+              <span>{analysisName || repo.display_name || repo.name}</span>
             </div>
 
             <div className="jewel-ws-actions">
@@ -534,31 +580,12 @@ function Workspace({ id }: { id: string }) {
                 </button>
               )}
 
-              {repo.snapshot && (
-                <button
-                  type="button"
-                  className="jewel-ghost-btn"
-                  onClick={() => setReportOpen(true)}
-                  title={vi ? "Xuất báo cáo & Xem trước A4" : "Export report & A4 preview"}
-                >
-                  <Icon name="file" size={14} />
-                  {vi ? "Xuất báo cáo" : "Export report"}
-                </button>
-              )}
 
-              <ReportExportModal repoId={id} open={reportOpen} onClose={() => setReportOpen(false)} />
+              {repo.snapshot && <ReportExportModal repoId={id} commitSha={repo.snapshot.commit_sha} open={reportOpen} onClose={() => setReportOpen(false)} />}
 
-              {!repo.is_shared_view && (
-                <button
-                  type="button"
-                  className="jewel-ghost-btn"
-                  style={{ color: "#FDA4AF" }}
-                  disabled={deleting || busy}
-                  onClick={handleDeleteRepo}
-                >
-                  {deleting ? <span className="spinner" /> : vi ? "Xóa kho" : "Delete"}
-                </button>
-              )}
+                {!repo.is_shared_view && <details className="repo-actions"><summary aria-label="Thao tác khác">•••</summary>
+                  <button type="button" disabled={deleting || busy} onClick={handleDeleteRepo}>{vi?"Xóa kho":"Delete"}</button>
+                </details>}
             </div>
           </div>
 
@@ -724,7 +751,7 @@ function Workspace({ id }: { id: string }) {
                       <button
                         type="button"
                         className="quiet"
-                        style={{ color: "#FDA4AF" }}
+                        style={{ color: "var(--danger, #b91c1c)" }}
                         disabled={shareBusy}
                         onClick={() => void handleRevokeShare()}
                       >
@@ -749,41 +776,10 @@ function Workspace({ id }: { id: string }) {
             </div>
           )}
 
-          {/* Main 5-Tab Views */}
           {repo.snapshot ? (
             <>
-              {tab === "overview" && (
-                <ProjectSummary
-                  key={locale + repo.snapshot.commit_sha}
-                  repo={repo}
-                  onOpen={openSource}
-                  onSwitchTab={(next) => {
-                    if (next === "security") {
-                      setToolkitMode("security");
-                      setTab("toolkit");
-                    } else if (next === "onboarding") {
-                      setToolkitMode("onboarding");
-                      setTab("toolkit");
-                    } else {
-                      setTab(next as MainTab);
-                    }
-                  }}
-                />
-              )}
-
-              {tab === "toolkit" && (
-                <EssentialToolkitPanel
-                  key={`${repo.snapshot.id}-${toolkitMode}`}
-                  repo={repo}
-                  initialMode={toolkitMode}
-                  onOpen={openSource}
-                />
-              )}
-
-              {tab === "features" && (
-                <FeatureEvidencePanel key={repo.snapshot.id} repo={repo} onOpen={openSource} />
-              )}
-
+              <LearningPanel key={repo.snapshot.id} view={tab} repo={repo} location={location}
+                  onOpen={openSource} onNavigateTab={navigateWorkspace} onName={setAnalysisName}/>
               {tab === "erd" && (
                 <ErdStudio key={repo.snapshot.id} repo={repo} onOpen={openSource} />
               )}
@@ -797,15 +793,7 @@ function Workspace({ id }: { id: string }) {
                       aria-pressed={codeSubtab === "ide"}
                       onClick={() => setCodeSubtab("ide")}
                     >
-                      {vi ? "IDE 3 cột & Lịch sử Commit" : "3-Col IDE & Commit History"}
-                    </button>
-                    <button
-                      type="button"
-                      className="jewel-subtab"
-                      aria-pressed={codeSubtab === "graph"}
-                      onClick={() => setCodeSubtab("graph")}
-                    >
-                      {vi ? "Đồ thị Phụ thuộc" : "Dependency Graph"}
+                      {vi ? "Đọc mã" : "Source reader and commit history"}
                     </button>
                     <button
                       type="button"
@@ -813,7 +801,7 @@ function Workspace({ id }: { id: string }) {
                       aria-pressed={codeSubtab === "contributors"}
                       onClick={() => setCodeSubtab("contributors")}
                     >
-                      {vi ? "Đóng góp Tác giả" : "Contributors"}
+                      {vi ? "Tác giả" : "Contributors"}
                     </button>
                   </div>
 
@@ -852,23 +840,15 @@ function Workspace({ id }: { id: string }) {
                           </>
                         }
                       />
-                      <div className="jewel-ide-history">
+                      <details id="repo-timeline" className="jewel-ide-history"><summary>{vi?"Lịch sử phiên bản":"Commit history"}</summary>
                         <Timeline repo={repo} />
-                      </div>
+                      </details>
                     </div>
                   )}
 
-                  {codeSubtab === "graph" && <Graph key={repo.snapshot.id} repo={repo} onOpen={openSource} />}
                   {codeSubtab === "contributors" && <Contributors key={repo.snapshot.id} repo={repo} />}
                 </div>
               )}
-
-              {/* Keep AI Ask mounted so inspection answers & citations persist across tab jumps */}
-              <div hidden={tab !== "ai"}>
-                <div className="jewel-overview-stack">
-                  <Ask key={repo.snapshot.id} repo={repo} onOpen={openSource} />
-                </div>
-              </div>
             </>
           ) : (
             <div className="jewel-card">
