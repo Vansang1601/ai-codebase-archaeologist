@@ -5,34 +5,24 @@ import "./topo.css";
 export default function ArchitectureFigure({ locale }: { locale: Locale }) {
   const vi = locale === "vi";
   return (
-    <figure className="architecture-figure architecture-figure-cropped">
+    <figure className="architecture-figure architecture-figure-mascot">
       <div className="architecture-crop-box">
         <Image
-          src="/analysis-pipeline-3d.jpg?v=1"
-          width={1200}
-          height={900}
+          src="/final/Archie.webp"
+          width={1536}
+          height={1024}
           priority
           unoptimized
-          className="arc-art-light"
-          alt={vi ? "Minh họa phân tích cấu trúc mã nguồn, AST và đồ thị phụ thuộc" : "Codebase structure, AST and dependency graph illustration"}
-          sizes="(max-width: 850px) 94vw, 560px"
-        />
-        <Image
-          src="/analysis-pipeline-3d.jpg?v=1"
-          width={1200}
-          height={900}
-          priority
-          unoptimized
-          className="arc-art-dark"
-          alt={vi ? "Minh họa phân tích cấu trúc mã nguồn, AST và đồ thị phụ thuộc" : "Codebase structure, AST and dependency graph illustration"}
-          sizes="(max-width: 850px) 94vw, 560px"
+          className="archie-analysis-art"
+          alt={vi ? "Robot Archie đồng hành trong quá trình phân tích mã nguồn" : "Archie mascot accompanying the code analysis process"}
+          sizes="(max-width: 900px) 90vw, 360px"
         />
       </div>
       <figcaption className="topo-cap">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
           <path d="M7 1.5 12.5 4.5 7 7.5 1.5 4.5zM1.5 7 7 10 12.5 7M1.5 9.5 7 12.5 12.5 9.5" />
         </svg>
-        {vi ? "CẤU TRÚC MÃ NGUỒN & PHÂN TÍCH TĨNH" : "CODEBASE STRUCTURE & STATIC ANALYSIS"}
+        {vi ? "ARCHIE ĐANG PHÂN TÍCH MÃ NGUỒN" : "ARCHIE IS ANALYZING THE CODEBASE"}
       </figcaption>
     </figure>
   );

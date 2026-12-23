@@ -479,9 +479,10 @@ function Workspace({ id }: { id: string }) {
                 className="arc-sidebar-toggle"
                 onClick={() => setSidebarCollapsed((v) => !v)}
                 title={vi ? "Thu gọn / mở rộng thanh bên" : "Collapse / expand sidebar"}
+                aria-label={vi ? (sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng") : (sidebarCollapsed ? "Expand project navigation" : "Collapse project navigation")}
                 aria-expanded={!sidebarCollapsed}
               >
-                {sidebarCollapsed ? "»" : "«"}
+                <Icon name="sidebar" size={17}/>
               </button>
             </div>
 
@@ -525,9 +526,9 @@ function Workspace({ id }: { id: string }) {
           <div className="jewel-ws-topbar">
             <div className="jewel-breadcrumb">
               <Link href="/library" style={{ color: "var(--muted)", textDecoration: "none" }}>
-                {vi ? "Dự án" : "Projects"}
+                {vi ? "Thư viện" : "Library"}
               </Link>
-              <span>›</span>
+              <span>/</span>
               <strong>{activeNav.label}</strong>
               <span>/</span>
               <span>{analysisName || repo.display_name || repo.name}</span>

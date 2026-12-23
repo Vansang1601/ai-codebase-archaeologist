@@ -422,11 +422,11 @@ export default function ProjectSummary({
                 >
                   {skippedCount > 0
                     ? vi
-                      ? `Xem ${skippedCount} tệp bỏ qua →`
-                      : `View ${skippedCount} skipped files →`
+                      ? `Xem ${skippedCount} tệp bỏ qua`
+                      : `View ${skippedCount} skipped files`
                     : vi
-                      ? "Chi tiết phạm vi quét →"
-                      : "Scan coverage details →"}
+                      ? "Chi tiết phạm vi quét"
+                      : "Scan coverage details"}
                 </button>
               </div>
             </section>
@@ -548,8 +548,8 @@ export default function ProjectSummary({
                   {onSwitchTab && (
                     <button type="button" className="jewel-ghost-btn" onClick={() => onSwitchTab("features")}>
                       {vi
-                        ? `Mở bản đồ chức năng (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`
-                        : `Open Feature Map (${Math.max(rows.length, data.api_endpoints?.length || 0)}) →`}
+                        ? `Mở bản đồ chức năng (${Math.max(rows.length, data.api_endpoints?.length || 0)})`
+                        : `Open Feature Map (${Math.max(rows.length, data.api_endpoints?.length || 0)})`}
                     </button>
                   )}
                 </div>
@@ -930,22 +930,9 @@ export default function ProjectSummary({
                     <strong style={{ fontSize: 15.5, color: "var(--text)" }}>
                       {vi ? "Kiến trúc Phân hệ & Thư mục" : "Subsystems & Folder Architecture"}
                     </strong>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 12, minWidth: 0 }}>
+                    <div className="directory-role-grid">
                       {insights.directory_roles.map((d) => (
-                        <div
-                          key={d.name}
-                          style={{
-                            padding: "14px 16px",
-                            borderRadius: 12,
-                            background: "var(--jewel-glass-soft)",
-                            border: "1px solid var(--jewel-border)",
-                            display: "grid",
-                            gap: 8,
-                            alignContent: "space-between",
-                            minWidth: 0,
-                            overflow: "hidden",
-                          }}
-                        >
+                        <div key={d.name} className="directory-role-card">
                           <div style={{ display: "grid", gap: 5, minWidth: 0 }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minWidth: 0 }}>
                               <code
@@ -1022,7 +1009,7 @@ export default function ProjectSummary({
                 )}
 
                 {/* Tier B: Balanced 2-Column Core Modules + Entrypoints & Run Commands */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 18, minWidth: 0 }}>
+                <div className="architecture-tier-b">
                   {insights.key_modules.length > 0 && (
                     <div style={{ display: "grid", gap: 10, alignContent: "start", minWidth: 0 }}>
                       <strong style={{ fontSize: 15.5, color: "var(--text)" }}>

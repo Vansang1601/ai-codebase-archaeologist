@@ -48,28 +48,63 @@ function FeatureRows({groups,choose,open}:{groups:Group[];choose:(g:Group)=>void
         <span className="study-micro-chip">{g.handlers.length} hàm xử lý</span>
         <span className="study-micro-chip">{new Set(g.views.map(v=>v.path)).size} giao diện</span>
       </div></div>
-      <div className="tool-row"><button data-detail onClick={()=>choose(g)}>Chi tiết</button>
-      <button data-source onClick={()=>open(g.handlers[0]||g.routes[0])}>Mở mã</button></div>
+      <div className="tool-row">
+        <button data-detail onClick={()=>choose(g)}>Chi tiết</button>
+        {(g.handlers[0]||g.routes[0]||g.views[0]||g.tables[0])&&<button data-source onClick={()=>open((g.handlers[0]||g.routes[0]||g.views[0]||g.tables[0])!)}>Mở mã</button>}
+      </div>
     </div>})}</div>:empty;
 }
 function Detail({group:g,open,back}:{group:Group;open:Open;back:()=>void}){
   const sections:[string,Ref[]][]=[["Đầu vào",g.inputs],["Đầu ra",g.outputs],["Điều kiện",g.guards],
     ["Ngoại lệ và lỗi",g.errors],["Giao diện",g.views],["Route",g.routes],["API",g.apis],
     ["Hàm xử lý",g.handlers],["Lời gọi dịch vụ và dữ liệu",g.calls],["Bảng trong truy vấn",g.tables]];
+  const primaryRef=g.handlers[0]||g.routes[0]||g.views[0]||g.tables[0];
+  const paths=new Set(refs(g).map(r=>r.path));
+  const rawFlow=[
+    g.routes[0],
+    g.handlers[0],
+    g.calls[0],
+    g.calls[1],
+    g.tables.find(t=>t.path===g.calls[1]?.path&&t.line_start>=g.calls[1].line_start&&t.line_start<=g.calls[1].line_end),
+  ].filter((v):v is Ref=>Boolean(v));
+  const flowSteps=[...new Map(rawFlow.map(v=>[`${v.path}:${v.line_start}:${v.label}`,v])).values()];
+  const populated=sections.filter(([,items])=>items.length>0);
+  const emptyLabels=sections.filter(([,items])=>items.length===0).map(([title])=>title);
   return <>
-    <div className="tool-row"><button onClick={back}>‹ Danh sách</button>
-      <button data-source className="primary-action" onClick={()=>open(g.handlers[0]||g.routes[0])}>Mở mã nguồn</button></div>
-    <h1>{g.name}</h1><p>{g.description}</p>
-    <section><h2>Luồng xử lý tĩnh</h2>
-      <div className="flow-steps">{[g.routes[0],g.handlers[0],g.calls[0],g.calls[1],g.tables.find(t=>t.path===g.calls[1]?.path&&t.line_start>=g.calls[1].line_start&&t.line_start<=g.calls[1].line_end)].filter((v):v is Ref=>Boolean(v)).map((v,i)=>
-        <button key={i} onClick={()=>open(v)}>{i+1}. {v.label}</button>)}</div>
+    <section className="study-hero study-detail-hero">
+      <div className="study-hero-top">
+        <div className="tool-row">
+          <button onClick={back}>Danh sách</button>
+          {primaryRef&&<button data-source className="primary-action" onClick={()=>open(primaryRef)}>Mở mã nguồn</button>}
+        </div>
+        <div className="study-chip-row">
+          <span className="study-micro-chip">{paths.size} tệp</span>
+          <span className="study-micro-chip">{g.handlers.length} hàm xử lý</span>
+          <span className="study-micro-chip">{g.routes.length} route</span>
+        </div>
+      </div>
+      <h1>{g.name}</h1>
+      <p className="study-product-desc">{g.description}</p>
+    </section>
+    {(flowSteps.length>0||g.handlers.length>0)&&<section><h2>Luồng xử lý tĩnh</h2>
+      {flowSteps.length>0&&<div className="flow-steps">{flowSteps.map((v,i)=>
+        <button key={i} onClick={()=>open(v)}>{i+1}. {v.label}</button>)}</div>}
       {g.handlers.map((h,i)=>{
         const steps=[...g.guards,...g.calls,...g.outputs,...g.errors].filter(r=>r.path===h.path&&r.line_start>=h.line_start&&r.line_start<=h.line_end);
-        const ordered=[...new Map(steps.map(r=>[r.line_start,r])).values()].sort((a,b)=>a.line_start-b.line_start);
-        return <details key={i}><summary>{h.label} · {ordered.length} vị trí xử lý</summary><Citations open={open} items={ordered}/></details>
+        const ordered=[...new Map(steps.map(r=>[`${r.line_start}:${r.label}`,r])).values()].sort((a,b)=>a.line_start-b.line_start);
+        return <details key={i}><summary>{h.label} · {ordered.length} vị trí xử lý</summary>{ordered.length?<Citations open={open} items={ordered}/>:empty}</details>
       })}
-    </section>
-    <div className="study-grid">{sections.map(([title,items])=><section key={title}><h2>{title}</h2><Citations items={items} open={open}/></section>)}</div>
+    </section>}
+    {populated.length>0&&<div className="study-grid study-detail-grid">{populated.map(([title,items])=>
+      <section key={title}>
+        <h2><span>{title}</span><span className="study-section-count">{items.length}</span></h2>
+        <Citations items={items} open={open}/>
+      </section>
+    )}</div>}
+    {emptyLabels.length>0&&<section className="study-empty-note">
+      <span className="study-clarity-label">Chưa ghi nhận bằng chứng</span>
+      <p className="dim">{emptyLabels.join(" · ")}</p>
+    </section>}
   </>;
 }
 function Impact({data:d,location,open,repo}:{data:Analysis;repo:Repo;location:SourceLocation|null;open:Open}){
@@ -239,7 +274,7 @@ export default function LearningPanel(props:Props){
       </div>)}</details>):(!archLayers.length&&empty)}
     <div className="tool-row"><button onClick={()=>go("graph")}>Sơ đồ phụ thuộc</button><button onClick={()=>go("erd")}>Cơ sở dữ liệu</button></div></section>;
   const tech=<section><h2>Thư viện và công nghệ</h2><Citations items={d.tech} open={open}/></section>;
-  const folders=<section><h2>Thư mục chính</h2>{Object.entries(d.folders).map(([path,n])=><div className="folder-stat" key={path}><code>{path}</code><span>{n}</span></div>)}</section>;
+  const folders=<section><h2>Thư mục chính</h2><div className="folder-list">{Object.entries(d.folders).map(([path,n])=><div className="folder-stat" key={path}><code>{path}</code><span>{n}</span></div>)}</div></section>;
   const ov=d.overview||{};
   const domainBadge=ov.domain||type;
   const whatItDoes=ov.what_it_does||`${d.name} là ${type.toLowerCase()} gồm ${d.features.length} nhóm chức năng chính: ${d.features.slice(0,4).map(g=>g.name).join(", ")||"đang phân tích"}.`;
@@ -285,17 +320,30 @@ export default function LearningPanel(props:Props){
         </div>
       </section>
       <Stats items={[["Tệp đã lập chỉ mục",d.files.length],["Dòng nguồn",d.lines],["Ngôn ngữ",langs.length],["Nhóm chức năng",d.features.length],["API",d.api_count],["Route",d.route_count],["Bảng dữ liệu",d.tables],["Tệp bỏ qua",d.skipped]]}/>
-      <div className="study-grid main-grid">
-        <section><div className="study-title"><h2>Chức năng chính</h2><button onClick={()=>{setGroup(undefined);go("features")}}>Xem tất cả</button></div>
-          <FeatureRows groups={d.features.slice(0,5)} choose={choose} open={open}/></section>
-        <div className="study-stack">
-          <section><h2>Tỷ lệ theo dòng nguồn</h2>
+      <div className="study-overview-columns">
+        <div className="study-overview-column study-overview-column-primary">
+          <section>
+            <div className="study-title"><h2>Chức năng chính</h2><button onClick={()=>{setGroup(undefined);go("features")}}>Xem tất cả</button></div>
+            <FeatureRows groups={d.features.slice(0,5)} choose={choose} open={open}/>
+          </section>
+          {folders}
+          <section>
+            <h2>Tệp nên đọc trước</h2>
+            <Citations open={open} items={Array.from(new Map([...(d.summary?[d.summary]:[]),...d.features.flatMap(g=>g.handlers.slice(0,1)),...d.tech].map(v=>[v.path,v])).values()).slice(0,7)}/>
+          </section>
+          <section>
+            <h2>Cài đặt và chạy</h2>
+            <Citations items={d.commands} open={open}/>
+          </section>
+        </div>
+        <div className="study-overview-column study-overview-column-secondary">
+          <section>
+            <h2>Tỷ lệ theo dòng nguồn</h2>
             {langs.map(([lg,n])=><div className="language" key={lg}><span>{lg}</span><progress max={d.lines||1} value={n}/><span>{(100*n/(d.lines||1)).toFixed(1)}%</span></div>)}
-          </section>{architecture}</div>
-      </div>
-      <div className="study-grid">{folders}{tech}
-        <section><h2>Tệp nên đọc trước</h2><Citations open={open} items={Array.from(new Map([...(d.summary?[d.summary]:[]),...d.features.flatMap(g=>g.handlers.slice(0,1)),...d.tech].map(v=>[v.path,v])).values()).slice(0,7)}/></section>
-        <section><h2>Cài đặt và chạy</h2><Citations items={d.commands} open={open}/></section>
+          </section>
+          {architecture}
+          {tech}
+        </div>
       </div>
       <section><h2>Phạm vi và giới hạn</h2><p>Phân tích tĩnh trên các tệp đã lập chỉ mục. Route là đường dẫn, API cần dấu hiệu trao đổi dữ liệu. Nhóm chức năng dựa trên tài nguyên và hàm xử lý. Lời gọi động và quyền thực tế cần xác minh khi chạy.</p></section>
     </>}

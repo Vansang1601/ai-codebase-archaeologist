@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, getToken, type Repo } from "../lib/api";
+import { api, getToken } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { buildZipBlob } from "../lib/zipBuilder";
 import Icon from "./components/Icon";
@@ -17,10 +17,12 @@ export default function HomeHero() {
   const vi = locale === "vi";
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const snippetRef = useRef<HTMLTextAreaElement>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<AbortController | null>(null);
 
   const [importMode, setImportMode] = useState<ImportMode>("url");
+  const [sourceSelected, setSourceSelected] = useState(false);
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -31,21 +33,13 @@ export default function HomeHero() {
   const [busyMsg, setBusyMsg] = useState("");
   const [error, setError] = useState("");
   const [createdId, setCreatedId] = useState("");
-  const [recentRepos, setRecentRepos] = useState<Repo[]>([]);
+  const [sample, setSample] = useState(false);
+  const [showIntake, setShowIntake] = useState(false);
 
   useEffect(() => {
-    fetch("/api/sample",{method:"HEAD"}).then(r=>setSample(r.ok)).catch(()=>setSample(false));
-    let alive = true;
-    if (!getToken()) return;
-    api.repos(false).then(
-      (list) => {
-        if (alive) setRecentRepos(list.filter((r) => !r.deleted_at).slice(0, 6));
-      },
-      () => {}
-    );
-    return () => {
-      alive = false;
-    };
+    fetch("/api/sample", { method: "HEAD" })
+      .then((response) => setSample(response.ok))
+      .catch(() => setSample(false));
   }, []);
 
   const trimmedUrl = url.trim();
@@ -59,16 +53,12 @@ export default function HomeHero() {
     if (busy) return;
     setError("");
     setCreatedId("");
+    if (!getToken()) {
+      router.push("/login?next=" + encodeURIComponent("/#analyze"));
+      return;
+    }
 
     if (importMode === "archive") {
-      if (!getToken()) {
-        setError(
-          vi
-            ? "Bạn cần đăng nhập tài khoản trước khi tải tệp ZIP/RAR lên phân tích."
-            : "Please sign in before uploading a ZIP or RAR archive."
-        );
-        return;
-      }
       if (!archiveFile) {
         setError(vi ? "Vui lòng chọn tệp ZIP/RAR trước khi phân tích." : "Please select a ZIP or RAR archive first.");
         return;
@@ -109,14 +99,6 @@ export default function HomeHero() {
     }
 
     if (importMode === "snippet") {
-      if (!getToken()) {
-        setError(
-          vi
-            ? "Bạn cần đăng nhập tài khoản trước khi phân tích đoạn mã nguồn."
-            : "Please sign in before analyzing a pasted code snippet."
-        );
-        return;
-      }
       if (snippetCode.trim().length < 3) {
         setError(vi ? "Vui lòng dán đoạn mã nguồn vào ô bên trên để phân tích." : "Please paste a code snippet to analyze.");
         return;
@@ -167,11 +149,10 @@ export default function HomeHero() {
   }
 
 
-  const [expanded,setExpanded]=useState(false);
-  const [sample,setSample]=useState(false);
+  const intakeOpen = showIntake;
   async function trySample(){
     if(busy)return;
-    if(!getToken()){setError(vi?"Đăng nhập để lưu dự án mẫu trong thư viện của bạn.":"Sign in to save the sample in your library.");return;}
+    if(!getToken()){router.push("/login?next=" + encodeURIComponent("/#analyze"));return;}
     setBusy(true);setError("");setBusyMsg(vi?"Đang đọc dự án mẫu…":"Reading sample…");
     try {
       const res=await fetch("/api/sample");
@@ -180,108 +161,126 @@ export default function HomeHero() {
       router.push("/repos/"+upload.repository_id+"?job="+encodeURIComponent(upload.job_id));
     }catch(err){setError(messageOf(err,locale));setBusy(false)}
   }
-  function runActive(){
-    if(archiveFile && importMode==="archive")archiveForm.current?.requestSubmit();
-    else if(snippetCode && importMode==="snippet")snippetForm.current?.requestSubmit();
-    else if(url)inputRef.current?.form?.requestSubmit();
-    else inputRef.current?.focus();
+  function onHeroAnalyzeClick(){
+    if (busy) return;
+    if (!getToken()) {
+      router.push("/login?next=" + encodeURIComponent("/#analyze"));
+      return;
+    }
+    setError("");
+    setSourceSelected(false);
+    setShowIntake((open) => !open);
+  }
+  function chooseSource(mode:ImportMode){
+    setImportMode(mode);
+    setSourceSelected(true);
+    setError("");
+    requestAnimationFrame(()=>{
+      if(mode==="url") inputRef.current?.focus();
+      if(mode==="snippet") snippetRef.current?.focus();
+    });
   }
   const archiveForm=useRef<HTMLFormElement>(null),snippetForm=useRef<HTMLFormElement>(null);
-  const arrow=(title:string)=><button type="submit" disabled={busy} aria-label={title} title={title}><Icon name="arrow" size={18}/></button>;
   return (
     <>
-      <section className="stage" id="analyze">
+      <section className={`stage ${showIntake ? "intake-open" : "intake-collapsed"}`} id="analyze">
         <div className="splash wrap">
           <div>
             <h1>{vi?"Hiểu dự án":"Understand projects"}<br/><em>{vi?"từ mã nguồn.":"from source."}</em></h1>
             <p>{vi?"Tìm hiểu dự án làm gì, nên đọc tệp nào trước và cần kiểm tra gì khi sửa mã.":"Learn what the project does, where to start reading and what to check after a change."}</p>
             <div className="actions">
-              <button className="btn primary big" disabled={busy} onClick={runActive}>{vi?"Phân tích dự án":"Analyze project"} <Icon name="arrow" size={18}/></button>
-              {sample && <button disabled={busy} className="sample" onClick={trySample}><span>›</span> {vi?"Thử dự án mẫu":"Try sample"}</button>}
+              <button className="btn primary big" disabled={busy} aria-expanded={intakeOpen} aria-controls={showIntake ? "inputs" : undefined} onClick={onHeroAnalyzeClick}>{showIntake ? (vi ? "Đóng lựa chọn" : "Close options") : (vi ? "Phân tích dự án" : "Analyze project")}</button>
+              {sample && <button disabled={busy} className="sample" onClick={trySample}>{vi?"Thử dự án mẫu":"Try sample"}</button>}
             </div>
           </div>
-          <div className="figure"><Image className="archie" src="/final/Archie.webp" priority unoptimized width={680} height={494} alt="Archie"/></div>
+          <div className="figure">
+            <Image
+              className="archie"
+              src="/final/Archie.webp"
+              priority
+              unoptimized
+              width={1536}
+              height={1024}
+              alt={vi ? "Robot Archaeologist đang đọc mã nguồn" : "Archaeologist robot reading source code"}
+            />
+          </div>
         </div>
+        {intakeOpen && (
+        <>
         <div className="intake wrap" id="inputs">
-          <form data-source="git" onSubmit={e=>analyze(e,"url")} onFocus={()=>setImportMode("url")}>
-            <div className="sourceTitle"><label htmlFor="url"><Icon name="github" size={24}/>GitHub</label>{arrow(vi?"Phân tích GitHub":"Analyze GitHub")}</div>
-            <div className="inputStack">
-              <input id="url" required ref={inputRef} value={url} onChange={e=>setUrl(e.target.value)} autoComplete="off" placeholder="https://github.com/owner/repo"/>
-              <label className="branchField"><Icon name="graph" size={16}/><input aria-label="Branch" value={branch} onChange={e=>setBranch(e.target.value)} placeholder={vi?"Nhánh mặc định":"Default branch"}/></label>
+          {!sourceSelected ? (
+            <div className="intake-options" aria-label={vi ? "Chọn nguồn dự án" : "Choose a project source"}>
+              <button type="button" className="intake-option" onClick={()=>chooseSource("url")}>
+                <span className="intake-option-icon"><Icon name="github" size={25}/></span>
+                <span className="intake-option-copy"><strong>GitHub</strong><small>{vi?"Phân tích repository bằng đường dẫn GitHub":"Analyze a repository from its GitHub URL"}</small></span>
+                <span className="intake-option-select">{vi?"Chọn":"Select"}</span>
+              </button>
+              <button type="button" className="intake-option" onClick={()=>chooseSource("archive")}>
+                <span className="intake-option-icon"><Icon name="folder" size={25}/></span>
+                <span className="intake-option-copy"><strong>ZIP / RAR</strong><small>{vi?"Tải tệp mã nguồn từ thiết bị của bạn":"Upload a source archive from your device"}</small></span>
+                <span className="intake-option-select">{vi?"Chọn":"Select"}</span>
+              </button>
+              <button type="button" className="intake-option" onClick={()=>chooseSource("snippet")}>
+                <span className="intake-option-icon"><Icon name="code" size={25}/></span>
+                <span className="intake-option-copy"><strong>{vi?"Dán mã nguồn":"Paste source code"}</strong><small>{vi?"Phân tích nhanh một đoạn mã hoặc tệp đơn":"Quickly inspect a code snippet or single file"}</small></span>
+                <span className="intake-option-select">{vi?"Chọn":"Select"}</span>
+              </button>
             </div>
-          </form>
-          <form ref={archiveForm} data-source="zip" onSubmit={e=>analyze(e,"archive")}>
-            <div className="sourceTitle"><label htmlFor="upload"><Icon name="layers" size={23}/>{vi?"Tệp ZIP / RAR":"ZIP / RAR"}</label>{arrow(vi?"Phân tích tệp":"Analyze archive")}</div>
-            <label className="drag" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();setArchiveFile(e.dataTransfer.files[0]||null);setImportMode("archive")}}>
-              <Icon name="folder" size={24}/>
-              <span>{archiveFile?.name || (vi?<>Kéo thả tệp hoặc <b>chọn tệp</b></>:"Drop or select archive")}</span>
-              <input id="upload" ref={archiveInputRef} type="file" accept=".rar,.zip" onChange={e=>{setArchiveFile(e.target.files?.[0]||null);setImportMode("archive")}}/>
-            </label>
-          </form>
-          <form ref={snippetForm} data-source="text" onSubmit={e=>analyze(e,"snippet")} onFocus={()=>setImportMode("snippet")}>
-            <div className="sourceTitle"><label htmlFor="snippet"><Icon name="code" size={24}/>{vi?"Dán mã nguồn":"Paste code"}</label>{arrow(vi?"Phân tích mã":"Analyze code")}</div>
-            <div className="sniparea"><textarea id="snippet" spellCheck={false} required value={snippetCode} placeholder={vi?"// Dán đoạn mã của bạn tại đây…":"// Paste code here…"} onChange={e=>setSnippetCode(e.target.value)}/>
-            <button type="button" className="tool" aria-expanded={expanded} aria-label={vi?"Mở rộng":"Expand"} onClick={()=>setExpanded(!expanded)}>⤢</button></div>
-          </form>
+          ) : (
+            <div className="intake-selected">
+              <div className="intake-selected-head">
+                <div>
+                  <span className="intake-eyebrow">{vi?"NGUỒN MÃ NGUỒN":"SOURCE TYPE"}</span>
+                  <strong>{importMode==="url"?"GitHub":importMode==="archive"?"ZIP / RAR":vi?"Dán mã nguồn":"Paste source code"}</strong>
+                </div>
+                <button type="button" className="intake-back" onClick={()=>setSourceSelected(false)}>{vi?"Đổi nguồn":"Change source"}</button>
+              </div>
+              {importMode==="url" && (
+                <form data-source="git" onSubmit={e=>analyze(e,"url")}>
+                  <label htmlFor="url">{vi?"Đường dẫn GitHub":"GitHub repository URL"}</label>
+                  <div className="intake-fields">
+                    <input id="url" required ref={inputRef} value={url} onChange={e=>setUrl(e.target.value)} autoComplete="off" placeholder="https://github.com/owner/repo"/>
+                    <input aria-label={vi?"Nhánh":"Branch"} value={branch} onChange={e=>setBranch(e.target.value)} placeholder={vi?"Nhánh mặc định (không bắt buộc)":"Branch (optional)"}/>
+                    <button type="submit" className="intake-submit-btn" disabled={busy}>{busy?(vi?"Đang phân tích…":"Analyzing…"):(vi?"Bắt đầu phân tích":"Start analysis")}</button>
+                  </div>
+                </form>
+              )}
+              {importMode==="archive" && (
+                <form ref={archiveForm} data-source="zip" onSubmit={e=>analyze(e,"archive")}>
+                  <label htmlFor="upload">{vi?"Chọn tệp ZIP hoặc RAR":"Choose a ZIP or RAR archive"}</label>
+                  <div className="intake-fields">
+                    <label className="drag" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();setArchiveFile(e.dataTransfer.files[0]||null);setImportMode("archive")}}>
+                      <Icon name="folder" size={22}/>
+                      <span>{archiveFile?.name || (vi?"Kéo thả tệp hoặc nhấn để chọn":"Drop an archive or click to browse")}</span>
+                      <input id="upload" ref={archiveInputRef} type="file" accept=".rar,.zip" onChange={e=>setArchiveFile(e.target.files?.[0]||null)}/>
+                    </label>
+                    <input aria-label={vi?"Tên dự án":"Project name"} value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder={vi?"Tên dự án (không bắt buộc)":"Project name (optional)"}/>
+                    <button type="submit" className="intake-submit-btn" disabled={busy||!archiveFile}>{busy?(vi?"Đang tải lên…":"Uploading…"):(vi?"Bắt đầu phân tích":"Start analysis")}</button>
+                  </div>
+                </form>
+              )}
+              {importMode==="snippet" && (
+                <form ref={snippetForm} data-source="text" onSubmit={e=>analyze(e,"snippet")}>
+                  <label htmlFor="snippet">{vi?"Dán mã nguồn cần phân tích":"Paste source code to analyze"}</label>
+                  <textarea id="snippet" ref={snippetRef} spellCheck={false} required value={snippetCode} placeholder={vi?"// Dán đoạn mã của bạn tại đây…":"// Paste code here…"} onChange={e=>setSnippetCode(e.target.value)}/>
+                  <div className="intake-fields intake-fields-snippet">
+                    <input aria-label={vi?"Tên tệp":"Filename"} value={snippetFilename} placeholder={vi?"Tên tệp · tự nhận dạng":"Filename · auto-detected"} onChange={e=>setSnippetFilename(e.target.value)}/>
+                    <input aria-label={vi?"Tên dự án":"Project name"} value={projectName} placeholder={vi?"Tên dự án (không bắt buộc)":"Project name (optional)"} onChange={e=>setProjectName(e.target.value)}/>
+                    <button type="submit" className="intake-submit-btn" disabled={busy||snippetCode.trim().length<3}>{busy?(vi?"Đang phân tích…":"Analyzing…"):(vi?"Bắt đầu phân tích":"Start analysis")}</button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
         <div className="wrap intake-info">
-          {expanded && <textarea aria-label="Code" spellCheck={false} rows={14} value={snippetCode} onChange={e=>setSnippetCode(e.target.value)}/>}
-          {(archiveFile||snippetCode||expanded) && <input placeholder={vi?"Tên dự án":"Project name"} value={projectName} onChange={e=>setProjectName(e.target.value)}/>}
-          {(snippetCode||expanded) && <input aria-label="Filename" value={snippetFilename} placeholder={vi?"Tên tệp · tự nhận dạng":"Filename · auto"} onChange={e=>setSnippetFilename(e.target.value)}/>}
           {busy && <p role="status">{busyMsg} {uploadRef.current && <button onClick={()=>uploadRef.current?.abort()}>{vi?"Dừng":"Stop"}</button>}</p>}
           {!urlValid && <p role="alert">{vi?"Kiểm tra đường dẫn GitHub.":"Check GitHub URL."}</p>}
           {error && <p role="alert">{error} {!getToken() && <Link href="/login">{vi?"Đăng nhập":"Sign in"}</Link>} {createdId && <Link href={"/repos/"+createdId}>{t.openToRetry}</Link>}</p>}
         </div>
+        </>
+        )}
       </section>
-
-      {/* Recent Analyzed Repositories Strip */}
-      {recentRepos.length > 0 && (
-        <section className="home-recent-band" aria-label={vi ? "Dự án phân tích gần đây" : "Recent analyzed projects"}>
-          <div className="home-recent-head">
-            <div>
-              <h2 style={{ margin: 0, fontSize: 22 }}>
-                {vi ? "Dự án phân tích gần đây" : "Recently analyzed repositories"}
-              </h2>
-              <p className="muted" style={{ margin: "4px 0 0", fontSize: 15 }}>
-                {vi
-                  ? "Mở lại nhanh các dự án đã lập chỉ mục trong không gian làm việc của bạn."
-                  : "Reopen indexed snapshots from your workspace."}
-              </p>
-            </div>
-            <Link href="/library" className="jewel-ghost-btn">
-              {vi ? "Xem tất cả" : "View all"} →
-            </Link>
-          </div>
-          <div className="home-recent-grid">
-            {recentRepos.map((r) => (
-              <Link key={r.id} href={`/repos/${r.id}`} className="home-recent-card">
-                <div className="home-recent-meta">
-                  <span>{r.owner}</span>
-                  <span className="jewel-sb-version-status" style={{ fontSize: 12.5 }}>
-                    <span className="jewel-dot" aria-hidden="true" />
-                    {r.status === "ready" || r.status === "completed"
-                      ? vi
-                        ? "Đã phân tích"
-                        : "Analyzed"
-                      : r.status}
-                  </span>
-                </div>
-                <strong>{r.display_name || r.name}</strong>
-                <div className="home-recent-meta">
-                  <code>
-                    {r.snapshot?.branch || "main"}
-                    {r.snapshot?.commit_sha ? ` · ${r.snapshot.commit_sha.slice(0, 7)}` : ""}
-                  </code>
-                  <span>
-                    {r.snapshot ? `${r.snapshot.file_count} ${vi ? "tệp" : "files"}` : vi ? "Đang chờ" : "Pending"}
-                  </span>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
 
     </>
   );

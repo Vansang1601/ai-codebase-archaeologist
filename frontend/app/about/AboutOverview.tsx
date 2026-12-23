@@ -27,7 +27,7 @@ const features: Record<"vi" | "en", Feature[]> = {
 export default function AboutOverview() {
   const { locale } = useI18n();
   return (
-    <section id="about" className="studio-index" aria-labelledby="about-heading">
+    <section id="about" className="studio-index home-analysis-overview" aria-labelledby="about-heading">
       <h2 id="about-heading">{locale === "vi" ? "Kết quả phân tích gồm những gì?" : "What’s in the analysis?"}</h2>
       <div id="about-features">
         {features[locale].map(([icon, title, body]) => (

@@ -238,7 +238,6 @@ export default function GuidePage() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 20 }}>
           <Link href="/#analyze" className="jewel-cta-btn jewel-scan-cta" style={{ padding: "11px 22px", fontSize: 15 }}>
             <span>{vi ? "Bắt đầu quét dự án ngay" : "Analyze a project now"}</span>
-            <Icon name="arrow" size={16} />
           </Link>
           <Link href="/library" className="jewel-ghost-btn" style={{ padding: "11px 20px", fontSize: 14.5 }}>
             <Icon name="folder" size={16} />

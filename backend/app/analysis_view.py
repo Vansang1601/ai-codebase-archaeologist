@@ -53,6 +53,44 @@ TECH = {
     "MySQL": r"\b(?:mysql|new\s+PDO\s*\(\s*['\"]mysql)",
     "Maven": r"maven.apache.org/POM",
 }
+TECH_EXTS = {
+    "FastAPI": {".py"},
+    "Java Servlet": {".java"},
+    "Spring Security": {".java", ".kt", ".xml", ".properties", ".yml", ".yaml"},
+    "React": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json"},
+    "Vue": {".js", ".ts", ".vue", ".mjs", ".json"},
+    "SQLite": {".py", ".js", ".ts", ".java", ".cs", ".php", ".go", ".sql", ".env", ".yml", ".yaml", ".ini"},
+    "Express": {".js", ".ts", ".mjs", ".cjs", ".json"},
+    "SQLAlchemy": {".py"},
+    "Flask": {".py"},
+    "Django": {".py"},
+    "Laravel": {".php"},
+    "PHP": {".php", ".phtml"},
+    "Bootstrap": {".html", ".htm", ".css", ".scss", ".js", ".ts", ".jsx", ".tsx", ".php", ".jsp", ".cshtml", ".json"},
+    "Tailwind CSS": {".css", ".scss", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".json"},
+    "C# WinForms": {".cs", ".csproj", ".vb"},
+    "ASP.NET Core": {".cs", ".csproj", ".cshtml", ".razor"},
+    "SQL Server": {".cs", ".csproj", ".sql", ".json", ".config", ".xml"},
+    "PostgreSQL": {".py", ".js", ".ts", ".java", ".cs", ".php", ".go", ".sql", ".yml", ".yaml", ".env", ".example", ".toml", ".ini", ".json"},
+    "MySQL": {".py", ".js", ".ts", ".java", ".cs", ".php", ".go", ".sql", ".yml", ".yaml", ".env", ".example", ".ini", ".json"},
+    "Maven": {".xml"},
+}
+AUX_PATH_RE = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|specs?|fixtures?|benchmarks?|experiments?|research|docs?|samples?|examples?|[a-z0-9_.-]*-demo|demo)(?:/|$)"
+    r"|(?:^|/)(?:test_[^/]+|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[^/]+|upgrade_progress\.md)$",
+    re.I,
+)
+REGEX_DEF_LINE_RE = re.compile(r"""^\s*(?:["'][^"']+["']\s*:\s*r?["']|r["']|\\b\(|(?:re\.search|re\.compile)\s*\()""")
+
+
+def _is_aux_path(p: str) -> bool:
+    norm = p.replace("\\", "/").lstrip("./")
+    return bool(AUX_PATH_RE.search(norm)) or norm.lower().endswith(".ipynb")
+
+
+def _looks_like_pattern_literal(line: str) -> bool:
+    stripped = line.lstrip()
+    return stripped.startswith(("#", "//", "*")) or bool(REGEX_DEF_LINE_RE.search(stripped))
 ADVICE = {
     "Hàm dài":("Khó kiểm tra từng giai đoạn xử lý", "Tách khối kiểm tra điều kiện và thao tác dữ liệu thành hàm có tên."),
     "Tệp lớn":("Khó tìm nơi thay đổi", "Tách các nhóm hàm cùng trách nhiệm sang mô-đun riêng."),
@@ -150,7 +188,13 @@ def analyze(files, dependencies, project, skipped=None):
     src = {p: t for p, _, t in files}
     split = {p: t.splitlines() for p, t in src.items()}
     languages = {p: infer_file_language(p, lg) for p, lg, _ in files}
-    schema = extract_erd_from_files([SimpleNamespace(path=p, content=t) for p, t in src.items()])
+    has_primary_code = any(not _is_aux_path(p) and Path(p).suffix.lower() in LANGS for p, _, _ in files)
+    def is_noise(p: str) -> bool:
+        return has_primary_code and _is_aux_path(p)
+    schema_files = [SimpleNamespace(path=p, content=t) for p, t in src.items() if not is_noise(p)] or [
+        SimpleNamespace(path=p, content=t) for p, t in src.items()
+    ]
+    schema = extract_erd_from_files(schema_files)
     table_index = {row["name"].casefold(): row for row in schema["tables"]}
     roles = {}
     entry_points = []
@@ -186,6 +230,8 @@ def analyze(files, dependencies, project, skipped=None):
         rows = split[p]
         loc[display_language(lg) if lg != "text" else "Text"] += len(rows)
         folders[str(path.parent)] += 1
+        if is_noise(p):
+            continue
         warn("Tệp lớn", ref(p, 1, path.name, len(rows)), len(rows), 500)
         if ext in LANGS and len(text) < 600000:
             lang = LANGS[ext]
@@ -271,12 +317,14 @@ def analyze(files, dependencies, project, skipped=None):
                 match=re.search(r'<artifactId>([^<]+)</artifactId>|"name"\s*:\s*"([^"]+)"|FastAPI\(.*?title="([^"]+)"|define\(\s*[\'"]APP_NAME[\'"]\s*,\s*[\'"]([^\'"]+)[\'"]',line)
                 if match:
                     names.append(ref(p,n,next(x for x in match.groups() if x)))
-            if re.search(r"\b(?:uvicorn [\w.]+:\w+|npm (?:ci|install|run \w+)|python manage.py runserver|mvn (?:package|install)|php -S [\w.:]+)\b",line):
+            if not _looks_like_pattern_literal(line) and re.search(r"\b(?:uvicorn [\w.]+:\w+|npm (?:ci|install|run \w+)|python manage.py runserver|mvn (?:package|install)|php -S [\w.:]+)\b",line):
                 cmd=re.search(r"\b(?:uvicorn [\w.]+:\w+|npm (?:ci|install|run \w+)|python manage.py runserver|mvn (?:package|install)|php -S [\w.:]+)\b",line)
                 commands.append(ref(p,n,cmd[0]))
-            for name,regex in TECH.items():
-                if name not in tools and re.search(regex,line,re.I):
-                    tools[name]=ref(p,n,name)
+            if not _looks_like_pattern_literal(line):
+                for name,regex in TECH.items():
+                    allowed = TECH_EXTS.get(name)
+                    if name not in tools and (not allowed or ext in allowed) and re.search(regex,line,re.I):
+                        tools[name]=ref(p,n,name)
             if ext==".jsp":
                 tools.setdefault("JSP",ref(p,n,"JSP"))
             if ext in LANGS:
@@ -550,8 +598,13 @@ def analyze(files, dependencies, project, skipped=None):
     name=names[0]["label"] if names and re.fullmatch(r"(job\d+|zip|upload|paste|rar)(?:\.zip|\.rar)?",project,re.I) else project
     non_text_loc = {k: v for k, v in loc.most_common() if k != "Text"}
     final_langs = non_text_loc or dict(loc.most_common())
+    arch_files = [
+        SimpleNamespace(path=p, content=src[p], language=languages[p])
+        for p in src
+        if not is_noise(p)
+    ] or [SimpleNamespace(path=p, content=src[p], language=languages[p]) for p in src]
     arch_layers, _ = classify_architecture_layers(
-        [SimpleNamespace(path=p, content=src[p], language=languages[p]) for p in src],
+        arch_files,
         list(tools.keys()),
         is_vi=True,
         max_samples=6,

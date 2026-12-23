@@ -17,7 +17,6 @@ export default function Header() {
   const [profile, setProfile] = useState("");
   const [avatar, setAvatar] = useState("");
   const [dark, setDark] = useState(false);
-  const [lastRepoId, setLastRepoId] = useState("");
   const switchingTheme = useRef(false);
 
   useEffect(() => { setDark(document.documentElement.classList.contains("dark")); }, []);
@@ -25,13 +24,7 @@ export default function Header() {
     let current = true;
     const currentRepoMatch = path.match(/^\/repos\/([^/]+)/);
     if (currentRepoMatch?.[1]) {
-      setLastRepoId(currentRepoMatch[1]);
       try { localStorage.setItem("chat_repo", currentRepoMatch[1]); } catch {}
-    } else {
-      try {
-        const stored = localStorage.getItem("chat_repo") || "";
-        if (stored) setLastRepoId(stored);
-      } catch {}
     }
     const url = new URL(window.location.href);
     const token = url.searchParams.has("token") || url.searchParams.has("access_token");
@@ -55,17 +48,6 @@ export default function Header() {
         setAvatar("");
       }
     });
-    if (!currentRepoMatch?.[1]) {
-      api.repos(false).then(list => {
-        if (!current) return;
-        const active = list.filter((r) => !r.deleted_at);
-        if (!active.length) {
-          setLastRepoId("");
-          return;
-        }
-        setLastRepoId((prev) => (prev && active.some((r) => r.id === prev) ? prev : active[0].id));
-      }, () => {});
-    }
     return () => { current = false; };
   }, [path]);
   async function toggleTheme(event: React.MouseEvent<HTMLButtonElement>) {
@@ -84,17 +66,13 @@ export default function Header() {
     }
   }
 
-  const activeRepoPath = path.match(/^\/repos\/[^/]+/)?.[0] || (lastRepoId ? `/repos/${lastRepoId}` : "");
-  const overviewHref = activeRepoPath ? `${activeRepoPath}?tab=overview` : "/#analyze";
-  const links: Array<[string, string, "home" | "overview" | "library" | "guide"]> = [
+  const links: Array<[string, string, "home" | "library" | "guide"]> = [
     ["/", t.navHome, "home"],
-    [overviewHref, locale === "vi" ? "Dự án" : "Projects", "overview"],
-    ["/library", t.navLibrary, "library"],
+    ...(profile ? ([["/library", t.navLibrary, "library"]] as Array<[string, string, "home" | "library" | "guide"]>) : []),
     ["/guide", t.navGuide, "guide"],
   ];
-  const isNavActive = (kind: "home" | "overview" | "library" | "guide") => {
+  const isNavActive = (kind: "home" | "library" | "guide") => {
     if (kind === "home") return path === "/";
-    if (kind === "overview") return path.startsWith("/repos/");
     if (kind === "library") return path.startsWith("/library") || path.startsWith("/projects");
     if (kind === "guide") return path.startsWith("/guide") || path.startsWith("/docs");
     return false;
@@ -118,11 +96,6 @@ export default function Header() {
               key={kind}
               href={href}
               aria-current={isNavActive(kind) ? "page" : undefined}
-              onClick={() => {
-                if (kind === "overview" && path.startsWith("/repos/")) {
-                  window.dispatchEvent(new CustomEvent("arch-workspace-tab", { detail: "overview" }));
-                }
-              }}
             >
               {label}
             </Link>
@@ -207,7 +180,6 @@ export default function Header() {
           ) : (
             <Link className="account-link" href="/login">
               {t.navSignIn}
-              <Icon name="upRight" size={14} />
             </Link>
           )}
         </div>

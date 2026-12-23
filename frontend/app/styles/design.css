@@ -168,3 +168,222 @@ html.dark{color-scheme:dark;
 
 
 }
+
+
+/* Home source picker: reveal the three import paths only after the hero CTA. */
+.stage .intake.wrap {
+  display: block;
+  width: min(1260px, 89%);
+  padding: 20px;
+  border: 1px solid var(--ring);
+  border-radius: 22px;
+  background: var(--glass);
+  box-shadow: 0 16px 48px #00170f16;
+  backdrop-filter: blur(26px);
+}
+.stage .intake-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.stage .intake-option {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  min-height: 104px;
+  padding: 17px;
+  text-align: left;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--pane) 78%, transparent);
+  border: 1px solid var(--line2);
+  border-radius: 15px;
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+.stage .intake-option:hover,
+.stage .intake-option:focus-visible {
+  border-color: var(--accent);
+  background: var(--tint);
+  transform: translateY(-2px);
+  outline: none;
+}
+.stage .intake-option-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.stage .intake-option-copy { display: grid; gap: 4px; min-width: 0; }
+.stage .intake-option-copy strong { font-size: 15px; }
+.stage .intake-option-copy small { color: var(--sub); font-size: 12px; line-height: 1.45; }
+.stage .intake-option-select { margin-left: auto; flex: none; color: var(--accent); font-size: 12px; font-weight: 700; }
+.stage .intake-selected { display: grid; gap: 16px; }
+.stage .intake-selected-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stage .intake-selected-head>div { display: grid; gap: 3px; }
+.stage .intake-eyebrow { color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .12em; }
+.stage .intake-selected-head strong { color: var(--fg); font-size: 17px; }
+.stage .intake-back { min-height: 36px; padding: 7px 12px; border: 1px solid var(--line2); border-radius: 9px; color: var(--fg); background: var(--pane); font-size: 12px; font-weight: 650; cursor: pointer; }
+.stage .intake-back:hover { color: var(--accent); border-color: var(--accent); }
+.stage .intake-selected form { display: grid; grid-template-rows: none; gap: 9px; min-width: 0; padding: 0; border: 0; }
+.stage .intake-selected form>label:not(.drag) { color: var(--sub); font-size: 12px; font-weight: 650; }
+.stage .intake-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, .55fr) auto; gap: 9px; align-items: stretch; }
+.stage .intake-selected input:not([type=file]),
+.stage .intake-selected textarea {
+  width: 100%; min-width: 0; min-height: 46px; padding: 11px 13px;
+  border: 1px solid var(--line2); border-radius: 10px;
+  background: color-mix(in srgb, var(--pane) 88%, transparent); color: var(--fg);
+  font: 14px/1.5 var(--f); outline: none;
+}
+.stage .intake-selected input:focus,
+.stage .intake-selected textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent); }
+.stage .intake-selected textarea { min-height: 160px; resize: vertical; font-family: var(--mono); }
+.stage .intake-selected .drag { min-height: 52px; flex-direction: row; justify-content: center; padding: 10px 14px; }
+.stage .intake-selected .drag input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.stage .intake-submit-btn { min-height: 46px; padding: 10px 18px; border: 1px solid var(--solid); border-radius: 10px; background: var(--solid); color: var(--ink); font-size: 13px; font-weight: 750; white-space: nowrap; cursor: pointer; }
+.stage .intake-submit-btn:disabled { opacity: .55; cursor: not-allowed; }
+.stage .intake-fields-snippet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.stage .intake-info { padding-top: 8px; }
+@media (max-width: 900px) {
+  .stage .intake-options { grid-template-columns: 1fr; }
+  .stage .intake-option { min-height: 82px; }
+  .stage .intake-fields, .stage .intake-fields-snippet { grid-template-columns: minmax(0, 1fr); }
+  .stage .intake-submit-btn { width: 100%; }
+}
+@media (max-width: 740px) {
+  .stage .intake.wrap { width: 92%; padding: 13px; border-radius: 16px; }
+  .stage .intake-option { padding: 13px; }
+  .stage .intake-option-select { font-size: 11px; }
+  .stage .intake-selected-head { align-items: flex-start; }
+}
+
+/* A compact hero when the source picker is closed; opening the picker restores the spacious layout above. */
+.stage.intake-collapsed { padding-bottom: clamp(14px, 2vw, 26px); }
+.stage.intake-collapsed .splash {
+  padding-block: clamp(48px, 6vw, 76px);
+  min-height: 0;
+}
+.stage.intake-collapsed .figure .archie {
+  width: min(100%, 760px);
+  max-height: min(52vw, 570px);
+  margin-left: 0;
+  object-fit: contain;
+}
+.stage.intake-collapsed .actions .btn[aria-expanded="false"] {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.stage.intake-open .intake.wrap {
+  margin-bottom: 8px;
+  animation: intakeReveal .24s cubic-bezier(.2,.8,.2,1) both;
+}
+@media (max-width: 740px) {
+  .stage.intake-collapsed .splash { padding-block: 34px 20px; }
+  .stage.intake-collapsed .figure .archie { width: min(100%, 430px); max-height: 58vw; margin-inline: auto; }
+}
+
+
+/* Home page: keep the collapsed hero self-contained and give the feature summary
+   its own surface so the background wave never visually collides with its content. */
+.stage.intake-collapsed {
+  padding-bottom: 0;
+}
+.stage.intake-collapsed .splash {
+  padding-top: clamp(44px, 5vw, 68px);
+  padding-bottom: clamp(88px, 8vw, 112px);
+}
+.home-analysis-overview {
+  position: relative;
+  isolation: isolate;
+  width: min(calc(100% - 88px), 1180px);
+  margin: clamp(28px, 3.5vw, 48px) auto 56px;
+  padding: clamp(25px, 3vw, 38px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--pane) 96%, transparent),
+    color-mix(in srgb, var(--bar) 92%, transparent)
+  );
+  box-shadow: 0 18px 54px #00150e22;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+.home-analysis-overview > h2 {
+  margin: 0;
+  max-width: 760px;
+  font-size: clamp(22px, 2.2vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+.home-analysis-overview > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+  margin-top: 25px;
+}
+.home-analysis-overview article {
+  min-width: 0;
+  min-height: 128px;
+  padding: 19px 17px 17px 50px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--well) 86%, transparent);
+  transition: border-color .18s ease, transform .18s ease, background .18s ease;
+}
+.home-analysis-overview article:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+  background: color-mix(in srgb, var(--tint) 70%, var(--well));
+}
+.home-analysis-overview article svg {
+  top: 20px;
+  left: 17px;
+  width: 20px;
+  height: 20px;
+}
+.home-analysis-overview article h3 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.home-analysis-overview article p {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+@media (max-width: 900px) {
+  .home-analysis-overview {
+    width: min(calc(100% - 48px), 720px);
+  }
+  .home-analysis-overview > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .stage.intake-collapsed .splash {
+    padding-top: 34px;
+    padding-bottom: 54px;
+  }
+  .home-analysis-overview {
+    width: calc(100% - 32px);
+    margin: 18px auto 34px;
+    padding: 20px 16px;
+    border-radius: 18px;
+  }
+  .home-analysis-overview > div {
+    grid-template-columns: 1fr;
+    gap: 9px;
+    margin-top: 18px;
+  }
+  .home-analysis-overview article {
+    min-height: 0;
+    padding: 15px 14px 15px 46px;
+  }
+  .home-analysis-overview article svg {
+    top: 16px;
+    left: 14px;
+  }
+}

@@ -333,7 +333,6 @@ export default function RepositoryLibrary() {
           {tab !== "trash" && (
             <Link className="text-action" href="/#analyze">
               {vi ? "Thêm kho GitHub mới" : "Add a GitHub repository"}
-              <Icon name="arrow" size={14} />
             </Link>
           )}
         </div>

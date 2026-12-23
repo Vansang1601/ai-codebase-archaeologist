@@ -158,3 +158,34 @@ def test_php_mvc_and_csharp_three_layer_analysis_view():
     assert [t["label"] for t in cs_out["features"][0]["tables"]] == ["patient"]
     assert any(e["kind"] == "call" for e in cs_out["edges"])
 
+
+def test_ignores_aux_tests_demos_and_regex_literals_in_primary_repo():
+    rows = [
+        ("backend/app/main.py", "python", '''from fastapi import FastAPI
+app = FastAPI(title="Codebase Archaeologist")
+TECH = {
+    "Java Servlet": r"(?:javax|jakarta)\\.servlet",
+    "ASP.NET Core": r"\\bMicrosoft\\.AspNetCore\\b",
+    "Express": r"['\\"]express['\\"]",
+}
+@app.get("/api/repos")
+def list_repos():
+    return {"items": []}
+'''),
+        ("backend/tests/test_sample.py", "python", '''from fastapi import FastAPI
+@app.get("/api/products")
+def fake_products():
+    return []
+'''),
+        ("Archaeologist-Demo/demo.php", "php", "<?php\n$router->add('/cart', 'CartController', 'index');\n"),
+    ]
+    out = analyze(rows, [], "ai-codebase-archaeologist")
+    tech_names = {t["label"] for t in out["tech"]}
+    feature_names = {f["name"] for f in out["features"]}
+    assert "FastAPI" in tech_names
+    assert not ({"Java Servlet", "ASP.NET Core", "Express", "PHP"} & tech_names)
+    assert "Products" not in feature_names
+    assert "Cart" not in feature_names
+    assert out["route_count"] == 1
+
+
