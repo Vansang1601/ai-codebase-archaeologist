@@ -67,12 +67,13 @@ export default function ChatWidget({
 
   const hasSent = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // undefined follows the reader, null explicitly releases the selection.
+  // undefined follows an actual code highlight (selected_text), null explicitly releases the selection.
   const [pinned, setPinned] = useState<SourceLocation | null | undefined>(undefined);
-  const currentSource = pinned ?? null;
+  const currentSource = pinned === undefined ? (source?.path && source?.line_start && source?.selected_text ? source : null) : pinned;
   const live = useRef({ isOpen, activeSessionId, onNavigate });
   useEffect(() => {
     live.current = { isOpen, activeSessionId, onNavigate };
@@ -204,10 +205,17 @@ export default function ChatWidget({
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    const el = scrollRef.current;
+    if (isOpen && el && stickToBottom.current) {
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages, isOpen]);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -223,6 +231,7 @@ export default function ChatWidget({
       const text = (overrideText ?? question).trim();
       if (!text || busy || abortRef.current) return;
       hasSent.current = true;
+      stickToBottom.current = true;
       setWorkspaceError("");
       if (selected) setPinned(selected);
       const focus = selected ?? currentSource;
@@ -248,6 +257,10 @@ export default function ChatWidget({
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
+      let timedOut = false;
+      const timer = window.setTimeout(() => {
+        if (!ctrl.signal.aborted) { timedOut = true; ctrl.abort(); }
+      }, 240_000);
 
       let ended = false;
       try {
@@ -288,6 +301,8 @@ export default function ChatWidget({
 
         for await (const { type: currentEvent, data } of readChatEvents(res.body)) {
           if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          if (data.commit_sha && data.commit_sha !== sha)
+            throw new Error(locale === "vi" ? "Phiên bản mã nguồn đã thay đổi." : "Source revision changed.");
           const patch = (data.patch as { patch?: unknown } | undefined)?.patch;
           if (currentEvent === "status") {
             setStatusText(typeof data.message === "string" ? data.message : "");
@@ -315,17 +330,28 @@ export default function ChatWidget({
             );
           } else if (currentEvent === "done") {
             ended = true;
-            const move = automaticNavigation(data, repo?.id, sha);
+            const action = data.navigation_action as Record<string,unknown> | undefined;
+            const extra: ChatNavigation | undefined =
+              data.intent === "website" && repo?.id && sha && action?.kind === "page" &&
+              action.repository_id === repo.id && action.commit_sha === sha &&
+              (action.target==="reading" || action.target==="architecture" || action.target==="handoff" || action.target==="history_back")
+                ? {kind:"page", repositoryId:repo.id,
+                   ...(action.target==="history_back" ? { actionTarget: "history_back" } : { tab: action.target as "reading" | "architecture" | "handoff" }),
+                   href:"/repos/"+encodeURIComponent(repo.id)+"?tab="+(action.target==="history_back"?"code":action.target)}
+                : undefined;
+            const move = automaticNavigation(data, repo?.id, sha) ?? (data.auto_navigate === true ? extra : undefined);
             const note = data.partial_selection ? (locale === "vi"
               ? "\n\n*Đoạn chọn dài. Chỉ các dòng trong trích dẫn đã được gửi cho AI.*"
               : "\n\n*Only the cited excerpt of your selection was sent to AI.*") : "";
+            const serverProv = typeof data.provenance === "string" ? data.provenance : undefined;
+            const prov = serverProv || (data.warning || data.mode==="static" || data.intent==="website"?"static":data.grounded?"grounded":"unverified");
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
                   ? { ...m, content: (typeof data.answer === "string" ? data.answer : m.content) + note,
                       patch: typeof patch === "string" ? patch : undefined,
-                      provenance: data.warning || data.mode==="static" || data.intent==="website"?"static":data.grounded?"grounded":"unverified",
-                      navigation: chatNavigation(data.navigation_action, repo?.id),
+                      provenance: prov,
+                      navigation: extra ?? chatNavigation(data.navigation_action, repo?.id),
                       streaming: false }
                   : m
               )
@@ -354,7 +380,7 @@ export default function ChatWidget({
             m.id === assistantId
               ? {
                   ...m,
-                  content: aborted
+                  content: timedOut ? (locale === "vi" ? "Archie đã hết thời gian chờ. Hãy thử lại với câu hỏi ngắn hơn." : "Archie timed out. Try a shorter question.") : aborted
                     ? (m.content + (locale === "vi" ? "\n\nĐã dừng." : "\n\nStopped."))
                     : `⚠️ ${messageOf(err, locale)}`,
                   streaming: false,
@@ -363,6 +389,7 @@ export default function ChatWidget({
           )
         );
       } finally {
+        window.clearTimeout(timer);
         abortRef.current = null;
         setBusy(false);
         setOrbState("idle");
@@ -467,6 +494,7 @@ export default function ChatWidget({
       onOpenSource={onOpenSource}
       onNavigate={onNavigate}
       scrollRef={scrollRef}
+      onMessagesScroll={handleMessagesScroll}
       inputRef={inputRef}
     />
   );

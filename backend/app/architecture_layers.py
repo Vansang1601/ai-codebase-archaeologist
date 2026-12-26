@@ -296,6 +296,9 @@ def infer_file_language(path: str, stored_lang: str | None = None) -> str:
     ext = p.suffix.lower()
     inferred = EXT_TO_LANG.get(ext, "")
 
+    if inferred == "jsp" and norm_stored == "java":
+        return inferred
+
     # Always prefer accurate extension inference when stored language is generic/empty/text
     if not norm_stored or norm_stored in {"text", "other", "unknown", "plain"}:
         return inferred or (norm_stored or "text")
@@ -475,7 +478,7 @@ def classify_architecture_layers(
             "id": "external",
             "label": "Dịch vụ & Hạ tầng" if is_vi else "Services & Infrastructure",
             "count": infra_count,
-            "samples": infra_samples or (["chưa xác định"] if is_vi else ["unidentified"]),
+            "samples": infra_samples,
         },
     ]
     return layers, groups

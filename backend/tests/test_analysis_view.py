@@ -84,6 +84,17 @@ public class AdminOrderServlet {
     assert all(feature["views"][0]["label"] == "Haneul Admin" for feature in result["features"])
 
 
+def test_access_roles_are_not_inferred_as_product_audience():
+    source = '''@RolesAllowed("ADMIN")
+@WebServlet(name = "StaffServlet", urlPatterns = {"/admin/staff"})
+public class StaffServlet {
+    public void doGet() {}
+}'''
+    result = analyze([("StaffServlet.java", "java", source)], [], "Staff")
+    assert [role["label"] for role in result["roles"]] == ["ADMIN"]
+    assert result["overview"]["audience"] == []
+
+
 def test_route_count_not_equal_to_api_or_features():
     rows = [("main.py","python",'''from fastapi import FastAPI
 app = FastAPI(title="Garden")
@@ -159,6 +170,137 @@ def test_php_mvc_and_csharp_three_layer_analysis_view():
     assert any(e["kind"] == "call" for e in cs_out["edges"])
 
 
+def test_source_ast_edges_produce_useful_file_importance_for_legacy_php_snapshot():
+    from app.file_importance import IndexedFile, rank_files
+
+    rows = [
+        ("core/Controller.php", "php", "<?php\nclass Controller {\n public function dispatch() {}\n}\n"),
+        ("app/Controllers/ProductController.php", "php", "<?php\nrequire_once '../Models/Product.php';\nclass ProductController {\n public function index() {}\n}\n"),
+        ("app/Models/Product.php", "php", "<?php\nclass Product {\n public function all() {}\n}\n"),
+    ]
+    facts = analyze(rows, [], "SourceCode")
+    counts: dict[str, int] = {}
+    first: dict[str, int] = {}
+    for symbol in facts["symbols"]:
+        path = symbol["path"]
+        counts[path] = counts.get(path, 0) + 1
+        first[path] = min(symbol["line_start"], first.get(path, symbol["line_start"]))
+    ranking = rank_files(
+        (IndexedFile(path, counts.get(path, 0), first.get(path)) for path, _, _ in rows),
+        ((edge["source"], edge["target"]) for edge in facts["edges"]),
+        limit=3,
+    )
+    by_path = {row["path"]: row for row in ranking}
+    assert by_path["core/Controller.php"]["symbol_count"] >= 1
+    assert by_path["app/Controllers/ProductController.php"]["symbol_count"] >= 1
+    assert by_path["app/Models/Product.php"]["symbol_count"] >= 1
+    assert by_path["app/Models/Product.php"]["in_degree"] >= 1
+
+
+def test_discovers_project_name_from_layout_title_and_repeated_suffix():
+    fruitables_rows = [
+        ("index.php", "php", "<?php\n$router->add('/shop', 'ProductController', 'index');\n"),
+        (
+            "app/Views/layouts/header.php",
+            "php",
+            "<!DOCTYPE html><html><head>\n<meta charset='utf-8'>\n"
+            "<title><?= isset($pageTitle) ? htmlspecialchars($pageTitle) . ' - Fruitables' : 'Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch' ?></title>\n"
+            "</head><body>\n",
+        ),
+        ("app/Controllers/ProductController.php", "php", "<?php\nclass ProductController {\n  public function index() {}\n}\n"),
+    ]
+    out = analyze(fruitables_rows, [], "SourceCode")
+    assert out["name"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+    assert out["overview"]["suggested_name"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+    assert out["overview"]["suggested_source"]["path"] == "app/Views/layouts/header.php"
+
+    classroom_rows = [
+        ("views/classes.html", "html", "<html><head><title>Danh sách lớp | Quản lý lớp học</title></head><body><h1>Lớp</h1></body></html>"),
+        ("views/students.html", "html", "<html><head><title>Sinh viên | Quản lý lớp học</title></head><body><h1>SV</h1></body></html>"),
+        ("views/attendance.html", "html", "<html><head><title>Điểm danh | Quản lý lớp học</title></head><body><h1>Điểm danh</h1></body></html>"),
+    ]
+    assert analyze(classroom_rows, [], "submission-852.zip")["name"] == analyze(classroom_rows, [], "job1")["name"]
+    out_classroom = analyze(classroom_rows, [], "do-an")
+    assert out_classroom["name"] == "Quản lý lớp học"
+    assert out_classroom["overview"]["suggested_name"] == "Quản lý lớp học"
+
+    slug_repo = analyze(classroom_rows, [], "Lop-hoc")
+    assert slug_repo["name"] == "Lop-hoc"
+    assert slug_repo["overview"]["suggested_name"] == "Quản lý lớp học"
+
+    named_repo = analyze(classroom_rows, [], "SchoolPortal")
+    assert named_repo["name"] == "SchoolPortal"
+    assert named_repo["overview"]["suggested_name"] == "Quản lý lớp học"
+
+    haneul_rows = [
+        ("src/main/webapp/admin_catalog.jsp", "jsp", "<title>Kho học liệu · Haneul Admin</title>"),
+        ("src/main/webapp/admin_payments.jsp", "jsp", "<title>Thanh toán · Haneul Admin</title>"),
+        ("src/main/webapp/books.jsp", "jsp", "<title>Nhà sách · Haneul Korean</title>"),
+        ("src/main/webapp/grammar.jsp", "jsp", "<title>Ngữ pháp · Haneul Korean</title>"),
+        ("src/main/webapp/index.jsp", "jsp", "<title>Haneul Korean · Học tiếng Hàn</title>"),
+    ]
+    out_haneul = analyze(haneul_rows, [], "do-an")
+    assert out_haneul["overview"]["suggested_name"] == "Haneul Korean"
+
+    clinic_rows = [
+        ("README.md", "markdown", "# Đồ án Công nghệ phần mềm - Sinh viên minh họa\n\n### Đề tài: <b> Xây dựng hệ thống quản lý phòng khám bác sĩ gia đình </b>\n"),
+        ("FamilyDoctor/Forms/frmMain.Designer.cs", "csharp", 'partial class frmMain { void Init() { this.Text = "Family Doctor"; } }\n'),
+    ]
+    out_clinic = analyze(clinic_rows, [], "do-an")
+    assert out_clinic["overview"]["suggested_name"] == "Hệ thống quản lý phòng khám bác sĩ gia đình"
+
+
+
+
+def test_architecture_exposes_all_source_paths_beyond_preview_limit():
+    rows = [(f"views/screen{i}.html", "html", "<body>Screen</body>") for i in range(9)]
+    result = analyze(rows, [], "job1")
+    ui = next(layer for layer in result["architecture_layers"] if layer["id"] == "frontend")
+    assert ui["count"] == len(ui["samples"]) == 9
+    assert set(ui["samples"]) == {path for path, _, _ in rows}
+
+
+def test_legacy_jsp_is_not_counted_as_java_and_empty_layers_have_no_paths():
+    result = analyze([("src/Entry.java", "java", "class Entry {}"),
+                      ("views/page.jsp", "java", "<body>View</body>")], [], "job1")
+    assert result["languages"] == {"Java": 1, "JSP": 1}
+    for layer in result["architecture_layers"]:
+        assert layer["count"] == len(layer["samples"])
+
+
+def test_tarjan_components_and_closed_paths_on_deep_graph():
+    from app.analysis_view import strongly_connected, cycles
+    graph = {str(i): [str(i+1)] for i in range(2500)}
+    graph["2499"].append("2497")
+    graph["2500"] = ["2501"]
+    graph["2501"] = ["2500"]
+    groups = [set(g) for g in strongly_connected(graph) if len(g) > 1]
+    assert groups == [{"2500", "2501"}, {"2497", "2498", "2499"}]
+    paths = list(cycles(graph))
+    assert len(paths) == 2
+    for path in paths:
+        assert path[0] == path[-1]
+        assert all(b in graph[a] for a, b in zip(path, path[1:]))
+
+
+def test_duplicate_tokens_ignore_spacing_and_preserve_quoted_strings():
+    lines = [f"result_{i} = transform(value_{i}, 'one two')" for i in range(8)]
+    compact = [line.replace(" = ", "=").replace(", ", ",") for line in lines]
+    result = analyze([("a.py", "python", "\n".join(lines)),
+                      ("b.py", "python", "\n".join(compact)),
+                      ("c.py", "python", "\n".join(compact).replace("one two", "onetwo"))], [], "job1")
+    matches = [i for i in result["issues"] if i["kind"] == "Trùng mã"]
+    assert [(i["where"]["path"], i["evidence"][0]["path"]) for i in matches] == [("b.py", "a.py")]
+
+
+def test_pagerank_scores_conserve_mass_and_prioritize_shared_target():
+    from app.file_importance import IndexedFile, rank_files
+    files = [IndexedFile(p) for p in ("a.py", "b.py", "c.py")]
+    ranking = rank_files(files, [("a.py", "b.py"), ("c.py", "b.py")])
+    assert ranking[0]["path"] == "b.py"
+    assert sum(row["score"] for row in ranking) == pytest.approx(1)
+
+
 def test_ignores_aux_tests_demos_and_regex_literals_in_primary_repo():
     rows = [
         ("backend/app/main.py", "python", '''from fastapi import FastAPI
@@ -187,5 +329,3 @@ def fake_products():
     assert "Products" not in feature_names
     assert "Cart" not in feature_names
     assert out["route_count"] == 1
-
-

@@ -9,13 +9,16 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 TASK_QUERIES = {
-    "overview": "overview architecture purpose README features",
+    "overview": "overview architecture purpose README features audience",
+    "features": "features capabilities modules handlers routes workflows",
     "technology": "framework technology dependencies manifest package requirements frontend backend",
-    "database": "database schema ERD model table foreign key migration",
-    "api": "api endpoint route handler request response",
+    "database": "database schema ERD model table foreign key migration sql",
+    "api": "api endpoint route handler request response controller",
+    "architecture": "architecture layers modules components frontend backend shared infrastructure",
     "history": "history commit pull request",
-    "impact": "impact dependencies graph imports callers",
+    "impact": "impact dependencies graph imports callers dependents",
     "importance": "important core files architecture services entrypoint dependency centrality",
+    "explain": "function class method parameters return logic flow",
     "diagnose": "error bug exception validation cause",
     "security": "security authentication authorization permissions validation",
     "quality": "quality findings complexity duplicate technical debt completion",
@@ -25,22 +28,58 @@ TASK_QUERIES = {
     "edit": "patch code correction",
 }
 ALIASES = {
-    "overview": {"web j", "web gi", "du an lam gi", "overview"},
-    "technology": {"cn", "cong nghe", "fe", "be", "stack", "frontend", "backend"},
-    "database": {"db", "erd", "database", "co so du lieu", "schema"},
-    "api": {"api", "endpoint"},
+    "overview": {
+        "web j", "web gi", "web lm j", "du an lam gi", "du an nay lam gi", "du an nay la gi",
+        "day la de tai gi", "de tai gi", "du an danh cho ai", "muc dich", "tong quan", "overview",
+        "co bao nhieu dong ma", "bao nhieu dong ma", "bao nhieu dong code",
+    },
+    "features": {
+        "co bn chuc nang", "bao nhieu chuc nang", "co nhung chuc nang nao", "co nhung chuc nang gi",
+        "du an co chuc nang gi", "du an co nhung chuc nang gi", "co chuc nang gi", "nhung chuc nang gi",
+        "chuc nang chinh", "chuc nang chinh la gi", "chuc nang la gi", "chuc nang nay hoat dong the nao",
+        "tinh nang", "features",
+    },
+    "technology": {
+        "cn", "cong nghe", "cong nghe gi", "dung cong nghe gi", "fe", "be", "fe dau", "be dau",
+        "frontend su dung gi", "backend su dung gi", "stack", "frontend", "backend", "ngon ngu gi",
+    },
+    "database": {
+        "db", "db dau", "erd", "database", "co so du lieu", "du lieu luu o dau", "luu o dau",
+        "co bao nhieu bang", "co bn bang", "du an co database khong", "co database khong", "schema",
+    },
+    "api": {"api", "endpoint", "co nhung api nao", "route", "routes"},
+    "architecture": {"kien truc", "kien truc du an", "kien truc he thong", "architecture"},
     "history": {"git", "commit", "pr", "lich su"},
-    "impact": {"sua thi sao", "neu sua thi sao", "impact", "tac dong", "phu thuoc"},
-    "importance": {"tep quan trong", "file quan trong", "xep hang tep", "important files", "key files"},
+    "impact": {
+        "sua thi sao", "sua thi s", "neu sua thi sao", "neu sua doan nay thi sao",
+        "co anh huong chuc nang nao khong", "impact", "tac dong", "phu thuoc",
+        "ham nay duoc goi o dau", "duoc goi o dau", "tep nao su dung", "tep nao su dung no",
+    },
+    "importance": {
+        "tep quan trong", "file quan trong", "file nao qtrong", "tep nao quan trong nhat",
+        "nen doc tep nao truoc", "doc gi truoc", "xep hang tep", "important files", "key files",
+    },
+    "explain": {
+        "gthich doan nay", "giai thich doan nay", "doan nay lam gi", "ham nay co tac dung gi",
+        "dau vao va dau ra la gi", "dau vao dau ra", "explain",
+    },
     "diagnose": {"loi j", "loi gi", "sao v", "sao vay", "why"},
     "security": {"bao mat", "security"},
-    "quality": {"test j","test gi","kiem thu gi","danh gia het", "cham diem", "sach chua", "thieu gi", "review"},
+    "quality": {
+        "test j", "test gi", "kiem thu gi", "can kiem thu lai gi", "kiem thu lai gi",
+        "danh gia het", "cham diem", "sach chua", "thieu gi", "review",
+        "co loi j kh", "co loi gi khong", "co dau hieu phuc tap khong", "chat luong ma",
+    },
     "optimize": {"toi uu", "optimize", "refactor"},
     "docs": {"docs", "tai lieu"},
-    "locate": {"o dau", "file nao", "where"},
+    "locate": {"o dau", "file nao", "where", "code dau", "mo sc", "giao dien nam o dau", "backend xu ly o dau"},
     "edit": {"fix", "sua di", "fix it", "sua loi"},
 }
-REFERENCE = {"test j","test gi","sua thi sao","doan nay lam gi","o dau", "file nao", "sao v", "sao vay", "why", "where", "lam tiep", "con gi nua", "sua di", "fix it", "fix"}
+REFERENCE = {
+    "test j", "test gi", "sua thi sao", "sua thi s", "doan nay lam gi", "gthich doan nay",
+    "o dau", "file nao", "sao v", "sao vay", "why", "where", "lam tiep", "con gi nua",
+    "sua di", "fix it", "fix",
+}
 SOURCE_REFERENCE = re.compile(r"(?<![\w/])([\w./@+-]+\.[A-Za-z0-9]{1,8}):(?:L)?(\d+)(?:-(?:L)?(\d+))?")
 
 

@@ -5,11 +5,11 @@
    ============================================================================ */
 
 :root {
-  --font-inter: "Inter", system-ui, -apple-system, sans-serif;
-  --font-jakarta: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-inter: Inter, "Segoe UI", system-ui, -apple-system, Arial, "Segoe UI Symbol", sans-serif;
+  --font-jakarta: Inter, "Segoe UI", system-ui, -apple-system, Arial, "Segoe UI Symbol", sans-serif;
   --font-sans: var(--font-inter);
   --font-display: var(--font-jakarta);
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: Consolas, "Cascadia Mono", "SFMono-Regular", ui-monospace, monospace;
   --jewel-mint: #059669;
   --jewel-aqua: #0891B2;
   --jewel-gold: #D97706;
@@ -1285,13 +1285,13 @@ h3,
 h4,
 h5,
 h6 {
-  font-family: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Arial, "Segoe UI Symbol", sans-serif;
 }
 code,
 pre,
 kbd,
 samp {
-  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-family: Consolas, "Cascadia Mono", "SFMono-Regular", ui-monospace, monospace;
 }
 .jewel-overview-stack,
 .jewel-card,

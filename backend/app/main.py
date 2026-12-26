@@ -454,6 +454,18 @@ async def update_repository_meta(
     if "display_name" in body:
         dn = str(body.get("display_name") or "").strip()[:200]
         repo.display_name = dn or None
+        snap = latest_snapshot(db, repo.id)
+        if snap is not None:
+            try:
+                snap_meta = json.loads(snap.summary_json) if snap.summary_json else {}
+                if not isinstance(snap_meta, dict):
+                    snap_meta = {}
+            except Exception:
+                snap_meta = {}
+            snap_meta["custom_display_name"] = bool(dn)
+            if not dn:
+                snap_meta.pop("auto_display_name", None)
+            snap.summary_json = json.dumps(snap_meta, ensure_ascii=False)
     db.commit()
     return {"id": repo.id, "display_name": repo.display_name}
 
@@ -531,6 +543,46 @@ async def upload_zip_repository(
     return await run_in_threadpool(_index_legacy_archive, raw_bytes, request, db, user)
 
 
+def _python_archive_facts(path, source, paths):
+    """Read declarations and local imports without importing the uploaded package."""
+    import ast
+    import posixpath
+
+    try:
+        tree = ast.parse(source.removeprefix("\ufeff"))
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return None
+    declarations = []
+    targets = set()
+
+    def resolve(module, level=0):
+        parts = path.split("/")[:-1]
+        if level > len(parts):
+            return
+        roots = ["/".join(parts[:len(parts) - level + 1])] if level else ["", "src", "backend"]
+        for root in roots:
+            base = posixpath.join(root, module.replace(".", "/"))
+            for candidate in (base + ".py", base + "/__init__.py"):
+                if candidate in paths:
+                    targets.add(candidate)
+                    return
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            kind = "class" if isinstance(node, ast.ClassDef) else "function"
+            declarations.append((kind, node.name, node.lineno, node.end_lineno))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                resolve(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                resolve(node.module, node.level)
+            for alias in node.names:
+                if alias.name != "*":
+                    resolve(f"{node.module}.{alias.name}" if node.module else alias.name, node.level)
+    return declarations, sorted(targets)
+
+
 def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user: User):
     """Compatibility endpoint for existing API clients; browser uploads use background jobs."""
     import io
@@ -571,7 +623,7 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
         ".jsx": "javascript", ".html": "html", ".htm": "html", ".css": "css",
         ".scss": "css", ".json": "json", ".md": "markdown", ".sql": "sql",
         ".yml": "yaml", ".yaml": "yaml", ".vue": "vue", ".go": "go",
-        ".rs": "rust", ".java": "java", ".jsp": "java", ".php": "php", ".rb": "ruby",
+        ".rs": "rust", ".java": "java", ".jsp": "jsp", ".jspx": "jsp", ".php": "php", ".rb": "ruby",
         ".sh": "shell", ".ps1": "shell", ".txt": "text", ".cs": "csharp",
         ".cshtml": "html", ".razor": "html", ".xml": "xml", ".csproj": "xml",
         ".cpp": "cpp", ".c": "c",
@@ -676,11 +728,17 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
     )
     py_import_re = _re.compile(r"^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w.]+))", _re.M)
     js_import_re = _re.compile(r"""(?:import\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]""")
+    php_use_re = _re.compile(r"(?m)^\s*use\s+(?!function\b|const\b)([A-Za-z_][A-Za-z0-9_\\]*)\s*(?:as\s+\w+\s*)?;")
+    php_include_re = _re.compile(r"\b(?:require_once|require|include_once|include)\s*(?:\(\s*)?(?:__DIR__\s*\.\s*)?['\"]([^'\"]+\.php)['\"]", _re.I)
+    java_import_re = _re.compile(r"(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]+)\s*;")
+    csharp_using_re = _re.compile(r"(?m)^\s*using\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;")
+    csharp_namespace_re = _re.compile(r"\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*[;{]")
 
     total_symbols = 0
     total_chunks = 0
     decoded_files: list[tuple[str, str, str]] = []
     all_paths_set = {p for p, _ in candidates}
+    python_targets = {}
 
     for path, data in candidates:
         text_content = data.decode("utf-8", errors="replace")
@@ -703,7 +761,14 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
         db.flush()
 
         seen_syms_in_file: set[tuple[str, int]] = set()
-        if lang in ("java", "csharp"):
+        facts = _python_archive_facts(path, text_content, all_paths_set) if lang == "python" else None
+        if facts is not None:
+            declarations, python_targets[path] = facts
+            for kind, name, first, last in declarations:
+                db.add(Symbol(file_id=cf.id, snapshot_id=snapshot.id, kind=kind, name=name[:500],
+                              qualified_name=f"{path}:{name}"[:1000], line_start=first, line_end=last))
+            total_symbols += len(declarations)
+        elif lang in ("java", "csharp", "php"):
             for m in oo_type_re.finditer(text_content):
                 line_no = text_content[:m.start()].count("\n") + 1
                 sym_kind = (m.group(1) or "class").lower()
@@ -715,6 +780,20 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
                         qualified_name=f"{path}:{sym_name}"[:1000], line_start=line_no,
                         line_end=min(len(lines), line_no + 20),
                     ))
+                    total_symbols += 1
+            if lang == "php":
+                # PHP also permits top-level functions; class/method matches
+                # above are de-duplicated by (name, line).
+                for m in sym_re.finditer(text_content):
+                    line_no = text_content[:m.start()].count("\n") + 1
+                    sym_kind = (m.group(1) or "function").lower()
+                    sym_name = (m.group(2) or m.group(3) or "")[:500]
+                    if not sym_name or (sym_name, line_no) in seen_syms_in_file:
+                        continue
+                    seen_syms_in_file.add((sym_name, line_no))
+                    db.add(Symbol(file_id=cf.id, snapshot_id=snapshot.id, kind=sym_kind, name=sym_name,
+                                  qualified_name=f"{path}:{sym_name}"[:1000], line_start=line_no,
+                                  line_end=min(len(lines), line_no + 20)))
                     total_symbols += 1
             for m in oo_method_re.finditer(text_content):
                 line_no = text_content[:m.start()].count("\n") + 1
@@ -788,7 +867,9 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
     for path, lang, text_content in decoded_files:
         base_dir = posixpath.dirname(path)
         targets: list[str] = []
-        if lang == "python":
+        if path in python_targets:
+            targets = python_targets[path]
+        elif lang == "python":
             for m in py_import_re.finditer(text_content):
                 mod = (m.group(1) or m.group(2) or "").strip()
                 if not mod:
@@ -816,6 +897,44 @@ def _index_legacy_archive(raw_bytes: bytes, request: Request, db: Session, user:
                 resolved_target = resolve_js_ts_import(path, spec, all_paths_set, alias_map=alias_map)
                 if resolved_target:
                     targets.append(resolved_target)
+        elif lang == "php":
+            for m in php_include_re.finditer(text_content):
+                raw = m.group(1).replace("\\", "/")
+                candidate = posixpath.normpath(posixpath.join(base_dir, raw))
+                if candidate in all_paths_set and candidate != path:
+                    targets.append(candidate)
+                else:
+                    tail = raw.lstrip("./").casefold()
+                    matches = sorted(p for p in all_paths_set if p.casefold().endswith("/" + tail))
+                    if len(matches) == 1 and matches[0] != path:
+                        targets.append(matches[0])
+            for m in php_use_re.finditer(text_content):
+                tail = m.group(1).replace("\\", "/").strip("/").casefold() + ".php"
+                matches = sorted(p for p in all_paths_set if p.casefold().endswith("/" + tail))
+                if len(matches) == 1 and matches[0] != path:
+                    targets.append(matches[0])
+        elif lang == "java":
+            for m in java_import_re.finditer(text_content):
+                tail = m.group(1).replace(".", "/").casefold() + ".java"
+                matches = sorted(p for p in all_paths_set if p.casefold().endswith("/" + tail))
+                if len(matches) == 1 and matches[0] != path:
+                    targets.append(matches[0])
+        elif lang == "csharp":
+            namespaces = {m.group(1) for m in csharp_using_re.finditer(text_content)}
+            if namespaces:
+                declared = []
+                for target_path, target_lang, target_text in decoded_files:
+                    if target_path == path or target_lang != "csharp":
+                        continue
+                    found_namespaces = {m.group(1) for m in csharp_namespace_re.finditer(target_text)}
+                    if not namespaces.intersection(found_namespaces):
+                        continue
+                    type_names = _re.findall(
+                        r"\b(?:class|interface|struct|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", target_text
+                    )
+                    if any(_re.search(r"\b" + _re.escape(name) + r"\b", text_content) for name in type_names):
+                        declared.append(target_path)
+                targets.extend(declared)
         for tgt in targets:
             if tgt != path and (path, tgt) not in dep_seen:
                 dep_seen.add((path, tgt))
@@ -3200,8 +3319,38 @@ def get_metrics(db: Session = Depends(get_db), user: Optional[User] = Depends(ge
     }
 
 
+def _pick_root_entry_path(files_list: list[str], fallback_path: str | None = None, important_files: list[dict] | None = None) -> str | None:
+    if not files_list:
+        return fallback_path
+    preferred = (
+        "index.php", "main.py", "app.py", "server.py", "manage.py", "index.ts", "index.js",
+        "app/page.tsx", "src/app/page.tsx", "src/main/webapp/index.jsp", "index.html", "program.cs",
+    )
+    low_map = {p.lower(): p for p in files_list}
+    for cand in preferred:
+        if cand in low_map:
+            return low_map[cand]
+    root_match = next(
+        (p for p in sorted(files_list, key=lambda x: (x.count("/"), x))
+         if p.split("/")[-1].lower() in {"index.php", "main.py", "app.py", "server.py", "index.jsp", "index.html", "program.cs"}),
+        None,
+    )
+    if root_match:
+        return root_match
+    if fallback_path and fallback_path in files_list:
+        return fallback_path
+    if important_files:
+        for row in important_files:
+            if row.get("path") in files_list:
+                return row["path"]
+    readme_hit = next((p for p in files_list if p.lower().startswith("readme.")), None)
+    return readme_hit or files_list[0]
+
+
 def _analysis_data(db, repo, snap):
-    from .analysis_view import analyze
+    import re as _re
+    from .analysis_view import analyze, is_generic_upload_name
+    from .uploads import SourceUpload
     files = db.execute(select(CodeFile.path, CodeFile.language, CodeFile.content)
                        .where(CodeFile.snapshot_id == snap.id).order_by(CodeFile.path)).all()
     deps = db.execute(select(Dependency.source_path, Dependency.target_path, Dependency.kind)
@@ -3214,23 +3363,161 @@ def _analysis_data(db, repo, snap):
         data = json.loads(raw)
         if isinstance(data, dict):
             count = sum(data.values()) if all(isinstance(v,int) for v in data.values()) else len(data)
-    facts = analyze(files, deps, repo.display_name or repo.name, count)
+
+    upload_row = db.execute(
+        select(SourceUpload.filename, SourceUpload.source_mode)
+        .join(AnalysisJob, SourceUpload.job_id == AnalysisJob.id)
+        .where(AnalysisJob.repository_id == repo.id)
+        .order_by(AnalysisJob.created_at.desc())
+        .limit(1)
+    ).first()
+    url_low = (repo.canonical_url or "").lower()
+    source_mode = (
+        upload_row.source_mode
+        if upload_row
+        else (
+            "zip" if url_low.startswith("zip://")
+            else "rar" if url_low.startswith("rar://")
+            else "folder" if url_low.startswith("folder://")
+            else "snippet" if url_low.startswith("snippet://")
+            else "git"
+        )
+    )
+    if upload_row and upload_row.filename:
+        archive_name = upload_row.filename
+    elif source_mode == "zip":
+        archive_name = repo.name if repo.name.lower().endswith(".zip") else f"{repo.name}.zip"
+    elif source_mode == "rar":
+        archive_name = repo.name if repo.name.lower().endswith(".rar") else f"{repo.name}.rar"
+    elif source_mode == "git":
+        archive_name = f"{repo.owner}/{repo.name}"
+    else:
+        archive_name = repo.name
+
+    raw_display = (repo.display_name or "").strip()
+    archive_stem = archive_name.rsplit(".", 1)[0] if archive_name.lower().endswith((".zip", ".rar")) else archive_name
+    default_names = {repo.name.casefold(), archive_name.casefold(), archive_stem.casefold()}
+
+    snap_meta: dict = {}
+    if snap.summary_json:
+        try:
+            parsed_meta = json.loads(snap.summary_json)
+            if isinstance(parsed_meta, dict):
+                snap_meta = parsed_meta
+        except Exception:
+            snap_meta = {}
+    explicit_custom = snap_meta.get("custom_display_name")
+    prev_auto_name = (snap_meta.get("auto_display_name") or "").strip()
+
+    facts = analyze(files, deps, raw_display or repo.name, count)
     try:
         rich = snapshot_summary(db, repo, snap, "vi", enrich=False) or {}
     except Exception:
         rich = {}
+
     ov = dict(facts.get("overview") or {})
+    suggested_name = (ov.get("suggested_name") or "").strip() or None
+    is_superseded_auto = bool(
+        explicit_custom is not True
+        and raw_display
+        and suggested_name
+        and raw_display != suggested_name
+        and (
+            (prev_auto_name and raw_display == prev_auto_name)
+            or bool(_re.search(r"^(?:đồ\s*án|bài\s*tập|báo\s*cáo)\b.*\b\d{6,}\b", raw_display, _re.I))
+            or (raw_display.casefold().endswith(" admin") and not suggested_name.casefold().endswith(" admin"))
+        )
+    )
+    has_custom_name = (
+        bool(raw_display)
+        and (
+            explicit_custom is True
+            or (
+                raw_display.casefold() not in default_names
+                and not is_generic_upload_name(raw_display)
+                and not is_superseded_auto
+            )
+        )
+    )
+
+    if has_custom_name:
+        effective_name = raw_display
+    elif suggested_name and ((ov.get("suggested_source") or {}).get("strong_title") or source_mode in ("zip", "rar", "folder", "snippet") or is_generic_upload_name(repo.name)):
+        effective_name = suggested_name
+        if source_mode in ("zip", "rar", "folder", "snippet") and (raw_display != suggested_name or prev_auto_name != suggested_name):
+            try:
+                repo.display_name = suggested_name[:200]
+                snap_meta["auto_display_name"] = suggested_name[:200]
+                snap_meta["custom_display_name"] = False
+                snap.summary_json = json.dumps(snap_meta, ensure_ascii=False)
+                db.commit()
+            except Exception:
+                db.rollback()
+    else:
+        effective_name = facts.get("name") or raw_display or repo.name
+
+    facts["name"] = effective_name
+    ov["title"] = effective_name
+    ov["archive_name"] = archive_name
+    ov["source_mode"] = source_mode
+    ov["has_custom_name"] = has_custom_name
+
     if rich.get("app_kind_label"):
         ov["domain"] = rich["app_kind_label"]
-    if rich.get("what_it_does"):
-        ov["what_it_does"] = rich["what_it_does"]
+    what_txt = rich.get("what_it_does") or ov.get("what_it_does") or ""
+    if what_txt and effective_name:
+        for old_prefix in (
+            archive_name,
+            archive_stem,
+            repo.name,
+            raw_display,
+            suggested_name,
+            rich.get("project_name"),
+        ):
+            if old_prefix and old_prefix != effective_name and what_txt.startswith(old_prefix + " "):
+                what_txt = effective_name + what_txt[len(old_prefix):]
+                break
+    if what_txt:
+        ov["what_it_does"] = what_txt
     caps = rich.get("domain_capabilities") or []
     if caps:
         ov["highlights"] = [c["title"] for c in caps[:6] if isinstance(c, dict) and c.get("title")]
-    if rich.get("purpose_source"):
+    if rich.get("purpose_source") and not ov.get("suggested_source"):
         ov["source"] = {"path": rich["purpose_source"], "line_start": 1, "line_end": 1, "label": rich["purpose_source"]}
-    if not ov.get("entities") and rich.get("project_profile"):
-        pass
+
+    # Use the exact AST and cross-file links already produced for this report.
+    # The persisted ingestion tables can be sparse for older snapshots, so a
+    # second query to /importance would otherwise misleadingly rank every file
+    # with zero symbols and zero references.
+    from collections import Counter
+    from .file_importance import IndexedFile, rank_files
+
+    symbol_count: Counter[str] = Counter()
+    first_symbol: dict[str, int] = {}
+    for symbol in facts.get("symbols", []):
+        path = symbol.get("path")
+        line = symbol.get("line_start")
+        if path:
+            symbol_count[path] += 1
+            if isinstance(line, int):
+                first_symbol[path] = min(line, first_symbol.get(path, line))
+    source_edges = [(edge["source"], edge["target"]) for edge in facts.get("edges", [])
+                    if edge.get("source") and edge.get("target")]
+    ranked_files = rank_files(
+        (IndexedFile(path, symbol_count[path], first_symbol.get(path)) for path in facts.get("files", [])),
+        source_edges,
+        limit=7,
+    )
+    facts["importance"] = {
+        "algorithm": "source_ast_graph_personalized_pagerank",
+        "partial": False,
+        "files": ranked_files,
+    }
+    ov["root_entry_path"] = _pick_root_entry_path(
+        facts.get("files", []),
+        (ov.get("suggested_source") or ov.get("source") or {}).get("path"),
+        ranked_files,
+    )
     facts["overview"] = ov
     return facts
 

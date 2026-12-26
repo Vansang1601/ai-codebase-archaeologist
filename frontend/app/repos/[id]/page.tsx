@@ -14,7 +14,7 @@ import ErdStudio from "../../components/ErdStudio";
 import { useChat } from "../../components/ChatProvider";
 import { messageOf } from "../../components/WorkspaceUI";
 
-type MainTab = "overview" | "features" | "architecture" | "code" | "graph" | "erd" | "discovery" | "findings" | "handoff" | "report";
+type MainTab = "overview" | "features" | "architecture" | "reading" | "code" | "graph" | "erd" | "discovery" | "findings" | "handoff" | "report";
 type CodeSubTab = "ide" | "contributors";
 
 const ANALYSIS_STAGES = [
@@ -48,6 +48,7 @@ function ongoing(status?: string) {
 
 function mapInitialTab(raw: string | null): { main: MainTab; sub: CodeSubTab; toolkitMode?: "onboarding" | "security" } {
   switch ((raw || "").toLowerCase()) {
+    case "reading":return {main:"reading",sub:"ide"};
     case "architecture":return {main:"architecture",sub:"ide"};
     case "handoff":return {main:"handoff",sub:"ide"};
     case "plan":
@@ -166,7 +167,12 @@ function Workspace({ id }: { id: string }) {
   const openSource = useCallback(
     (source: SourceLocation) => {
       if(source.commit_sha!==repo?.snapshot?.commit_sha)return;
-      setLocation(source);
+      setLocation(prev => {
+        if (prev && prev.path && prev.path !== source.path) {
+          fileHistoryRef.current = [...fileHistoryRef.current.slice(-19), prev];
+        }
+        return source;
+      });
       navigateWorkspace("code");
       setCodeSubtab("ide");
       setChatOpen(false);
@@ -176,6 +182,22 @@ function Workspace({ id }: { id: string }) {
     },
     [setChatOpen,repo?.snapshot?.commit_sha,navigateWorkspace]
   );
+
+  const fileHistoryRef = useRef<SourceLocation[]>([]);
+  useEffect(() => {
+    const onBack = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ repoId?: string }>).detail;
+      if (detail?.repoId && detail.repoId !== id) return;
+      const prev = fileHistoryRef.current.pop();
+      if (prev) {
+        setLocation(prev);
+        navigateWorkspace("code");
+        setCodeSubtab("ide");
+      }
+    };
+    window.addEventListener("arch-file-back", onBack);
+    return () => window.removeEventListener("arch-file-back", onBack);
+  }, [id, navigateWorkspace]);
 
   useEffect(()=>{
     setLocation(previous=>previous?.commit_sha===repo?.snapshot?.commit_sha?previous:null);
@@ -230,6 +252,7 @@ function Workspace({ id }: { id: string }) {
     {id:"overview", label:vi?"Tổng quan":"Overview", icon:"overview", group:vi?"Khám phá dự án":"Explore"},
     {id:"features", label:vi?"Phân tích chức năng":"Features", icon:"layers"},
     {id:"architecture", label:vi?"Kiến trúc hệ thống":"Architecture", icon:"graph"},
+    {id:"reading", label:vi?"Lộ trình đọc mã":"Reading plan", icon:"file"},
     {id:"code", label:vi?"Trình đọc mã nguồn":"Source reader", icon:"code", group:vi?"Mã nguồn":"Source"},
     {id:"graph", label:vi?"Sơ đồ phụ thuộc":"Dependencies", icon:"graph"},
     {id:"erd", label:vi?"Cơ sở dữ liệu (ERD)":"Database (ERD)", icon:"layers"},

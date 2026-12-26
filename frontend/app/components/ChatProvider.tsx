@@ -106,7 +106,14 @@ function GlobalChat() {
     }
     if (action.repositoryId && action.repositoryId !== repo?.id) return;
     setOpen(false);
-    if (action.tab && workspace?.onNavigateTab) workspace.onNavigateTab(action.tab);
+    if (action.actionTarget === "history_back" && workspace?.onOpenSource) {
+      window.dispatchEvent(new CustomEvent("arch-file-back", { detail: { repoId: repo?.id } }));
+      return;
+    }
+    const extra = repo?.id && ["architecture","reading","handoff"].find(tab =>
+      action.repositoryId === repo.id && action.href === "/repos/"+encodeURIComponent(repo.id)+"?tab="+tab);
+    const tab = action.tab || extra;
+    if (tab && workspace?.onNavigateTab) workspace.onNavigateTab(tab);
     else router.push(action.href);
   }, [repo?.id, onOpenSource, router, setOpen, workspace]);
 

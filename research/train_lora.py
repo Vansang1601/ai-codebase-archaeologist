@@ -59,7 +59,7 @@ tags:
 # Archaeologist AI v1 (LoRA Adapter)
 
 - **Base Model:** `{args.model}` (revision `{args.revision}`)
-- **Method:** Supervised Fine-Tuning with QLoRA (NF4 4-bit, double quantization, `r=16`, `lora_alpha=32`, `target_modules=all-linear`)
+- **Method:** Supervised Fine-Tuning with QLoRA (NF4 4-bit, double quantization, `r={args.rank}`, `lora_alpha={2*args.rank}`, `target_modules=all-linear`)
 - **Learning Rate:** `{args.lr}` | **Epochs:** `{args.epochs}` | **Max Length:** `{args.max_length}` | **Seed:** `{args.seed}`
 - **Loss Masking:** Assistant-only (`labels=-100` on system/user prompt tokens; answers never truncated mid-response).
 - **Dataset Splits:** Train `{stats.get('train_accepted', 0)}`, Validation `{stats.get('validation_accepted', 0)}`, Test `{stats.get('test_count', 0)}` (held-out).
@@ -74,6 +74,8 @@ def main():
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--max-length", type=int, default=2048)
+    p.add_argument("--rank", type=int, choices=(8, 16), default=16)
+    p.add_argument("--gradient-accumulation", type=int, default=4)
     p.add_argument("--epochs", type=float, default=1)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--seed", type=int, default=42)
@@ -86,6 +88,12 @@ def main():
     p.add_argument("--fail-overlength", action="store_true")
     p.add_argument("--smoke-check", action="store_true", help="Require one real optimizer update and a resumable checkpoint.")
     a = p.parse_args()
+    if a.gradient_accumulation < 1:
+        p.error("gradient accumulation must be positive")
+    if a.model.lower().endswith(".gguf"):
+        p.error("QLoRA requires a Transformers checkpoint")
+    if not a.dry_run and not a.resume_from_checkpoint and (a.out / "adapter_config.json").exists():
+        p.error("Select an unused candidate output directory")
 
     from prepare_dataset import read_rows, validate_partition
 
@@ -97,6 +105,7 @@ def main():
     if a.dry_run:
         summary = {
             "dry_run": True,
+            "rank": a.rank, "gradient_accumulation": a.gradient_accumulation,
             "model": a.model,
             "revision": a.revision,
             "train_count": len(sets["train"]),
@@ -163,7 +172,7 @@ def main():
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     model = get_peft_model(
         model,
-        LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM"),
+        LoraConfig(r=a.rank, lora_alpha=2*a.rank, lora_dropout=0.05, target_modules="all-linear", task_type="CAUSAL_LM"),
     )
     model.enable_input_require_grads()
     model.config.use_cache = False
@@ -185,7 +194,7 @@ def main():
         per_device_train_batch_size=1,
         per_device_eval_batch_size=1,
         prediction_loss_only=True,
-        gradient_accumulation_steps=8,
+        gradient_accumulation_steps=a.gradient_accumulation,
         optim="adamw_torch",
         learning_rate=a.lr,
         logging_steps=10,

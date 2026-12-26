@@ -32,3 +32,18 @@ def test_safe_http_diagnostic():
     req=httpx.Request('POST','https://example.com/?key=SECRET')
     err=httpx.HTTPStatusError('SECRET',request=req,response=httpx.Response(429,request=req))
     assert '429' in provider_error(err) and 'SECRET' not in provider_error(err)
+
+@pytest.mark.parametrize('path', ['my file.txt', 'mã nguồn.txt'])
+def test_patch_with_local_path(tmp_path, path):
+    source = 'one\n'
+    (tmp_path / path).write_text(source, encoding='utf-8', newline='\n')
+    result = prepare_edit(path, source, 1, 1, 'two')
+    patch = tmp_path / 'change.patch'
+    patch.write_text(result['patch'], encoding='utf-8', newline='\n')
+    subprocess.run(['git', 'apply', str(patch)], cwd=tmp_path, check=True)
+    assert (tmp_path / path).read_text(encoding='utf-8') == 'two\n'
+
+@pytest.mark.parametrize('path', ['../escape.txt', '/absolute.txt', '.git/config', 'bad\\name.txt', 'bad\nname.txt', '.. /escape.txt', '.git /config', '.GIT/config'])
+def test_reject_unsafe_patch_path(path):
+    with pytest.raises(ValueError):
+        prepare_edit(path, 'one\n', 1, 1, 'two')

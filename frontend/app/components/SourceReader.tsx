@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type FileDetail, type SourceLocation } from "../../lib/api";
 
-export default function CodeReader({ file, repoId, location, modified }: {
+export default function SourceReader({ file, repoId, location, modified }: {
   file: FileDetail; repoId: string; location: SourceLocation; modified: boolean;
 }) {
   const pre = useRef<HTMLPreElement>(null);
+  const activeRange = useRef<Range | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [limit,setLimit] = useState(600);
   const [chosen,setChosen] = useState<SourceLocation>();
@@ -30,34 +31,68 @@ export default function CodeReader({ file, repoId, location, modified }: {
     setAt(undefined);
     setChosen(undefined);
     const highlights = (CSS as typeof CSS & {highlights?: Map<string, unknown>}).highlights;
+    activeRange.current = null;
+    function hide() {
+      activeRange.current = null;
+      setAt(undefined);
+    }
+    function clearSelection() {
+      hide();
+      setChosen(undefined);
+      highlights?.delete("excerpt");
+    }
+    function position() {
+      const range = activeRange.current;
+      if (!range) return;
+      const rect = range.getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      const top = Math.max(0,bounds.top,rect.top);
+      const bottom = Math.min(innerHeight,bounds.bottom,rect.bottom);
+      const left = Math.max(0,bounds.left,rect.left);
+      if (bottom <= top || left >= Math.min(innerWidth,bounds.right,rect.right)) {
+        setAt(undefined);
+        return;
+      }
+      setAt({left:Math.max(8,Math.min(left,innerWidth-528)),
+        top:Math.max(8,Math.min(innerHeight-110,top>108?top-100:bottom+6))});
+    }
+    let frame = 0;
+    function schedulePosition() {
+      if (!frame && activeRange.current) frame = requestAnimationFrame(() => {
+        frame = 0;
+        position();
+      });
+    }
     function measure() {
+      if (dialog.current?.open) return;
       const selection = window.getSelection();
-      if (!selection?.rangeCount || selection.isCollapsed) return;
+      if (!selection?.rangeCount || selection.isCollapsed) {
+        if (document.activeElement === el) clearSelection();
+        return;
+      }
       const range = selection.getRangeAt(0);
-      if (!el.contains(range.commonAncestorContainer)) return;
+      if (!el.contains(range.commonAncestorContainer)) return hide();
       const prefix = document.createRange();
       prefix.selectNodeContents(el);
       prefix.setEnd(range.startContainer,range.startOffset);
       const before = prefix.toString();
       const selected_text = range.toString().replace(/\n$/,"");
-      if (!selected_text.trim()) return;
+      if (!selected_text.trim()) return clearSelection();
       const leftLines = before.split("\n");
       const rightLines = (before+selected_text).split("\n");
       if (rightLines.length-leftLines.length>=200 || selected_text.length>32000) {
         setNotice("Chọn tối đa 200 dòng và 32.000 ký tự.");
-        setChosen(undefined); setAt(undefined); highlights?.delete("excerpt"); return;
+        clearSelection(); return;
       }
       setNotice("");
       setChosen({path:file.path,commit_sha:file.commit_sha,line_start:leftLines.length,
         line_end:rightLines.length,start_column:Array.from(leftLines.at(-1)!).length,
         end_column:Array.from(rightLines.at(-1)!).length,selected_text});
-      const rect = range.getBoundingClientRect();
-      setAt({left:Math.max(8,Math.min(rect.left,innerWidth-528)),
-        top:Math.max(8,Math.min(innerHeight-110,rect.top>108?rect.top-100:rect.bottom+6))});
+      activeRange.current = range.cloneRange();
+      position();
       const HighlightClass = (window as Window & {Highlight?: new(r: Range)=>unknown}).Highlight;
       if (HighlightClass) highlights?.set("excerpt",new HighlightClass(range.cloneRange()));
     }
-    const hide = () => setAt(undefined);
     const escape = (event:KeyboardEvent) => {if(event.key==="Escape") hide()};
     const outside = (event:PointerEvent) => {
       if (!(event.target as Element).closest(".selection-tools")) hide();
@@ -67,18 +102,22 @@ export default function CodeReader({ file, repoId, location, modified }: {
     document.addEventListener("selectionchange",measure);
     document.addEventListener("keydown",escape);
     document.addEventListener("pointerdown",outside);
-    window.addEventListener("scroll",hide,true);
+    window.addEventListener("scroll",schedulePosition,true);
+    window.addEventListener("resize",schedulePosition);
     return () => {
       el.removeEventListener("beforeinput",readOnly);
       document.removeEventListener("selectionchange",measure);
       document.removeEventListener("keydown",escape);
       document.removeEventListener("pointerdown",outside);
-      window.removeEventListener("scroll",hide,true);
+      window.removeEventListener("scroll",schedulePosition,true);
+      window.removeEventListener("resize",schedulePosition);
+      cancelAnimationFrame(frame);
       highlights?.delete("excerpt");
     };
   },[file.path,file.commit_sha,first,last,content]);
 
   function act(action:string) {
+    activeRange.current = null;
     setAt(undefined);
     if (!chosen) return setNotice("Bôi đen một phần mã để đính kèm.");
     if(action==="Sao chép") {

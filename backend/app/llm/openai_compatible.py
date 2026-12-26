@@ -184,7 +184,11 @@ class OpenAICompatibleClient(LLMClient):
                 with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
                     with client.stream("POST", self._chat_url(), headers=headers, json=payload) as resp:
                         resp.raise_for_status()
+                        deadline = time.monotonic() + self.timeout
+                        completed = False
                         for raw_line in resp.iter_lines():
+                            if time.monotonic() > deadline:
+                                raise httpx.ReadTimeout("Generation exceeded the stream deadline")
                             if not raw_line:
                                 continue
                             line = raw_line.strip()
@@ -192,6 +196,7 @@ class OpenAICompatibleClient(LLMClient):
                                 continue
                             data_str = line[5:].strip()
                             if data_str == "[DONE]":
+                                completed = True
                                 break
                             try:
                                 chunk = json.loads(data_str)
@@ -201,9 +206,13 @@ class OpenAICompatibleClient(LLMClient):
                                 raise RuntimeError("Inference stream reported an error")
                             choices = chunk.get("choices") or []
                             if choices:
+                                if choices[0].get("finish_reason") == "stop":
+                                    completed = True
                                 delta = choices[0].get("delta", {}).get("content")
                                 if isinstance(delta, str) and delta:
                                     yield delta
+                        if not completed:
+                            raise RuntimeError("Incomplete inference stream")
 
         return visible_output(_stream_sse())
 

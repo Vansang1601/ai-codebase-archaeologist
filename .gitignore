@@ -61,3 +61,10 @@ research/checkpoints/
 research/model_artifacts/
 research/collection_runs/
 research/test-tmp-*/
+
+# Local handoff artifacts and scratch patches; never publish these
+/research/Upgrade_Kaggle/*.zip
+/research/Upgrade_Kaggle/tmp*/
+/research/*-progress.patch
+/docs/*Báo cáo tiến độ*.docx
+/docs/*Báo cáo tiến độ*.pdf

@@ -114,6 +114,222 @@ VI_WORDS = {
     "lesson": "Bài học", "report": "Báo cáo", "setting": "Cài đặt", "settings": "Cài đặt",
 }
 
+_GENERIC_TITLES = {
+    "trang chu", "home", "index", "login", "dang nhap", "register", "dang ky",
+    "admin", "dashboard", "bang dieu khien", "cart", "gio hang", "checkout",
+    "thanh toan", "contact", "lien he", "profile", "ho so", "error", "404",
+    "document", "untitled", "react app", "vite app", "vite react", "create next app",
+    "next js", "nextjs", "welcome", "hello world", "loading", "readme", "introduction",
+    "getting started", "installation", "overview", "about", "test", "app", "web",
+}
+
+_GENERIC_UPLOAD_NAMES = {
+    "sourcecode", "source", "src", "code", "web", "website", "app", "webapp",
+    "project", "duan", "doan", "baitap", "archive", "upload", "uploaded-project",
+    "zip", "rar", "main", "master", "repo", "backend", "frontend", "server",
+    "uploadedproject", "codesnippet", "client", "demo", "test", "code-snippet", "sample", "final",
+}
+
+
+def _norm_ascii_key(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = re.sub(r"\.(?:zip|rar|tar|gz)$", "", s.strip(), flags=re.I)
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def is_generic_upload_name(text: str) -> bool:
+    key = _norm_ascii_key(text).replace(" ", "")
+    return not key or key in _GENERIC_UPLOAD_NAMES or bool(re.fullmatch(r"job\d+", key))
+
+
+def _is_meaningful_title(text: str) -> bool:
+    cleaned = " ".join((text or "").split()).strip()
+    if len(cleaned) < 2 or len(cleaned) > 95:
+        return False
+    if cleaned.startswith(("<", "{", "$", "/", "http://", "https://")) or "{{" in cleaned or "${" in cleaned:
+        return False
+    key = _norm_ascii_key(cleaned)
+    return bool(key) and not is_generic_upload_name(cleaned) and key not in _GENERIC_TITLES and key not in {"frontend", "backend", "client", "server"}
+
+
+def _is_admin_or_utility_path(path: str) -> bool:
+    low_p = "/" + (path or "").lower().lstrip("/")
+    fname = Path(path).name.lower()
+    if any(seg in low_p for seg in ("/admin/", "/cart/", "/checkout/", "/auth/", "/login/", "/vendor/", "/node_modules/")):
+        return True
+    return fname.startswith(("admin_", "admin-", "login", "register", "access_denied", "forgot_", "reset_", "error_"))
+
+
+def _clean_topic_title(raw: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", raw or "")
+    txt = re.sub(r"!\[[^\]]*\]\([^)]*\)|\[([^\]]+)\]\([^)]*\)|[`*_]", r"\1", txt)
+    txt = " ".join(txt.split()).strip(" -–—·:•")
+    txt = re.sub(r"^(?:xây\s+dựng|phát\s+triển|thiết\s+kế(?:\s+và\s+xây\s+dựng)?)\s+(?=(?:hệ\s+thống|ứng\s+dụng|website|web|phần\s+mềm|cổng|nền\s+tảng)\b)", "", txt, flags=re.I).strip()
+    if txt and txt[0].islower():
+        txt = txt[0].upper() + txt[1:]
+    return txt
+
+
+def _discover_project_name(
+    src: dict[str, str],
+    split: dict[str, list[str]],
+    heads: list[dict],
+    names: list[dict],
+    titles: dict[str, dict],
+) -> dict | None:
+    """Discover a real human-readable project name from layout titles, README topics, manifests, or main forms."""
+    candidates: list[tuple[int, int, int, str, dict]] = []
+
+    def add(priority: int, path: str, line: int, label: str, *, weight: int = 1) -> None:
+        cleaned = " ".join(re.sub(r"^['\"]|['\"]$", "", label or "").split()).strip()
+        if not _is_meaningful_title(cleaned):
+            return
+        candidates.append((priority, -weight, path.count("/"), path, ref(path, line, cleaned)))
+
+    # 1. Repeated site brand suffix / index prefix in non-admin <title> tags
+    suffix_refs: dict[str, list[dict]] = defaultdict(list)
+    for t_ref in titles.values():
+        if _is_admin_or_utility_path(t_ref["path"]):
+            continue
+        lbl = t_ref["label"]
+        for sep in (" | ", " - ", " — ", " · ", " :: "):
+            if sep in lbl:
+                left, right = [part.strip() for part in lbl.rsplit(sep, 1)]
+                if _is_meaningful_title(right) and 2 <= len(left) <= 45:
+                    suffix_refs[right].append(t_ref)
+                break
+    for t_ref in titles.values():
+        if _is_admin_or_utility_path(t_ref["path"]):
+            continue
+        fname = Path(t_ref["path"]).stem.lower()
+        if fname not in ("index", "home", "landing", "main"):
+            continue
+        lbl = t_ref["label"]
+        for sep in (" | ", " - ", " — ", " · ", " :: "):
+            if sep in lbl:
+                left, _ = [part.strip() for part in lbl.split(sep, 1)]
+                if _is_meaningful_title(left) and len(left.split()) <= 5 and left not in suffix_refs:
+                    matched_right = [r for k, r in suffix_refs.items() if k.casefold() == left.casefold()]
+                    if matched_right:
+                        suffix_refs[left].append(t_ref)
+                break
+
+    for brand, refs_list in suffix_refs.items():
+        if len(refs_list) >= 2:
+            # Prefer non-admin majority brand (e.g. "Haneul Korean" across 20 pages over "Haneul Admin")
+            add(1, refs_list[0]["path"], refs_list[0]["line_start"], brand, weight=len(refs_list))
+        elif len(refs_list) == 1 and len(titles) <= 3:
+            left_part = refs_list[0]["label"].rsplit(brand, 1)[0].strip(" |—·:-")
+            if left_part and len(left_part.split()) <= 4:
+                add(3, refs_list[0]["path"], refs_list[0]["line_start"], brand, weight=1)
+
+    # 2. Layout / Global shell <title> (header.php, _layout.cshtml, index.html, layout.tsx)
+    for p, text in src.items():
+        if _is_admin_or_utility_path(p):
+            continue
+        low_p = "/" + p.lower()
+        is_layout = any(k in low_p for k in ("/layouts/header", "/layouts/main", "/shared/_layout", "/app/layout.", "/index.html"))
+        if is_layout and p in titles:
+            add(1, titles[p]["path"], titles[p]["line_start"], titles[p]["label"], weight=5)
+
+    # 3. Framework explicit titles (FastAPI(title=...), APP_NAME, spring.application.name, pom <name>, README topic/H1, WinForms Main)
+    for item in names:
+        lbl = item["label"]
+        src_p = item["path"].lower()
+        if src_p.endswith("package.json") and _norm_ascii_key(lbl).replace(" ", "") in _GENERIC_UPLOAD_NAMES:
+            continue
+        if "/" in lbl and src_p.endswith("composer.json"):
+            lbl = lbl.split("/")[-1].replace("-", " ").replace("_", " ").title()
+        prio = 1 if src_p.endswith((".py", ".php", ".properties")) else (2 if "pom.xml" in src_p else 4)
+        add(prio, item["path"], item["line_start"], lbl, weight=3)
+
+    for p, rows in split.items():
+        low_p = p.lower()
+        fname = Path(p).name.lower()
+        if fname.startswith("readme."):
+            topic_added = False
+            h1_candidate: tuple[int, str] | None = None
+            for ln_no, line in enumerate(rows[:35], 1):
+                m_topic = re.match(
+                    r"^\s*(?:#{1,4}\s*)?(?:\*\*|__)?(?:đề\s*tài|tên\s*đề\s*tài|tên\s*dự\s*án|dự\s*án|project\s*name|topic)\s*[:：]\s*(.+)$",
+                    line.strip(),
+                    re.I,
+                )
+                if m_topic:
+                    topic_txt = _clean_topic_title(m_topic.group(1))
+                    if _is_meaningful_title(topic_txt):
+                        add(1, p, ln_no, topic_txt, weight=4)
+                        topic_added = True
+                        break
+                if h1_candidate is None:
+                    m_h1 = re.match(r"^\s*#\s+(.+)$", line)
+                    if m_h1:
+                        h1_candidate = (ln_no, _clean_topic_title(m_h1.group(1)))
+            if h1_candidate and not topic_added:
+                ln_no, h_txt = h1_candidate
+                is_academic_header = bool(
+                    re.search(r"\b(?:đồ\s*án|bài\s*tập|báo\s*cáo|môn\s*học|thực\s*tập|khóa\s*luận|mssv|svth)\b|\b\d{7,}\b", h_txt, re.I)
+                )
+                add(4 if is_academic_header else 2, p, ln_no, h_txt, weight=2)
+        elif fname == "pom.xml":
+            for ln_no, line in enumerate(rows[:40], 1):
+                m_nm = re.search(r"<name>([^<${}]{2,80})</name>", line)
+                if m_nm:
+                    add(2, p, ln_no, m_nm.group(1), weight=3)
+                    break
+        elif fname in (".env.example", ".env.sample", "application.properties", "application.yml"):
+            for ln_no, line in enumerate(rows[:60], 1):
+                m_app = re.search(r"(?:APP_NAME|APP_TITLE|spring\.application\.name)\s*[:=]\s*['\"]?([^'\"\r\n#]{2,80})", line)
+                if m_app:
+                    add(2, p, ln_no, m_app.group(1), weight=3)
+                    break
+        elif low_p.endswith((".php", ".html", ".cshtml", ".jsp")) and any(k in f"/{low_p}" for k in ("/layouts/", "/partials/", "/shared/")) and not _is_admin_or_utility_path(p):
+            for ln_no, line in enumerate(rows[:120], 1):
+                m_og = re.search(r'<meta\b[^>]*property=["\']og:site_name["\'][^>]*content=["\']([^"\']{2,80})["\']', line, re.I)
+                if m_og:
+                    add(2, p, ln_no, m_og.group(1), weight=3)
+                m_brand = re.search(r'(?:navbar-brand|brand-name|site-title)[^>]*>(?:\s*<[^>]+>)*\s*([^<{$]{2,60})', line, re.I)
+                if m_brand:
+                    add(3, p, ln_no, m_brand.group(1), weight=2)
+        elif fname in ("frmmain.designer.cs", "formmain.designer.cs", "mainform.designer.cs", "frmmain.cs", "formmain.cs"):
+            for ln_no, line in enumerate(rows[:180], 1):
+                m_txt = re.search(r'\bthis\.Text\s*=\s*"([^"]{2,80})"', line)
+                if m_txt and not re.match(r"^(?:frm|form)\w+$", m_txt.group(1), re.I):
+                    add(2, p, ln_no, m_txt.group(1), weight=3)
+                    break
+
+    # 4. Fallback to homepage/index title (excluding admin & generic words)
+    for h_ref in heads:
+        if not _is_admin_or_utility_path(h_ref["path"]):
+            lbl = h_ref["label"]
+            for sep in (" | ", " - ", " — ", " · ", " :: "):
+                if sep in lbl:
+                    left, right = [part.strip() for part in lbl.split(sep, 1)]
+                    if _is_meaningful_title(left) and len(left.split()) <= 4 and any(k.casefold() == left.casefold() for k in suffix_refs):
+                        lbl = left
+                    break
+            add(4, h_ref["path"], h_ref["line_start"], lbl, weight=1)
+            break
+
+    # 5. Fallback to explicit DB_NAME / CREATE DATABASE if still generic
+    for p, rows in split.items():
+        if p.lower().endswith((".php", ".sql", ".py", ".cs", ".env.example")):
+            for ln_no, line in enumerate(rows[:80], 1):
+                m_db = re.search(r"""(?:define\(\s*['"]DB_NAME['"]\s*,\s*['"]|CREATE\s+DATABASE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"']?)([A-Za-z][A-Za-z0-9_]{2,40})""", line, re.I)
+                if m_db:
+                    raw_db = re.sub(r"(?:_db|_database|db)$", "", m_db.group(1), flags=re.I)
+                    if raw_db.lower() not in {"mysql", "postgres", "postgresql", "sqlite", "test", "main", "data", "master"} and len(raw_db) >= 3:
+                        add(5, p, ln_no, raw_db.replace("_", " ").replace("-", " ").title())
+                        break
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    priority, _, _, _, evidence = candidates[0]
+    return {**evidence, "strong_title": priority <= 1}
+
 
 def controller_label(stem):
     """Readable Vietnamese feature name from a controller class name (ProductController -> Sản phẩm)."""
@@ -161,7 +377,52 @@ def functions(parser, text):
         yield name.text.decode(), node.start_point.row+1, node.end_point.row+1, decisions, depth
 
 
+def strongly_connected(adj):
+    """Iterative Tarjan, O(V + E), including vertices that only occur as targets."""
+    index, low, pending, active = {}, {}, [], set()
+    for root in adj:
+        if root in index:
+            continue
+        frames = [(root, iter(adj[root]))]
+        while frames:
+            node, children = frames[-1]
+            if node not in index:
+                index[node] = low[node] = len(index)
+                pending.append(node)
+                active.add(node)
+            child = next(children, None)
+            if child is not None:
+                if child not in index:
+                    frames.append((child, iter(adj.get(child, ()))))
+                elif child in active:
+                    low[node] = min(low[node], index[child])
+                continue
+            frames.pop()
+            if frames:
+                parent = frames[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == index[node]:
+                component = []
+                while True:
+                    member = pending.pop()
+                    active.remove(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                yield component
+
+
 def cycles(adj):
+    """One verifiable closed path per cyclic component, not every possible cycle."""
+    for component in strongly_connected(adj):
+        if len(component) == 1 and component[0] not in adj.get(component[0], ()):
+            continue
+        members = set(component)
+        internal = {p: [q for q in adj.get(p, ()) if q in members] for p in component}
+        yield next(_cycle_paths(internal))
+
+
+def _cycle_paths(adj):
     """Iterative DFS. Emit actual back-edge paths, not reachability guesses."""
     done, active = set(), {}
     for start in adj:
@@ -260,7 +521,9 @@ def analyze(files, dependencies, project, skipped=None):
                 code="\n".join(chunk)
                 if len(code)<150:
                     continue
-                key=blake2s(code.encode(),digest_size=16).digest()
+                # Compare token sequences across whitespace changes while preserving literal text.
+                tokens = re.findall(r"""'[^'\n]*'|"[^"\n]*"|\w+|[^\w\s]""", code)
+                key=(lg, blake2s("\0".join(tokens).encode(),digest_size=16).digest())
                 if key in blocks:
                     q,j=blocks[key]
                     if p!=q or i>=j+8:
@@ -296,8 +559,7 @@ def analyze(files, dependencies, project, skipped=None):
                         title = m_t
                 if title:
                     titles.setdefault(p,ref(p,n,title[1].strip()))
-                    low_p = "/" + p.lower()
-                    is_subpage = any(seg in low_p for seg in ("/admin/", "/cart/", "/checkout/", "/auth/", "/login/"))
+                    is_subpage = _is_admin_or_utility_path(p)
                     if path.stem in ("index","home","landing","page","header") and not is_subpage:
                         heads.append(titles[p])
             if ext == ".php":
@@ -314,7 +576,7 @@ def analyze(files, dependencies, project, skipped=None):
                         imports[p][hits[0]] = ref(p, n, Path(hits[0]).name)
                         edge(p, hits[0], "import", n, "require · " + Path(hits[0]).name)
             if path.name in ("pom.xml","package.json","composer.json") or ext in (".py", ".php"):
-                match=re.search(r'<artifactId>([^<]+)</artifactId>|"name"\s*:\s*"([^"]+)"|FastAPI\(.*?title="([^"]+)"|define\(\s*[\'"]APP_NAME[\'"]\s*,\s*[\'"]([^\'"]+)[\'"]',line)
+                match=re.search(r'<artifactId>([^<]+)</artifactId>|"name"\s*:\s*"([^"]+)"|FastAPI\(.*?title="([^"]+)"|define\(\s*[\'"](?:APP_NAME|SITE_NAME|APP_TITLE)[\'"]\s*,\s*[\'"]([^\'"]+)[\'"]',line)
                 if match:
                     names.append(ref(p,n,next(x for x in match.groups() if x)))
             if not _looks_like_pattern_literal(line) and re.search(r"\b(?:uvicorn [\w.]+:\w+|npm (?:ci|install|run \w+)|python manage.py runserver|mvn (?:package|install)|php -S [\w.:]+)\b",line):
@@ -595,7 +857,12 @@ def analyze(files, dependencies, project, skipped=None):
             group["description"]+=" · Nhận "+", ".join(dict.fromkeys(r["label"] for r in group["inputs"][:4]))
         if group["tables"]:
             group["description"]+=" · Truy vấn "+", ".join(dict.fromkeys(r["label"] for r in group["tables"][:6]))
-    name=names[0]["label"] if names and re.fullmatch(r"(job\d+|zip|upload|paste|rar)(?:\.zip|\.rar)?",project,re.I) else project
+    discovered_ref = _discover_project_name(src, split, heads, names, titles)
+    name = (
+        discovered_ref["label"]
+        if discovered_ref and (project.lower().endswith((".zip", ".rar")) or is_generic_upload_name(project) or re.fullmatch(r"(job\d+|zip|upload|paste|rar)(?:\.zip|\.rar)?", project, re.I))
+        else project
+    )
     non_text_loc = {k: v for k, v in loc.most_common() if k != "Text"}
     final_langs = non_text_loc or dict(loc.most_common())
     arch_files = [
@@ -605,17 +872,18 @@ def analyze(files, dependencies, project, skipped=None):
     ] or [SimpleNamespace(path=p, content=src[p], language=languages[p]) for p in src]
     arch_layers, _ = classify_architecture_layers(
         arch_files,
-        list(tools.keys()),
+        [],  # Interactive layers expose real, navigable paths; technology labels remain separate.
         is_vi=True,
-        max_samples=6,
+        max_samples=len(src),
     )
     heads.sort(key=lambda r: (
-        0 if any(x in f"/{r['path'].lower()}" for x in ("/layouts/header", "/home/index", "/index.jsp", "/index.html")) else 1,
+        0 if any(x in f"/{r['path'].lower()}" for x in ("/layouts/header", "/layouts/main", "/shared/_layout", "/app/layout")) else
+        1 if any(x in f"/{r['path'].lower()}" for x in ("/home/index", "/index.jsp", "/index.html")) else 2,
         1 if "/admin/" in f"/{r['path'].lower()}" else 0,
         r["path"].count("/"),
         r["path"],
     ))
-    site_title_ref = (names if names and "FastAPI" in tools else heads or names or [None])[0]
+    site_title_ref = (names if names and "FastAPI" in tools else discovered_ref or (heads[0] if heads else None) or (names[0] if names else None))
     has_views = any(g.get("views") for g in groups.values())
     has_winforms = "C# WinForms" in tools
     has_web_files = any(p.lower().endswith((".html", ".jsp", ".php", ".tsx", ".jsx", ".vue", ".cshtml")) for p in src)
@@ -627,16 +895,76 @@ def analyze(files, dependencies, project, skipped=None):
     )
     feat_names = [g["name"] for g in list(groups.values())[:6]]
     table_names = [row["name"] for row in schema["tables"][:6]]
-    audience_list: list[str] = [r["label"] for r in roles.values()]
-    if not audience_list:
-        if any("/admin" in str(r.get("label", "")).lower() or g["name"].startswith("Quản trị") for g in groups.values() for r in g.get("routes", [])):
-            audience_list.extend(["Người dùng / Khách hàng", "Quản trị viên (Admin)"])
-        elif groups:
-            audience_list.append("Người dùng hệ thống")
-    product_title = site_title_ref["label"] if site_title_ref else name
+    # Authorization roles and admin routes do not establish the product's target audience.
+    # Keep this empty unless a source-backed audience extractor is available.
+    audience_list: list[str] = []
+    product_title = name if (discovered_ref and name == discovered_ref["label"]) else (site_title_ref["label"] if site_title_ref and is_generic_upload_name(project) else name)
     feat_clause = f" với các chức năng chính: {', '.join(feat_names[:5])}" if feat_names else ""
     table_clause = f"; quản lý dữ liệu gồm {', '.join(table_names)}" if table_names else ""
     tech_clause = f" (nền tảng {', '.join(list(tools.keys())[:4])})" if tools else ""
+    # Role-based technology classification (never treat CSS as framework or JSP as pure backend)
+    tech_labels = [t["label"] for t in tools.values()]
+    ui_techs: list[str] = []
+    backend_techs: list[str] = []
+    data_techs: list[str] = []
+    fw_techs: list[str] = []
+    tool_techs: list[str] = []
+    infra_techs: list[str] = []
+
+    if ".html" in {Path(p).suffix.lower() for p in src} or any(g.get("views") for g in groups.values()):
+        ui_techs.append("HTML")
+    if any(Path(p).suffix.lower() in (".css", ".scss", ".sass", ".less") for p in src):
+        ui_techs.append("CSS")
+    if "jsp" in final_langs or any(Path(p).suffix.lower() in (".jsp", ".jspx") for p in src):
+        ui_techs.append("JSP")
+    if "JavaScript" in final_langs and any(Path(p).suffix.lower() in (".js", ".jsx") for p in src):
+        ui_techs.append("JavaScript")
+    if "C# WinForms" in tech_labels:
+        ui_techs.append("C# WinForms")
+    for lbl in tech_labels:
+        if lbl in ("React", "Next.js", "Vue", "Bootstrap", "Tailwind CSS"):
+            ui_techs.append(lbl)
+        if lbl in ("FastAPI", "Flask", "Django", "Laravel", "Express", "React", "Next.js", "Vue", "Spring Security", "SQLAlchemy"):
+            fw_techs.append(lbl)
+        if lbl in ("FastAPI", "Flask", "Django", "Laravel", "Express", "Java Servlet", "Spring Security", "ASP.NET Core", "PHP"):
+            backend_techs.append(lbl)
+        if lbl in ("PostgreSQL", "MySQL", "SQLite", "SQL Server", "SQLAlchemy"):
+            data_techs.append(lbl)
+        if lbl in ("Maven",):
+            tool_techs.append(lbl)
+    if "Python" in final_langs and not any(x in backend_techs for x in ("FastAPI", "Flask", "Django")):
+        backend_techs.append("Python")
+    if "Java" in final_langs and not any(x in backend_techs for x in ("Java Servlet", "Spring Security")):
+        backend_techs.append("Java")
+    if "C#" in final_langs and "C# WinForms" not in tech_labels and "ASP.NET Core" not in backend_techs:
+        backend_techs.append("C#")
+    if "SQL" in final_langs or schema["stats"]["table_count"] > 0:
+        data_techs.append("SQL")
+    for p in src:
+        low_name = Path(p).name.lower()
+        if low_name == "dockerfile" or low_name.startswith("docker-compose"):
+            infra_techs.append("Docker")
+        elif ".github/workflows/" in p.lower():
+            infra_techs.append("GitHub Actions")
+        elif low_name in ("package.json", "requirements.txt", "pyproject.toml", "composer.json"):
+            if low_name == "composer.json":
+                tool_techs.append("Composer")
+            elif low_name == "package.json":
+                tool_techs.append("npm")
+
+    def _dedup(seq: list[str]) -> list[str]:
+        return list(dict.fromkeys(x for x in seq if x))
+
+    tech_groups = [
+        {"id": "frontend", "label": "Giao diện", "items": _dedup(ui_techs)},
+        {"id": "backend", "label": "Xử lý nghiệp vụ", "items": _dedup(backend_techs)},
+        {"id": "database", "label": "Dữ liệu", "items": _dedup(data_techs)},
+        {"id": "frameworks", "label": "Framework & Thư viện", "items": _dedup(fw_techs)},
+        {"id": "tooling", "label": "Công cụ phát triển", "items": _dedup(tool_techs)},
+        {"id": "infra", "label": "Hạ tầng", "items": _dedup(infra_techs)},
+    ]
+    tech_groups = [grp for grp in tech_groups if grp["items"]]
+
     product_overview = {
         "domain": app_kind,
         "title": product_title,
@@ -644,7 +972,10 @@ def analyze(files, dependencies, project, skipped=None):
         "audience": audience_list,
         "highlights": feat_names,
         "entities": table_names,
+        "tech_groups": tech_groups,
         "source": site_title_ref,
+        "suggested_name": discovered_ref["label"] if discovered_ref else None,
+        "suggested_source": discovered_ref,
     }
     return dict(name=name, summary=site_title_ref, overview=product_overview, tech=list(tools.values()),
                 commands=commands+entry_points, roles=list(roles.values()), languages=final_langs, folders=dict(folders.most_common(10)),

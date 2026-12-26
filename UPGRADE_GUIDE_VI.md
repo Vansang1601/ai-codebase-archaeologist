@@ -1,3 +1,0 @@
-# Phiên bản tích hợp 07/12/2026
-
-Xem [BAT_DAU.md](BAT_DAU.md), [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) và [TEST_RESULTS.md](TEST_RESULTS.md).

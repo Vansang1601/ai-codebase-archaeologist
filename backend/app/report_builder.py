@@ -441,6 +441,21 @@ def _render_pdf_line(
         pdf.ln(0.5)
 
 
+def _pdf_safe_text(text: str) -> str:
+    """Replace glyphs absent from bundled Arial/DejaVu fonts so PDF never renders □."""
+    return (
+        (text or "")
+        .replace("✓", "[v]")
+        .replace("✔", "[v]")
+        .replace("✗", "[x]")
+        .replace("✘", "[x]")
+        .replace("⚠", "(!)")
+        .replace("✦", "*")
+        .replace("↗", "->")
+        .replace("↙", "<-")
+    )
+
+
 def render_pdf(data: dict[str, Any]) -> bytes:
     from fpdf import FPDF
 
@@ -494,21 +509,21 @@ def render_pdf(data: dict[str, Any]) -> bytes:
         pdf.set_xy(pdf.l_margin + 4, banner_y + 3.2)
         pdf.set_text_color(4, 102, 72)
         pdf.set_font("Report", "B", 15.5)
-        pdf.multi_cell(pdf.epw - 8, 7.5, f"BÁO CÁO PHÂN TÍCH DỰ ÁN: {data['repo_name']}", align="L")
+        pdf.multi_cell(pdf.epw - 8, 7.5, _pdf_safe_text(f"BÁO CÁO PHÂN TÍCH DỰ ÁN: {data['repo_name']}"), align="L")
         pdf.set_x(pdf.l_margin + 4)
         pdf.set_text_color(54, 88, 75)
         pdf.set_font("Report", "", 10)
-        pdf.multi_cell(pdf.epw - 8, 5.5, f"Mẫu: {data['template_label']}  ·  Ngày xuất: {data['generated_at']}", align="L")
+        pdf.multi_cell(pdf.epw - 8, 5.5, _pdf_safe_text(f"Mẫu: {data['template_label']}  ·  Ngày xuất: {data['generated_at']}"), align="L")
         pdf.set_y(banner_y + 27)
     else:
         pdf.set_text_color(4, 102, 72)
         pdf.set_font("Report", "B", 14.5)
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(pdf.epw, 6.8, f"BÁO CÁO PHÂN TÍCH DỰ ÁN: {data['repo_name']}", align="L")
+        pdf.multi_cell(pdf.epw, 6.8, _pdf_safe_text(f"BÁO CÁO PHÂN TÍCH DỰ ÁN: {data['repo_name']}"), align="L")
         pdf.set_text_color(70, 95, 86)
         pdf.set_font("Report", "", 9.2)
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(pdf.epw, 5.0, f"Mẫu: {data['template_label']}  ·  Ngày xuất: {data['generated_at']}", align="L")
+        pdf.multi_cell(pdf.epw, 5.0, _pdf_safe_text(f"Mẫu: {data['template_label']}  ·  Ngày xuất: {data['generated_at']}"), align="L")
         pdf.ln(2.5)
 
     for sec in data["sections"]:
@@ -522,7 +537,7 @@ def render_pdf(data: dict[str, Any]) -> bytes:
         pdf.set_text_color(4, 102, 72)
         pdf.set_font("Report", "B", 10.8 if compact else 12.8)
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(pdf.epw, 5.2 if compact else 6.8, sec["title"], align="L")
+        pdf.multi_cell(pdf.epw, 5.2 if compact else 6.8, _pdf_safe_text(sec["title"]), align="L")
         if not compact:
             pdf.set_draw_color(195, 224, 211)
             pdf.line(pdf.l_margin, pdf.get_y() + 0.8, pdf.w - pdf.r_margin, pdf.get_y() + 0.8)
@@ -561,7 +576,7 @@ def render_pdf(data: dict[str, Any]) -> bytes:
 
             _render_pdf_line(
                 pdf,
-                txt,
+                _pdf_safe_text(txt),
                 compact=compact,
                 indent=indent,
                 line_h=4.7 if compact else 5.5,

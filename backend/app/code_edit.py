@@ -5,7 +5,7 @@ import re
 
 
 def prepare_edit(path: str, content: str, start: int, end: int, replacement: str) -> dict:
-    if not re.fullmatch(r'[A-Za-z0-9_./@+\-]+', path) or path.startswith('/') or '..' in path.split('/') or '.git' in path.split('/'):
+    if not re.fullmatch(r"[\w ./-]+", path) or path.startswith('/') or any((p.startswith('..') and not p.strip(' .')) or p.rstrip(' .').lower() == '.git' for p in path.split('/')):
         raise ValueError('Unsupported patch path')
     lines = content.splitlines(keepends=True)
     if not 1 <= start <= end <= len(lines) or end - start >= 200:

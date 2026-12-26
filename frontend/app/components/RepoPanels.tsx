@@ -1,6 +1,6 @@
 "use client";
 
-import CodeReader from "./CodeReader";
+import SourceReader from "./SourceReader";
 import CardGrid from "./CardGrid";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type AskResult, type Contributor, type CoveragePack, type DocsDriftPack, type FileDetail, type SourceLocation, type Repo } from "../../lib/api";
@@ -205,7 +205,7 @@ function SourceFile({
           : file;
         return (
           <div className="file-view">
-            <CodeReader key={id+file.commit_sha+file.path} repoId={id} modified={currentFile!==file}
+            <SourceReader key={id+file.commit_sha+file.path} repoId={id} modified={currentFile!==file}
               file={currentFile}
               location={location}
 
@@ -255,7 +255,12 @@ export function Files({
   const [searchHits,setSearchHits]=useState<SourceLocation[]>([]);
   const [searchHint,setSearchHint]=useState("");
   useEffect(()=>{setSearchHits([]);setSearchHint("")},[query,sha]);
-  const [compare,setCompare]=useState("");
+  const [compare,setCompare]=useState(location?.compare_path || "");
+  useEffect(() => {
+    if (location?.compare_path !== undefined) {
+      setCompare(location.compare_path || "");
+    }
+  }, [location?.compare_path, location?.path]);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const filterRef = useRef<HTMLInputElement>(null);
   const path = location?.path || "";

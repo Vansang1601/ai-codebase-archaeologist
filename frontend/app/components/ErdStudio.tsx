@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ErdPack, type ErdTable, type Repo, type SourceLocation } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import {FullScreen,useCanvasPan} from "./CanvasTools";
+import {FullScreen,useCanvasPan,findRoute} from "./CanvasTools";
 import Icon from "./Icon";
 import { messageOf } from "./WorkspaceUI";
 
@@ -69,7 +69,9 @@ export default function ErdStudio({
   const [search, setSearch] = useState("");
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"diagram" | "mermaid">("diagram");
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [destination, setDestination] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [picked, setSelectedName] = useState<string | null>(null);
   const [hoveredName, setHoveredName] = useState<string | null>(null);
   const pan=useCanvasPan();
   const [zoom, setZoom] = useState<number>(1);
@@ -78,17 +80,19 @@ export default function ErdStudio({
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setData(null);
+    setHoveredName(null);
+    setSelectedName(null);
+    setDestination("");
+    setExpanded(false);
+    setSearch("");
+    setGroupFilter("all");
     setError("");
     api
       .erd(repo.id, locale, sha || undefined)
       .then((res) => {
         if (!alive) return;
         setData(res);
-        if (res.tables.length > 0) {
-          setSelectedName(cur=>cur && res.tables.some(t=>t.name===cur)?cur:null);
-        } else {
-          setSelectedName(null);
-        }
       })
       .catch((err) => {
         if (alive) setError(messageOf(err, locale));
@@ -101,7 +105,7 @@ export default function ErdStudio({
     };
   }, [repo.id, locale, sha]);
 
-  const filteredTables = useMemo(() => {
+  const candidates = useMemo(() => {
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.tables.filter((t) => {
@@ -115,12 +119,51 @@ export default function ErdStudio({
     });
   }, [data, search, groupFilter]);
 
+  const selectedName = useMemo(() => {
+    const exact = search.trim().toLowerCase();
+    return candidates.find(t => t.name === picked)?.name
+      ?? candidates.find(t => t.name.toLowerCase() === exact)?.name
+      ?? candidates[0]?.name ?? null;
+  }, [candidates, picked, search]);
+
+  const tableRoute = useMemo(() => {
+    if (!selectedName || !destination || !data || selectedName === destination) return [];
+    const links = data.relations.flatMap(rel => [
+      {source: rel.from_table, target: rel.to_table, kind: rel.cardinality, rel},
+      {source: rel.to_table, target: rel.from_table, kind: rel.cardinality, rel},
+    ]);
+    return findRoute(links, selectedName, destination);
+  }, [selectedName, destination, data]);
+
+  const filteredTables = useMemo(() => {
+    if (!selectedName || !data) return candidates;
+    if (tableRoute.length) {
+      const path = new Set([selectedName, ...tableRoute.map(step => step.target)]);
+      return data.tables.filter(t => path.has(t.name));
+    }
+    if (expanded) return candidates;
+    const related = new Set([selectedName]);
+    for (const edge of data.relations) {
+      if (edge.from_table === selectedName) related.add(edge.to_table);
+      if (edge.to_table === selectedName) related.add(edge.from_table);
+    }
+    return data.tables.filter(t => related.has(t.name) && (groupFilter === "all" || t.group === groupFilter));
+  }, [expanded, selectedName, data, candidates, groupFilter, tableRoute]);
+
+  function focusTable(name: string) {
+    setSelectedName(name);
+    setHoveredName(null);
+    setSearch("");
+    setGroupFilter("all");
+  }
+
   const filteredSet = useMemo(() => new Set(filteredTables.map((t) => t.name)), [filteredTables]);
 
   const filteredRelations = useMemo(() => {
     if (!data) return [];
+    if (tableRoute.length) return tableRoute.map(step => step.rel);
     return data.relations.filter((r) => filteredSet.has(r.from_table) && filteredSet.has(r.to_table));
-  }, [data, filteredSet]);
+  }, [data, filteredSet, tableRoute]);
 
   // Compute balanced grid layout for SVG ERD canvas
   const layout = useMemo(() => {
@@ -128,14 +171,28 @@ export default function ErdStudio({
     const boxes: NodeBox[] = [];
     const colHeights = new Array(colsPerRow).fill(PAD);
 
+    const endpoints = new Map<string, Set<string>>();
+    function include(table: string, column: string) {
+      if (!endpoints.has(table)) endpoints.set(table, new Set());
+      endpoints.get(table)!.add(column.toLowerCase());
+    }
+    for (const edge of filteredRelations) {
+      include(edge.from_table, edge.from_column);
+      include(edge.to_table, edge.to_column);
+    }
+    const query = search.trim().toLowerCase();
     for (const t of filteredTables) {
       // Place next table into the shortest column for balanced visual flow
       let bestCol = 0;
       for (let c = 1; c < colsPerRow; c++) {
         if (colHeights[c] < colHeights[bestCol]) bestCol = c;
       }
-      const visibleCols = t.columns.slice(0, MAX_VISIBLE_COLS);
-      const extraRow = t.columns.length > MAX_VISIBLE_COLS ? 1 : 0;
+      const visibleCols = t.columns.filter((c, index) =>
+        t.name === selectedName || index < MAX_VISIBLE_COLS || c.is_pk ||
+        endpoints.get(t.name)?.has(c.name.toLowerCase()) ||
+        (query && c.name.toLowerCase().includes(query))
+      );
+      const extraRow = t.columns.length > visibleCols.length ? 1 : 0;
       const h = HEADER_H + (visibleCols.length + extraRow) * ROW_H + 14;
       const x = PAD + bestCol * (CARD_W + GAP_X);
       const y = colHeights[bestCol];
@@ -147,7 +204,7 @@ export default function ErdStudio({
     const width = Math.max(680, PAD * 2 + colsPerRow * CARD_W + Math.max(0, colsPerRow - 1) * GAP_X);
     const height = Math.max(360, Math.max(...colHeights, 320) + PAD);
     return { boxes, boxByName, width, height };
-  }, [filteredTables]);
+  }, [filteredTables, filteredRelations, selectedName, search]);
 
   const activeName = hoveredName || selectedName;
   const connectedNames = useMemo(() => {
@@ -230,10 +287,18 @@ export default function ErdStudio({
         {data?.has_schema && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", flex: "1 1 320px" }}>
+              <select className="lib-select" style={{ maxWidth: "100%" }} aria-label={vi ? "Bảng trung tâm" : "Focus table"}
+                value={selectedName ?? ""} onChange={e => focusTable(e.target.value)}>
+                {candidates.map(t => <option key={t.name} value={t.name}>{t.name}</option>)}
+              </select>
+              <button type="button" className="jewel-subtab" aria-pressed={expanded} onClick={() => { setDestination(""); setExpanded(v => !v); }}>
+                {expanded ? (vi ? "Bảng liên quan" : "Neighbours") : (vi ? "Toàn cảnh" : "Overview")}
+              </button>
+              <span role="status">{filteredTables.length}/{data.tables.length} {vi ? "bảng" : "tables"}</span>
               <input
                 type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSelectedName(null); setSearch(e.target.value); }}
                 placeholder={vi ? "Tìm tên bảng hoặc cột..." : "Filter by table or column..."}
                 style={{
                   flex: "1 1 200px",
@@ -261,7 +326,7 @@ export default function ErdStudio({
                     type="button"
                     className="jewel-subtab"
                     aria-pressed={groupFilter === k}
-                    onClick={() => setGroupFilter(k)}
+                    onClick={() => { setSelectedName(null); setDestination(""); setGroupFilter(k); }}
                     style={{ fontSize: 12.5, padding: "5px 10px" }}
                   >
                     {lbl}
@@ -459,8 +524,9 @@ export default function ErdStudio({
 
                 const isHighlighted = !activeName || rel.from_table === activeName || rel.to_table === activeName;
                 const fromColIdx = fromBox.visibleCols.findIndex((c) => c.name.toLowerCase() === rel.from_column.toLowerCase());
-                const y1 = fromBox.y + HEADER_H + (fromColIdx >= 0 ? fromColIdx * ROW_H + ROW_H / 2 + 4 : fromBox.h / 2 - HEADER_H);
-                const y2 = toBox.y + HEADER_H / 2;
+                const y1 = fromBox.y + HEADER_H + (fromColIdx >= 0 ? fromColIdx * ROW_H + ROW_H / 2 + 4 : -HEADER_H / 2);
+                const toColIdx = toBox.visibleCols.findIndex(c => c.name.toLowerCase() === rel.to_column.toLowerCase());
+                const y2 = toBox.y + (toColIdx >= 0 ? HEADER_H + toColIdx * ROW_H + ROW_H / 2 + 4 : HEADER_H / 2);
 
                 const fromOnLeft = fromBox.x < toBox.x;
                 const sameCol = fromBox.x === toBox.x;
@@ -478,7 +544,8 @@ export default function ErdStudio({
                       fill="none"
                       stroke={isHighlighted && activeName ? "var(--accent)" : "rgba(46, 229, 157, 0.55)"}
                       strokeWidth={isHighlighted && activeName ? 2.2 : 1.5}
-                      markerStart="url(#erd-many)"
+                      strokeDasharray={rel.evidence_type === "inferred" ? "6 4" : undefined}
+                        markerStart={rel.cardinality === "1:1" ? "url(#erd-one)" : "url(#erd-many)"}
                       markerEnd="url(#erd-one)"
                     />
                   </g>
@@ -498,10 +565,10 @@ export default function ErdStudio({
                     style={{ cursor: "pointer", transition: "opacity 160ms ease" }}
                     onMouseEnter={() => setHoveredName(box.table.name)}
                     onMouseLeave={() => setHoveredName(null)}
-                    onClick={() => setSelectedName(box.table.name)}
+                    onClick={() => focusTable(box.table.name)}
                     onDoubleClick={()=>openTableCode(box.table)}
                     role="button" tabIndex={0} aria-label={box.table.name}
-                    onKeyDown={event=>{if(event.key==="Enter")openTableCode(box.table)}}
+                    onKeyDown={event=>{if(event.key==="Enter")openTableCode(box.table); if(event.key===" "){event.preventDefault();focusTable(box.table.name)}}}
                   >
                     <rect
                       width={box.w}
@@ -579,15 +646,15 @@ export default function ErdStudio({
                       );
                     })}
 
-                    {box.table.columns.length > MAX_VISIBLE_COLS && (
+                    {box.table.columns.length > box.visibleCols.length && (
                       <text
                         x={12}
-                        y={HEADER_H + 18 + MAX_VISIBLE_COLS * ROW_H}
+                        y={HEADER_H + 18 + box.visibleCols.length * ROW_H}
                         fill="var(--muted)"
                         fontSize="11"
                         fontFamily="Be Vietnam Pro, sans-serif"
                       >
-                        +{box.table.columns.length - MAX_VISIBLE_COLS} {vi ? "cột khác..." : "more columns..."}
+                        +{box.table.columns.length - box.visibleCols.length} {vi ? "cột khác..." : "more columns..."}
                       </text>
                     )}
                   </g>
@@ -627,6 +694,28 @@ export default function ErdStudio({
                 )}
               </div>
 
+              <details>
+                <summary>{vi ? "Tìm đường giữa hai bảng" : "Find a table path"}</summary>
+                <select className="lib-select" value={destination} style={{maxWidth:"100%"}}
+                  aria-label={vi ? "Bảng đích" : "Target table"} onChange={e => setDestination(e.target.value)}>
+                  <option value="">{vi ? "Chọn bảng đích" : "Choose destination"}</option>
+                  {data.tables.map(t => <option key={t.name} value={t.name}>{t.name}</option>)}
+                </select>
+                {destination && <div role="status" style={{overflowWrap:"anywhere"}}>
+                  {destination === selectedName ? (vi ? "Hai bảng trùng nhau." : "Same table.")
+                    : !tableRoute.length ? (vi ? "Chưa tìm thấy liên kết trong lược đồ này." : "No path in this schema.")
+                    : <ol>{tableRoute.map(({rel}) => <li key={rel.id}>
+                      <code>{rel.from_table}.{rel.from_column} → {rel.to_table}.{rel.to_column}</code>
+                      <div>{rel.cardinality} · {rel.evidence_type === "inferred"
+                        ? (vi ? "Suy luận" : "Inferred") : rel.evidence_type === "declared"
+                        ? (vi ? "Khai báo" : "Declared") : (vi ? "Chưa xác định" : "Unverified")}</div>
+                      {onOpen && rel.path && rel.line_start > 0 &&
+                        <button type="button" className="quiet small" onClick={() => onOpen({
+                          path: rel.path, commit_sha: data.commit_sha || sha, line_start: rel.line_start, line_end: rel.line_start
+                        })}>{rel.path}:{rel.line_start}</button>}
+                    </li>)}</ol>}
+                </div>}
+              </details>
               {/* Columns */}
               <div style={{ display: "grid", gap: 6 }}>
                 <strong style={{ fontSize: 13.5 }}>{vi ? "Danh sách cột" : "Columns"}</strong>
@@ -675,7 +764,7 @@ export default function ErdStudio({
                         type="button"
                         className="jewel-ghost-btn"
                         style={{ justifyContent: "space-between", fontSize: 12.5, padding: "5px 10px" }}
-                        onClick={() => setSelectedName(r.to_table)}
+                        onClick={() => focusTable(r.to_table)}
                       >
                         <code>{r.from_column}</code>
                         <span style={{ color: "var(--jewel-aqua)" }}>
@@ -697,7 +786,7 @@ export default function ErdStudio({
                         type="button"
                         className="jewel-ghost-btn"
                         style={{ justifyContent: "space-between", fontSize: 12.5, padding: "5px 10px" }}
-                        onClick={() => setSelectedName(r.from_table)}
+                        onClick={() => focusTable(r.from_table)}
                       >
                         <span style={{ color: "var(--jewel-mint)" }}>{r.from_table}</span>
                         <code>.{r.from_column}</code>

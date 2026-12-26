@@ -43,6 +43,7 @@ export default function ChatWindow({
   onOpenSource,
   onNavigate,
   scrollRef,
+  onMessagesScroll,
   inputRef,
 }: {
   repo?: Repo | null;
@@ -71,6 +72,7 @@ export default function ChatWindow({
   onOpenSource?: (source: SourceLocation) => void;
   onNavigate?: (action: ChatNavigation) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
+  onMessagesScroll?: () => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { locale } = useI18n();
@@ -109,7 +111,7 @@ export default function ChatWindow({
   const [deletion,setDeletion]=useState<"all"|"scope"|{id:string}|null>(null);
   const [docked,setDocked]=useState(false);
   useEffect(()=>{if(focus)setDocked(true)},[focus]);
-  const subtitle = statusText || (health ? (health.disconnected ? (vi ? "Chưa kết nối máy chủ" : "Server unavailable") : health.available ? (focus?.path || repo?.display_name || repo?.name || (vi?"Trợ lý tiếp nhận dự án":"Project assistant")) : (vi ? "Mô hình ngoại tuyến" : "Model offline")) : (vi ? "Đang kiểm tra kết nối…" : "Checking connection…"));
+  const subtitle = statusText || (health ? (health.disconnected ? (vi ? "Chưa kết nối máy chủ" : "Server unavailable") : health.available ? (focus?.path || repo?.display_name || repo?.name || (vi?"Trợ lý tiếp nhận dự án":"Project assistant")) : (vi ? "Phân tích tĩnh · Qwen chưa bật" : "Static analysis · Qwen offline")) : (vi ? "Đang kiểm tra kết nối…" : "Checking connection…"));
 
   return (
     <section
@@ -289,7 +291,7 @@ export default function ChatWindow({
 
       <div className="chat-body-split">
         <div className="chat-main-col">
-          <div ref={scrollRef} className="chat-messages-scroll">
+          <div ref={scrollRef} className="chat-messages-scroll" onScroll={onMessagesScroll}>
             {messages.length === 0 ? (
               <div className="chat-empty">
                 <ArchieMascot size={84}/>

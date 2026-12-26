@@ -31,3 +31,32 @@ export function FullScreen(){
     else pane.classList.toggle("full-canvas");
   }}>Toàn màn hình</button>
 }
+
+// Directed shortest path in the loaded static graph. Never infer absent edges.
+export function findRoute<Edge extends {source: string; target: string; kind: string}>(
+  edges: Edge[], start: string, end: string, kind = "all"
+) {
+  const outgoing = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    if (kind !== "all" && edge.kind !== kind) continue;
+    if (!outgoing.has(edge.source)) outgoing.set(edge.source, []);
+    outgoing.get(edge.source)!.push(edge);
+  }
+  const queue = [start];
+  const parents = new Map<string, Edge>();
+  for (let i = 0; i < queue.length && !parents.has(end); i++) {
+    for (const edge of outgoing.get(queue[i]) ?? []) {
+      if (edge.target === start || parents.has(edge.target)) continue;
+      parents.set(edge.target, edge);
+      queue.push(edge.target);
+    }
+  }
+  const route: Edge[] = [];
+  if (!parents.has(end)) return route;
+  for (let at = end; at !== start;) {
+    const edge = parents.get(at)!;
+    route.push(edge);
+    at = edge.source;
+  }
+  return route.reverse();
+}

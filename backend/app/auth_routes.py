@@ -29,8 +29,10 @@ Security features:
 from __future__ import annotations
 
 import datetime as _dt
+import os
 import secrets
 import time
+from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import httpx
@@ -161,6 +163,30 @@ def _preview_id(value: str | None) -> str:
     return f"{v[:8]}…{v[-6:]}"
 
 
+def _registered_oauth_origins(settings, current_origin: str) -> list[str]:
+    """Resolve OAuth callback origins expected by configured GitHub/Google apps."""
+    if getattr(settings, "oauth_registered_origins", ""):
+        items = [x.strip().rstrip("/") for x in settings.oauth_registered_origins.split(",") if x.strip()]
+        if items:
+            return items
+    roots: list[str] = []
+    if settings.environment.lower() != "production" and "PYTEST_CURRENT_TEST" not in os.environ:
+        env_file = Path(__file__).resolve().parents[2] / ".env"
+        if env_file.is_file():
+            try:
+                from dotenv import dotenv_values
+                raw_env = dotenv_values(env_file, encoding="utf-8-sig", interpolate=False)
+                if raw_env.get("OAUTH_REGISTERED_ORIGINS"):
+                    roots = [x.strip().rstrip("/") for x in str(raw_env["OAUTH_REGISTERED_ORIGINS"]).split(",") if x.strip()]
+                elif raw_env.get("PUBLIC_URL"):
+                    roots = [str(raw_env["PUBLIC_URL"]).strip().rstrip("/")]
+            except Exception:
+                pass
+    if not roots and settings.public_url:
+        roots = [settings.public_url.rstrip("/")]
+    return roots or [current_origin.rstrip("/")]
+
+
 @router.get("/status")
 def auth_status(request: Request):
     settings = get_settings()
@@ -179,6 +205,8 @@ def auth_status(request: Request):
     )
     gh_app_ok = bool(settings.github_app_id and settings.github_app_private_key)
     origin = _public_origin(request, settings)
+    reg_origins = _registered_oauth_origins(settings, origin)
+    origin_mismatch = bool((gh_oauth_ok or google_oauth_ok) and reg_origins and origin.rstrip("/") not in reg_origins)
 
     required_configs = []
     if not settings.auth_secret:
@@ -194,8 +222,11 @@ def auth_status(request: Request):
     if settings.auth_google_id and not _is_placeholder(settings.auth_google_id):
         if not settings.auth_google_id.endswith(".apps.googleusercontent.com"):
             oauth_warnings.append("GOOGLE_CLIENT_ID does not end with .apps.googleusercontent.com")
-    if settings.public_url and settings.public_url.rstrip("/") != origin:
-        oauth_warnings.append(f"Request origin ({origin}) differs from PUBLIC_URL ({settings.public_url.rstrip('/')})")
+    if origin_mismatch:
+        oauth_warnings.append(
+            f"Origin đang truy cập ({origin}) khác với địa chỉ đã khai báo trong .env ({', '.join(reg_origins)}). "
+            f"Cần thêm Callback URL tương ứng trên GitHub/Google hoặc mở đúng {', '.join(reg_origins)}."
+        )
 
     return {
         "email_verification": is_prod,
@@ -215,6 +246,8 @@ def auth_status(request: Request):
         "oauth_diagnostics": {
             "github_client_id_preview": _preview_id(settings.auth_github_id) if gh_oauth_ok else "",
             "google_client_id_preview": _preview_id(settings.auth_google_id) if google_oauth_ok else "",
+            "registered_origins": reg_origins,
+            "origin_mismatch": origin_mismatch,
             "warnings": oauth_warnings,
         },
         "required_configs": required_configs,
@@ -231,7 +264,7 @@ def _is_internal_host(host: str) -> bool:
     return (
         not h
         or h == "testserver"
-        or h.startswith(("backend:", "127.0.0.1:8000", "localhost:8000", "0.0.0.0:"))
+        or h.startswith(("backend:", "127.0.0.1:8000", "localhost:8000", "127.0.0.1:8100", "localhost:8100", "0.0.0.0:"))
     )
 
 

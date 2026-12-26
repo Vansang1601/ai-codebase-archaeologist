@@ -50,7 +50,7 @@ Pipeline chính nằm ở [research/train_lora.py](../research/train_lora.py) v�
 | `lora_dropout` | `0.05` |
 | `target_modules` | `"all-linear"` (tất cả lớp tuyến tính trong Attention & MLP) |
 
-*(Kịch bản demo thử nghiệm cục bộ nhỏ tại [Archaeologist-Demo/training/qwen.py](../Archaeologist-Demo/training/qwen.py) dùng cấu hình thu gọn `r=8`, `lora_alpha=16`, `lora_dropout=0.05`, `target_modules=['q_proj','v_proj']`, `lr=8e-5`, `seed=1729`, không dùng để triển khai web chính).*
+*(Kịch bản demo thử nghiệm cục bộ nhỏ tại `Archaeologist-Demo/training/qwen.py` (bản demo lịch sử trong Git) dùng cấu hình thu gọn `r=8`, `lora_alpha=16`, `lora_dropout=0.05`, `target_modules=['q_proj','v_proj']`, `lr=8e-5`, `seed=1729`, không dùng để triển khai web chính).*
 
 ### 2.3. Siêu tham số Tối ưu hóa (`TrainingArguments`) & Masking
 | Tham số | Giá trị | Ghi chú |

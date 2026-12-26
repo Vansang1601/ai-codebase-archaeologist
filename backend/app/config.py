@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     github_app_private_key: str = ""
     github_app_slug: str = ""
     github_webhook_secret: str = ""
+    oauth_registered_origins: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
@@ -157,6 +158,7 @@ class Settings(BaseSettings):
         "github_client_secret",
         "google_client_id",
         "google_client_secret",
+        "oauth_registered_origins",
         "allowed_email_domains",
         mode="before",
     )

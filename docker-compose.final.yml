@@ -2,14 +2,16 @@ services:
   backend:
     environment:
       LLM_PROVIDER: openai_compatible
-      LLM_BASE_URL: http://host.docker.internal:11437/v1
+      LLM_BASE_URL: http://host.docker.internal:${FINAL_LLM_PORT:-11437}/v1
       LLM_MODEL: "archaeologist:final-633"
       LLM_CONTEXT_TOKENS: "2048"
+      LLM_MAX_CONCURRENT: "1"
+      LLM_TIMEOUT: "180"
       LLM_MAX_TOKENS: "384"
-      EMBEDDING_BASE_URL: http://host.docker.internal:11438
+      EMBEDDING_BASE_URL: http://host.docker.internal:${FINAL_EMBED_PORT:-11434}
       EMBEDDING_MODEL: "all-minilm:22m"
   worker:
     environment:
-      EMBEDDING_BASE_URL: http://host.docker.internal:11438
+      EMBEDDING_BASE_URL: http://host.docker.internal:${FINAL_EMBED_PORT:-11434}
       EMBEDDING_MODEL: "all-minilm:22m"
 

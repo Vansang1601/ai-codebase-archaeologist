@@ -4,7 +4,7 @@ from pathlib import Path
 try:
     from app.intelligence import Candidate,rank_candidates,retrieval_metrics
 except ImportError:
-    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'patch/backend'))
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'backend'))
     from app.intelligence import Candidate,rank_candidates,retrieval_metrics
 
 def main():

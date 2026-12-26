@@ -13,3 +13,5 @@ docker compose up -d --build
 Open http://localhost:3000. Existing `.env` is never overwritten. Read the startup guide for port conflicts, OAuth, optional semantic embeddings, and GPU training.
 
 Stack: Next.js / React / TypeScript; FastAPI / Python; PostgreSQL; parser worker; Qwen through Ollama or a configured OpenAI-compatible provider. Local development only; production deployment requires independent security and load testing.
+
+**Bàn giao Qwen đã train cho thành viên:** [docs/AI_HANDOFF.md](docs/AI_HANDOFF.md).

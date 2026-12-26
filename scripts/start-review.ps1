@@ -24,15 +24,10 @@ if($Part -ne "ui"){
     $env:CORS_ORIGINS=$env:PUBLIC_URL="http://127.0.0.1:3100"
     $env:PYTHONUTF8="1"
     $env:REPO_WORKDIR=Join-Path $work 'repos'
-    $env:LLM_PROVIDER="openai_compatible"
-    $env:LLM_BASE_URL="http://127.0.0.1:11437/v1"
-    $env:LLM_MODEL="archaeologist:final-633"
-    $env:LLM_TIMEOUT="180"
-    $env:LLM_MAX_CONCURRENT="1"
-    $env:LLM_CONTEXT_TOKENS="2048"
-    $env:LLM_MAX_TOKENS="384"
-    $env:EMBEDDING_MODEL="all-minilm:22m"
-    $env:EMBEDDING_BASE_URL="http://127.0.0.1:11438"
+    $settings = & "$PSScriptRoot/final-settings.ps1"
+    foreach ($key in 'LLM_PROVIDER','LLM_BASE_URL','LLM_MODEL','LLM_TIMEOUT','LLM_MAX_CONCURRENT','LLM_CONTEXT_TOKENS','LLM_MAX_TOKENS','EMBEDDING_MODEL','EMBEDDING_BASE_URL') {
+        [Environment]::SetEnvironmentVariable($key, ($settings.$key -replace 'host\.docker\.internal','127.0.0.1'), 'Process')
+    }
     if($SampleArchive){$env:SAMPLE_ARCHIVE=(Resolve-Path -LiteralPath $SampleArchive).Path}
     $python=Join-Path $root '.venv\Scripts\python.exe'
     Start-Sleep -Seconds 4

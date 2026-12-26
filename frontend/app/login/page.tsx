@@ -45,7 +45,13 @@ export default function LoginPage() {
     google_oauth_configured?: boolean;
     public_origin?: string;
     callback_urls?: { github: string; google: string };
+    oauth_diagnostics?: {
+      registered_origins?: string[];
+      origin_mismatch?: boolean;
+      warnings?: string[];
+    };
   }>({});
+  const [oauthSetupGuide, setOauthSetupGuide] = useState<"github" | "google" | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -102,8 +108,14 @@ export default function LoginPage() {
   const providers = (["github","google"] as const).filter(id => authStatus[id === "github" ? "github_oauth_configured" : "google_oauth_configured"] === true);
   async function oauth(provider:"github"|"google") {
     if (busy || !providers.includes(provider)) return;
+    if (authStatus.oauth_diagnostics?.origin_mismatch) {
+      setOauthSetupGuide(provider);
+      setError("");
+      return;
+    }
     setBusy(true);
     setError("");
+    setOauthSetupGuide(null);
     try {
       const next = safeNextDestination(new URLSearchParams(window.location.search).get("next"));
       const response = await api.oauthUrl(provider,{next});
@@ -130,6 +142,34 @@ export default function LoginPage() {
           {notice && <p role="status">{notice}</p>}<p>{forgot?(vi?"Xác nhận địa chỉ email của tài khoản.":"Verify your account email."):login?(vi?"Tiếp tục với không gian làm việc của bạn.":"Continue to your workspace."):(vi?"Tạo thư viện riêng để lưu và đọc lại mã nguồn.":"Save your work in a private project library.")}</p>
           {providers.length>0 && <div className="studio-oauth">{providers.map(id=>
             <button key={id} disabled={busy} onClick={()=>void oauth(id)} type="button"><Icon name={id==="github"?"github":"globe"} size={17}/>{id==="github"?"GitHub":"Google"}</button>)}</div>}
+          {oauthSetupGuide && (
+            <div role="status" className="notice" style={{ marginTop: 12, padding: 12, fontSize: 13, lineHeight: 1.55 }}>
+              <strong>
+                {vi
+                  ? `Cần đồng bộ Callback URL cho ${oauthSetupGuide === "github" ? "GitHub" : "Google"} OAuth:`
+                  : `Callback URL mismatch for ${oauthSetupGuide === "github" ? "GitHub" : "Google"} OAuth:`}
+              </strong>
+              <p style={{ margin: "6px 0" }}>
+                {vi
+                  ? `Trình duyệt đang chạy tại ${typeof window !== "undefined" ? window.location.origin : authStatus.public_origin || ""}, nhưng OAuth App đang khai báo cho ${(authStatus.oauth_diagnostics?.registered_origins || []).join(", ") || "địa chỉ khác"}. Để tránh lỗi Invalid Redirect URI:`
+                  : `Current origin is ${typeof window !== "undefined" ? window.location.origin : authStatus.public_origin || ""}, while configured OAuth expects ${(authStatus.oauth_diagnostics?.registered_origins || []).join(", ") || "another origin"}.`}
+              </p>
+              {oauthSetupGuide === "github" ? (
+                <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>
+                  <li>{vi ? "GitHub Developer Settings → OAuth Apps → trường Authorization callback URL:" : "GitHub Developer Settings → OAuth Apps → Authorization callback URL:"} <code>{authStatus.callback_urls?.github || `${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/oauth/github/callback`}</code></li>
+                  <li>{vi ? "Sau khi cập nhật trên GitHub, thêm origin này vào OAUTH_REGISTERED_ORIGINS trong .env." : "Then add this origin to OAUTH_REGISTERED_ORIGINS in .env."}</li>
+                </ul>
+              ) : (
+                <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>
+                  <li>{vi ? "Google Cloud Console → Authorized JavaScript origins:" : "Google Cloud Console → Authorized JavaScript origins:"} <code>{typeof window !== "undefined" ? window.location.origin : authStatus.public_origin || ""}</code></li>
+                  <li>{vi ? "Authorized redirect URIs:" : "Authorized redirect URIs:"} <code>{authStatus.callback_urls?.google || `${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/oauth/google/callback`}</code></li>
+                </ul>
+              )}
+              <small className="muted">
+                {vi ? "Bạn vẫn có thể đăng ký và đăng nhập bằng Email/Mật khẩu ngay bên dưới." : "You can still register and sign in with Email/Password below."}
+              </small>
+            </div>
+          )}
           <form onSubmit={handleSubmit}>
             {!login && <label>{vi?"Họ và tên":"Full name"}<input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>}
             <label>Email<input type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={e=>{setEmail(e.target.value);setSent(false);setCode("");}} disabled={busy}/></label>

@@ -2,9 +2,9 @@
 :root {
   color-scheme: light;
   font-family: var(--font-ui);
-  --font-ui: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  --font-ui: Inter, "Segoe UI", system-ui, -apple-system, Arial, "Segoe UI Symbol", sans-serif;
+  --font-display: Inter, "Segoe UI", system-ui, -apple-system, Arial, "Segoe UI Symbol", sans-serif;
+  --mono: Consolas, "Cascadia Mono", "SFMono-Regular", ui-monospace, monospace;
   /* Bảng màu Tech Porcelain & High-Tech Midnight Obsidian + Emerald-Teal */
   --bg: #F8FAFC;
   --surface: #FFFFFF;
@@ -129,13 +129,13 @@ h1,
 h2,
 h3 {
   font-family: var(--font-display);
-  line-height: 1.2;
+  line-height: 1.25;
   text-wrap: balance;
 }
 h1 {
-  font-size: clamp(32px, 3vw, 44px);
-  font-weight: 750;
-  letter-spacing: -.022em;
+  font-size: clamp(28px, 2.8vw, 40px);
+  font-weight: 700;
+  letter-spacing: -.02em;
 }
 h2 {
   font-size: 24px;

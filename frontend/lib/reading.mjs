@@ -27,14 +27,25 @@ export function planReading(paths, groups, budget, pinned = -1) {
     }
     search(seed,0);
   }else if(feasible){
-    const freq=new Map();
-    for(const g of candidates)for(const p of g)freq.set(p,(freq.get(p)||0)+1);
-    const ranked=candidates.map(g=>({g,w:g.reduce((s,p)=>s+freq.get(p),0)}))
-      .sort((a,b)=>a.g.length-b.g.length||b.w-a.w||a.g.join().localeCompare(b.g.join()));
-    for(const {g} of ranked){
-      if(seed.size===k)break;
-      const add=g.filter(p=>!seed.has(p));
-      if(seed.size+add.length<=k)for(const p of add)seed.add(p);
+    // Greedy coverage per additional file. Each feature requires its full evidence set.
+    while(seed.size<k){
+      let choice, bestRatio=0;
+      const uncovered=candidates.filter(g=>g.some(p=>!seed.has(p)));
+      const pending=uncovered.map(g=>g.filter(p=>!seed.has(p)));
+      const unique=new Map(pending.map(g=>[JSON.stringify(g),g]));
+      const frequency=new Map();
+      for(const g of pending)for(const p of g)frequency.set(p,(frequency.get(p)||0)+1/g.length);
+      for(const add of unique.values()){
+        if(seed.size+add.length>k)continue;
+        const bundle=new Set(add);
+        const gain=unique.size<=256
+          ?pending.filter(g=>g.every(p=>bundle.has(p))).length
+          :add.reduce((sum,p)=>sum+frequency.get(p),0);
+        const ratio=gain/add.length;
+        if(ratio>bestRatio){choice=add;bestRatio=ratio;}
+      }
+      if(!choice)break;
+      for(const p of choice)seed.add(p);
     }
     visit(seed);visit(baseline);
   }

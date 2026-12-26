@@ -339,3 +339,44 @@ def test_zip_upload_skips_macosx_and_summary_infers_specific_domain():
     denied = client.post("/api/chat", headers=_auth_header(other["access_token"]), json=payload)
     assert denied.status_code == 403, denied.text
 
+
+def test_offline_overview_uses_snapshot_and_labels_static(monkeypatch):
+    from app import chat_router
+    owner = _make_user(f"offline-{uuid4().hex[:8]}@example.com")
+    headers = _auth_header(owner["access_token"])
+    up = client.post("/api/repos/upload-zip", content=_build_fullstack_zip(), headers={
+        **headers, "X-Filename": "reading.zip", "X-Source-Mode": "zip",
+    })
+    rid = up.json()["repository_id"]
+    sha = client.get(f"/api/repos/{rid}", headers=headers).json()["snapshot"]["commit_sha"]
+
+    class Offline:
+        def chat(self, *args, **kwargs):
+            raise ConnectionError("offline")
+
+    monkeypatch.setattr(chat_router, "get_llm_client", Offline)
+    for stream in (False, True):
+        response = client.post("/api/chat", headers=headers, json={
+            "message": "Dự án này làm gì?", "project_id": rid, "commit_sha": sha,
+            "locale": "vi", "stream": stream,
+        })
+        assert response.status_code == 200
+        body = (json.loads([line[5:] for line in response.text.splitlines()
+                            if line.startswith("data:")][-1]) if stream else response.json())
+        assert body["mode"] == "static" and not body["grounded"]
+        assert "Đã nhận diện" in body["answer"] and "[E1]" in body["answer"]
+        assert body["evidence"] and all(e["commit_sha"] == sha for e in body["evidence"])
+
+def test_local_menu_commands():
+    from app.website_agent import route_question
+    for name, expected in (
+        ("Tổng quan", "overview"), ("Phân tích chức năng", "features"),
+        ("Kiến trúc hệ thống", "architecture"), ("Lộ trình đọc mã", "reading"),
+        ("Trình đọc mã", "code"), ("Trình đọc mã nguồn", "code"),
+        ("Bản đồ mã nguồn", "dependencies"), ("Sơ đồ phụ thuộc", "dependencies"),
+        ("Cơ sở dữ liệu (ERD)", "erd"), ("Phân tích tác động", "discovery"),
+        ("Chất lượng mã", "findings"), ("Ghi chú", "handoff"), ("Xuất báo cáo", "report"),
+    ):
+        action = route_question("Mở " + name, "auto", True, True)
+        assert action and action["action"] == expected, name
+        assert not route_question("Đừng mở " + name, "auto", True, True)

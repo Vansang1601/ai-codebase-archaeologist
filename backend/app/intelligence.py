@@ -54,6 +54,7 @@ def rank_candidates(question: str, candidates: Iterable[Candidate], edges: Itera
     if not docs or not q or top_k < 1: return []
     if mode not in {'vector','lexical','hybrid'}: raise ValueError('Invalid retrieval mode')
     q_intent = detect_query_intent(question)
+    named_paths = {path.casefold() for path in re.findall(r"[\w./-]+\.[a-zA-Z0-9]{1,12}\b", question)}
     counts = {d.id: Counter(terms(d.path+' '+d.symbol+' '+d.content)) for d in docs}
     df=Counter(t for c in counts.values() for t in c if t in q)
     avg=max(1.0,sum(sum(c.values()) for c in counts.values())/len(docs))
@@ -82,7 +83,10 @@ def rank_candidates(question: str, candidates: Iterable[Candidate], edges: Itera
         rerank_boost = 0.0
         if mode == 'hybrid' and (l > 0 or (semantic and v >= .65)):
             sym_terms = set(terms(d.symbol))
-            if sym_terms & q:
+            path = d.path.casefold()
+            if path in named_paths or path.rsplit("/",1)[-1] in named_paths:
+                rerank_boost += 0.08
+            elif sym_terms & q:
                 rerank_boost += 0.05
             if q_intent == 'feature' and ('route' in d.content.lower() or '@app.' in d.content or '@router.' in d.content):
                 rerank_boost += 0.03
@@ -94,7 +98,7 @@ def rank_candidates(question: str, candidates: Iterable[Candidate], edges: Itera
             if l>0: results.append(Ranked(d.id,l,l,v,0.0))
         elif l>0 or (semantic and v>=.65):
             score=(.35*l+.45*v+.15*(fusion[d.id]*61)+.05*g) if semantic else (.60*l+.20*v+.15*(fusion[d.id]*61)+.05*g)
-            results.append(Ranked(d.id,min(1.0,score+rerank_boost),l,v,g))
+            results.append(Ranked(d.id,min(1.0,score+min(.08,rerank_boost)),l,v,g))
     return sorted(results,key=lambda x:(-x.score,x.id))[:min(top_k,50)]
 
 
@@ -106,7 +110,7 @@ def valid_source_slice(content: str, start: int, end: int, snippet: str) -> bool
 def citation_ids_valid(answer: str, count: int) -> bool:
     """Structural check only. Does not prove factual entailment."""
     matches=re.findall(r'\[E(\d+)\]',answer or '')
-    return bool(matches) and all(1<=int(i)<=count for i in matches)
+    return bool(matches) and all(len(i)<=5 and 1<=int(i)<=count for i in matches)
 
 
 def retrieval_metrics(retrieved: list[str], expected: set[str], k: int) -> dict[str,float]:
@@ -153,10 +157,33 @@ def verify_claim_grounding(answer: str, evidence_blocks: list[dict], *, strict: 
     prose_parts.append(text[pos:])
     prose_text = "\n".join(prose_parts)
 
-    raw_segments = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prose_text) if s.strip()]
+    # Periods in inline-code identifiers (for example ``controller_label`` or
+    # ``package.module``) are not sentence boundaries. Splitting there detached
+    # trailing citations from their claims and incorrectly marked grounded code
+    # explanations as unverified.
+    raw_segments: list[str] = []
+    segment_start = 0
+    in_inline_code = False
+    index = 0
+    while index < len(prose_text):
+        char = prose_text[index]
+        if char == "`":
+            in_inline_code = not in_inline_code
+        is_newline = char == "\n"
+        is_sentence_end = (not in_inline_code and char in ".!?" and
+                           index + 1 < len(prose_text) and prose_text[index + 1].isspace())
+        if is_newline or is_sentence_end:
+            segment = prose_text[segment_start:index].strip()
+            if segment:
+                raw_segments.append(segment)
+            segment_start = index + 1
+        index += 1
+    tail = prose_text[segment_start:].strip()
+    if tail:
+        raw_segments.append(tail)
 
     for seg in raw_segments:
-        cited_nums = [int(n) for n in re.findall(r"\[E(\d+)\]", seg)]
+        cited_nums = [int(n) if len(n)<=5 else 0 for n in re.findall(r"\[E(\d+)\]", seg)]
         if not cited_nums:
             # Structural markdown headings/lead-ins (e.g. "### Các bước chính:" or "Hàm này thực hiện:") without code/number claims
             is_heading_lead = (
@@ -185,7 +212,25 @@ def verify_claim_grounding(answer: str, evidence_blocks: list[dict], *, strict: 
         )
         combined_lower = combined_ev.lower()
 
+        if strict:
+            # A cited line must belong to that file in one cited excerpt. A matching
+            # number elsewhere in source text is insufficient.
+            locations = list(re.finditer(r"([\w./-]+\.\w+)(?::|#L)(\d{1,9})(?:-L?(\d{1,9}))?", seg))
+            bad = []
+            for loc in locations:
+                path, first, last = loc.groups()
+                if not any(b.get("path")==path and (b.get("line_start") or 0)>0
+                           and b["line_start"]<=int(first)<=int(last or first)<=(b.get("line_end") or 0)
+                           for b in (evidence_blocks[i-1] for i in valid_ids)):
+                    bad.append(loc.group())
+            if bad:
+                claims.append({"text":seg[:220], "citations":valid_ids, "status":"unverified", "missing":bad})
+                continue
+            for loc in reversed(locations):
+                seg = seg[:loc.start()] + loc.group(1) + seg[loc.end():]
         claimed_tokens: list[str] = []
+        if strict:
+            claimed_tokens.extend(loc.group(1) for loc in locations)
         for tok in _CLAIM_BACKTICK_RE.findall(seg):
             clean = tok.strip().strip(":")
             if clean and not re.fullmatch(r"\[?E\d+\]?", clean):

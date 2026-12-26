@@ -164,6 +164,7 @@ export interface SourceLocation {
   start_column?: number;
   end_column?: number;
   path: string;
+  compare_path?: string;
   commit_sha: string;
   line_start?: number | null;
   line_end?: number | null;
@@ -751,6 +752,12 @@ export const api = {
       body: JSON.stringify({ tags })
     }),
 
+  renameRepo: (id: string, display_name: string) =>
+    request<{ id: string; display_name: string | null }>(`/api/repos/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ display_name }),
+    }),
+
   resumeRepo: (id: string) =>
     request<JobInfo>(`/api/repos/${id}/resume`, {
       method: "POST"
@@ -998,6 +1005,8 @@ export const api = {
     oauth_diagnostics?: {
       github_client_id_preview?: string;
       google_client_id_preview?: string;
+      registered_origins?: string[];
+      origin_mismatch?: boolean;
       warnings?: string[];
     };
     required_configs?: string[];

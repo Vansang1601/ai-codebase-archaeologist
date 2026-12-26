@@ -341,3 +341,154 @@ def test_java_servlet_routes_and_concrete_feature_details():
     assert any("Đặt mua sách" in a["title"] for a in caps["commerce"]["actions"]), caps["commerce"]["actions"]
     assert "admin_report" in caps and "Xuất báo cáo" not in caps["admin_report"]["title"], caps["admin_report"]
     assert all("Endpoint ROUTE" not in fc["title"] for fc in summary["feature_cards"]), summary["feature_cards"]
+
+
+def test_analysis_auto_discovers_project_name_exposes_root_entry_and_renames():
+    from app.database import SessionLocal
+    from app.models import AnalysisJob, CodeFile, Repository, Snapshot
+    from app.uploads import SourceUpload
+
+    Base.metadata.create_all(engine)
+    user = _make_user(f"rename_{uuid4().hex}@example.com")
+    h = _auth_header(user["access_token"])
+    with SessionLocal() as db:
+        repo = Repository(
+            tenant_id=user["tenant_id"],
+            canonical_url=f"zip://local/{uuid4().hex}",
+            owner="local-zip",
+            name="SourceCode",
+            display_name="SourceCode",
+            default_branch="zip-upload",
+            status="ready",
+        )
+        db.add(repo)
+        db.flush()
+        snap_sha = uuid4().hex
+        snap = Snapshot(repository_id=repo.id, commit_sha=snap_sha, branch="zip-upload", status="ready", file_count=4)
+        db.add(snap)
+        db.flush()
+        job = AnalysisJob(
+            repository_id=repo.id,
+            tenant_id=user["tenant_id"],
+            status="completed",
+            snapshot_id=snap.id,
+        )
+        db.add(job)
+        db.flush()
+        db.add(SourceUpload(
+            tenant_id=user["tenant_id"],
+            filename="SourceCode.zip",
+            source_mode="zip",
+            size_bytes=2048,
+            received=2048,
+            job_id=job.id,
+        ))
+        files = [
+            ("SourceCode/index.php", "php", "<?php\nrequire_once __DIR__ . '/app/Controllers/ProductController.php';\n$router->add('/shop', 'ProductController', 'index');\n$router->add('/cart/add', 'CartController', 'add');\n"),
+            (
+                "SourceCode/app/Views/layouts/header.php",
+                "php",
+                "<!DOCTYPE html><html><head>\n"
+                "<title><?= isset($pageTitle) ? htmlspecialchars($pageTitle) . ' - Fruitables' : 'Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch' ?></title>\n"
+                "</head><body><nav>Fruitables</nav></body></html>\n",
+            ),
+            ("SourceCode/app/Controllers/ProductController.php", "php", "<?php\nclass ProductController {\n  public function index() {\n    return $this->query('SELECT * FROM products');\n  }\n}\n"),
+            ("SourceCode/app/Controllers/CartController.php", "php", "<?php\nclass CartController {\n  public function add() {\n    $pid = $_POST['product_id'] ?? 0;\n    return $this->query('INSERT INTO orders (product_id) VALUES (?)');\n  }\n}\n"),
+            ("SourceCode/app/Views/products/index.php", "php", "<h1>Sản phẩm</h1><form method='POST' action='/cart/add'></form>\n"),
+        ]
+        for p, lg, content in files:
+            db.add(CodeFile(
+                snapshot_id=snap.id,
+                path=p,
+                language=lg,
+                size_bytes=len(content),
+                line_count=content.count("\n") + 1,
+                content_hash=uuid4().hex,
+                content=content,
+            ))
+        db.commit()
+        repo_id = repo.id
+
+    res = client.get(f"/api/repos/{repo_id}/analysis?commit_sha={snap_sha}", headers=h)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["name"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+    assert body["overview"]["title"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+    assert body["overview"]["archive_name"] == "SourceCode.zip"
+    assert body["overview"]["source_mode"] == "zip"
+    assert body["overview"]["has_custom_name"] is False
+    assert body["overview"]["root_entry_path"] == "SourceCode/index.php"
+    assert body["overview"]["what_it_does"].startswith("Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch ")
+
+    repo_res = client.get(f"/api/repos/{repo_id}", headers=h)
+    assert repo_res.status_code == 200
+    assert repo_res.json()["display_name"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+
+    patch_res = client.patch(f"/api/repos/{repo_id}", headers=h, json={"display_name": "Nông Sản Sạch Fruitables"})
+    assert patch_res.status_code == 200, patch_res.text
+    assert patch_res.json()["display_name"] == "Nông Sản Sạch Fruitables"
+
+    res2 = client.get(f"/api/repos/{repo_id}/analysis?commit_sha={snap_sha}", headers=h)
+    assert res2.status_code == 200, res2.text
+    body2 = res2.json()
+    assert body2["name"] == "Nông Sản Sạch Fruitables"
+    assert body2["overview"]["has_custom_name"] is True
+    assert body2["overview"]["archive_name"] == "SourceCode.zip"
+    assert body2["overview"]["root_entry_path"] == "SourceCode/index.php"
+    assert body2["overview"]["what_it_does"].startswith("Nông Sản Sạch Fruitables ")
+
+    reset_res = client.patch(f"/api/repos/{repo_id}", headers=h, json={"display_name": ""})
+    assert reset_res.status_code == 200
+    assert reset_res.json()["display_name"] is None
+
+    res3 = client.get(f"/api/repos/{repo_id}/analysis?commit_sha={snap_sha}", headers=h)
+    assert res3.status_code == 200
+    assert res3.json()["name"] == "Fruitables - Cửa Hàng Rau Củ & Hoa Quả Sạch"
+    assert res3.json()["overview"]["has_custom_name"] is False
+
+
+def test_superseded_auto_name_upgrades_while_explicit_custom_name_stays_pinned():
+    from app.database import SessionLocal
+    from app.models import CodeFile, Repository, Snapshot
+
+    Base.metadata.create_all(engine)
+    user = _make_user(f"upgrade_name_{uuid4().hex}@example.com")
+    h = _auth_header(user["access_token"])
+    with SessionLocal() as db:
+        repo = Repository(
+            tenant_id=user["tenant_id"],
+            canonical_url=f"zip://local/{uuid4().hex}",
+            owner="local-zip",
+            name="HaneulKorean",
+            display_name="Haneul Admin",
+            default_branch="zip-upload",
+            status="ready",
+        )
+        db.add(repo)
+        db.flush()
+        snap_sha = uuid4().hex
+        snap = Snapshot(repository_id=repo.id, commit_sha=snap_sha, branch="zip-upload", status="ready", file_count=4)
+        db.add(snap)
+        db.flush()
+        for p, lg, content in [
+            ("src/main/webapp/admin_catalog.jsp", "jsp", "<html><head><title>Kho học liệu · Haneul Admin</title></head></html>\n"),
+            ("src/main/webapp/books.jsp", "jsp", "<html><head><title>Nhà sách · Haneul Korean</title></head></html>\n"),
+            ("src/main/webapp/grammar.jsp", "jsp", "<html><head><title>Ngữ pháp · Haneul Korean</title></head></html>\n"),
+            ("src/main/webapp/index.jsp", "jsp", "<html><head><title>Haneul Korean · Học tiếng Hàn</title></head></html>\n"),
+        ]:
+            db.add(CodeFile(snapshot_id=snap.id, path=p, language=lg, size_bytes=len(content), line_count=2, content_hash=uuid4().hex, content=content))
+        db.commit()
+        repo_id = repo.id
+
+    res = client.get(f"/api/repos/{repo_id}/analysis?commit_sha={snap_sha}", headers=h)
+    assert res.status_code == 200, res.text
+    assert res.json()["name"] == "Haneul Korean"
+    assert res.json()["overview"]["has_custom_name"] is False
+
+    # User explicitly choosing "Haneul Admin" via PATCH must stay pinned
+    pin = client.patch(f"/api/repos/{repo_id}", headers=h, json={"display_name": "Haneul Admin"})
+    assert pin.status_code == 200
+    res_pinned = client.get(f"/api/repos/{repo_id}/analysis?commit_sha={snap_sha}", headers=h)
+    assert res_pinned.status_code == 200
+    assert res_pinned.json()["name"] == "Haneul Admin"
+    assert res_pinned.json()["overview"]["has_custom_name"] is True

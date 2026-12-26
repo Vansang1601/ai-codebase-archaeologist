@@ -2,13 +2,13 @@ import type { SourceLocation } from "./api";
 
 const site = { home: "/#analyze", guide: "/guide#guide-steps-heading", library: "/library",
   research: "/research", profile: "/profile", login: "/login" } as const;
-const workspace = { code: "code", overview: "overview", features: "features", dependencies: "dependencies",
-  timeline: "timeline", findings: "findings", discovery: "discovery", report: "report",
+const workspace = { code: "code", overview: "overview", features: "features", architecture: "architecture", reading: "reading", dependencies: "dependencies",
+  timeline: "timeline", findings: "findings", discovery: "discovery", handoff: "handoff", report: "report",
   erd: "erd", security: "security", ai: "ai" } as const;
 
 export type ChatNavigation =
   | { kind: "source"; repositoryId: string; source: SourceLocation }
-  | { kind: "page"; href: string; tab?: keyof typeof workspace; repositoryId?: string };
+  | { kind: "page"; href: string; tab?: keyof typeof workspace; actionTarget?: string; repositoryId?: string };
 
 export function chatNavigation(value: unknown, repoId?: string): ChatNavigation | undefined {
   if (!value || typeof value !== "object") return;
@@ -20,11 +20,18 @@ export function chatNavigation(value: unknown, repoId?: string): ChatNavigation 
       && typeof action.line_start === "number" && Number.isSafeInteger(action.line_start) && action.line_start > 0
       && typeof action.line_end === "number" && Number.isSafeInteger(action.line_end)
       && action.line_end >= action.line_start && action.line_end - action.line_start < 200) {
+    const comparePath = typeof action.compare_path === "string" && action.compare_path.length > 0 && action.compare_path.length <= 512
+      && !action.compare_path.startsWith("/") && !action.compare_path.includes("\\") && !action.compare_path.split("/").includes("..")
+      ? action.compare_path
+      : undefined;
     return { kind: "source", repositoryId: repoId, source: {
-      path: action.path, commit_sha: action.commit_sha, line_start: action.line_start, line_end: action.line_end,
+      path: action.path, ...(comparePath ? { compare_path: comparePath } : {}), commit_sha: action.commit_sha, line_start: action.line_start, line_end: action.line_end,
     } };
   }
   if (action.kind !== "page" || typeof action.target !== "string") return;
+  if (action.target === "history_back" && repoId) {
+    return { kind: "page", actionTarget: "history_back", repositoryId: repoId, href: "/repos/" + encodeURIComponent(repoId) + "?tab=code" };
+  }
   if (Object.hasOwn(site, action.target)) {
     return { kind: "page", href: site[action.target as keyof typeof site] };
   }

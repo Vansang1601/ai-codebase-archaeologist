@@ -103,14 +103,16 @@ export default function RepositoryLibrary() {
     const q = query.trim().toLowerCase();
     const list = base.filter((r) => {
       if (q) {
-        const hay = `${r.owner}/${r.name} ${(r.tags || []).join(" ")}`.toLowerCase();
+        const hay = `${r.display_name || ""} ${r.owner}/${r.name} ${(r.tags || []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (langFilter !== "all" && r.primary_language !== langFilter) return false;
       return true;
     });
     if (sortBy === "name") {
-      return [...list].sort((a, b) => `${a.owner}/${a.name}`.localeCompare(`${b.owner}/${b.name}`));
+      return [...list].sort((a, b) =>
+        `${a.display_name || a.name}`.localeCompare(`${b.display_name || b.name}`)
+      );
     }
     return list;
   }, [tab, trashRows, activeRows, query, langFilter, sortBy]);
@@ -348,7 +350,17 @@ export default function RepositoryLibrary() {
                   <span className="repo-symbol"><Icon name="repository" size={20} /></span>
                   <div className="row-details">
                     <strong style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <span><span>{r.owner} / </span>{r.name}</span>
+                      <span>{r.display_name || r.name}</span>
+                      {r.display_name && r.display_name !== r.name && (
+                        <span style={{ fontWeight: 400, fontSize: 12.5, color: "var(--muted)" }}>
+                          {r.owner} / {r.name}
+                        </span>
+                      )}
+                      {(!r.display_name || r.display_name === r.name) && (
+                        <span style={{ fontWeight: 400, fontSize: 12.5, color: "var(--muted)" }}>
+                          · {r.owner}
+                        </span>
+                      )}
                       {r.snapshot && (
                         <span className="lib-tag-chip" title={vi ? "Nhánh và phiên bản commit đang lập chỉ mục" : "Indexed branch and commit SHA"}>
                           {r.snapshot.branch || "main"} · {r.snapshot.commit_sha.slice(0, 7)}

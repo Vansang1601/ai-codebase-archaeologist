@@ -40,10 +40,10 @@ Tài liệu này giúp trưởng nhóm thiết lập OAuth chuẩn một lần d
      ```
 4. Nhấn **Save**, sao chép **Client ID** (có đuôi `.apps.googleusercontent.com`) và **Client Secret**.
 
-> **Lưu ý về lỗi `400: redirect_uri_mismatch`:**
+> **Lưu ý về lỗi `400: redirect_uri_mismatch` / GitHub `The redirect_uri is not associated with this application`:**
 > Lỗi này xảy ra khi URL trên thanh địa chỉ trình duyệt khác với URL đã khai báo trong Google/GitHub.
-> - Nếu chạy trên máy cá nhân, luôn mở đúng **`http://localhost:3000`** (không mở `127.0.0.1:3000` trừ khi đã thêm cả `http://127.0.0.1:3000/api/auth/oauth/google/callback`).
-> - Nếu chia sẻ tạm bằng Cloudflare Quick Tunnel (`https://xxx.trycloudflare.com`), mỗi lần chạy link sẽ đổi ngẫu nhiên → Google và GitHub sẽ chặn `redirect_uri_mismatch` nếu chưa đăng ký link đó. Khi cần triển khai công khai cố định, hãy dùng một tên miền cố định (Vercel / Render / Cloudflare Named Tunnel) và thêm Callback URL của tên miền đó vào Google/GitHub.
+> - Nếu chạy bản local RAM 8 GB tại **`http://127.0.0.1:3100`**: khai báo Homepage URL = `http://127.0.0.1:3100`, GitHub Authorization callback URL = `http://127.0.0.1:3100/api/auth/oauth/github/callback`, Google Authorized redirect URI = `http://127.0.0.1:3100/api/auth/oauth/google/callback`, và đặt `OAUTH_REGISTERED_ORIGINS=http://127.0.0.1:3100` (hoặc `PUBLIC_URL=http://127.0.0.1:3100`) trong `.env`.
+> - Nếu chạy bản Docker tại **`http://localhost:3000`**, giữ nguyên `http://localhost:3000/api/auth/oauth/...`. (GitHub OAuth App chỉ cho phép **1** callback URL cho mỗi App ID.)
 
 ---
 

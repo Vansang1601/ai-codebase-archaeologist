@@ -88,7 +88,19 @@ export default function MessageBubble({ msg, onOpenSource, onNavigate }: {
               return href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
             }
           }}>{msg.content}</ReactMarkdown>
-          {msg.provenance && <small className="answer-origin">{msg.provenance==="static"?(vi?"Phân tích tĩnh · không có xác nhận AI":"Static analysis"):msg.provenance==="grounded"?(vi?"AI · có dẫn chứng":"AI · cited"):(vi?"AI · chưa xác minh đủ — bấm [E#] để đối chiếu mã":"AI · not fully verified — open [E#] to check")}</small>}
+          {msg.provenance && (
+            <small className="answer-origin">
+              {msg.provenance === "semantic"
+                ? (vi ? "Truy xuất ngữ nghĩa + Phân tích tĩnh" : "Semantic retrieval + static")
+                : msg.provenance === "insufficient"
+                  ? (vi ? "Chưa đủ bằng chứng trong snapshot" : "Insufficient snapshot evidence")
+                  : msg.provenance === "static"
+                    ? (vi ? "Phân tích tĩnh · không dùng mô hình AI" : "Static analysis · offline mode")
+                    : msg.provenance === "grounded"
+                      ? (vi ? "Mô hình AI · có dẫn chứng [E#]" : "AI model · cited")
+                      : (vi ? "Mô hình AI · bấm [E#] để đối chiếu mã" : "AI · open [E#] to verify")}
+            </small>
+          )}
           {!msg.streaming && msg.content && <CopyButton value={msg.content} />}
         </div>
       ) : <div className="archie-user-text">{msg.content}</div>}

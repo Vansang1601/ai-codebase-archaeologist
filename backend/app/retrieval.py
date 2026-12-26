@@ -19,7 +19,7 @@ VECTOR_DIM = 256
 _RANK_TTL = 90
 _RANK_LIMIT = 128
 _rank_lock = Lock()
-_rank_cache: OrderedDict[tuple, tuple[float, tuple[Ranked, ...]]] = OrderedDict()
+_rank_cache: OrderedDict[tuple, tuple[float, tuple[bool, tuple[Ranked, ...]]]] = OrderedDict()
 
 
 def _cached_ranks(key):
@@ -32,9 +32,9 @@ def _cached_ranks(key):
         return None
 
 
-def _remember_ranks(key, ranks):
+def _remember_ranks(key, ranks, semantic=False):
     with _rank_lock:
-        _rank_cache[key] = (monotonic() + _RANK_TTL, tuple(ranks))
+        _rank_cache[key] = (monotonic() + _RANK_TTL, (bool(semantic), tuple(ranks)))
         _rank_cache.move_to_end(key)
         while len(_rank_cache) > _RANK_LIMIT:
             _rank_cache.popitem(last=False)
@@ -72,6 +72,7 @@ class ScoredChunk:
     score: float
     lexical: float
     vector: float
+    semantic: bool = False
 
 
 def latest_snapshot(db: Session, repo_id: str) -> Snapshot | None:
@@ -83,8 +84,11 @@ def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot
     if snapshot is None or snapshot.repository_id != repo_id or snapshot.status!='ready': return None,[]
     _junk_suffixes = (".cache.js", ".min.js", ".min.css", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", ".map", ".bundle.js")
     key = (repo_id, snapshot.id, model_name(), top_k, hashlib.sha256(question.encode()).digest())
-    ranked = _cached_ranks(key)
-    if ranked is None:
+    cached = _cached_ranks(key)
+    semantic_used = False
+    if cached is not None:
+        semantic_used, ranked = cached
+    else:
         # Stream every chunk. Only keep the strongest candidates per batch for global reranking.
         model = model_name()
         qvec = hash_vector(question)
@@ -118,8 +122,9 @@ def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot
                 winners = {r.id for r in rank_candidates(question,pool,edges,top_k=256,semantic=semantic)}
                 pool = [d for d in pool if d.id in winners]
         ranked = rank_candidates(question,pool,edges,top_k=min(50,max(1,top_k)*4),semantic=semantic)
+        semantic_used = semantic
         if not model or qsem is not None:
-            _remember_ranks(key,ranked)
+            _remember_ranks(key,ranked,semantic=semantic)
     if not ranked:
         return snapshot, []
     by_id = {ch.id:ch for ch in db.scalars(select(Chunk).where(
@@ -131,7 +136,7 @@ def retrieve(db: Session, repo_id: str, question: str, top_k: int=5, *, snapshot
     for item in ranked:
         ch=by_id[item.id]; f=files.get(ch.file_id); key=(ch.path,ch.line_start,ch.line_end)
         if f is None or f.path!=ch.path or key in seen or not valid_source_slice(f.content,ch.line_start,ch.line_end,ch.content): continue
-        seen.add(key); kept.append(ScoredChunk(ch,item.score,item.lexical,item.vector))
+        seen.add(key); kept.append(ScoredChunk(ch,item.score,item.lexical,item.vector,semantic=semantic_used))
         if len(kept)>=top_k: break
     return snapshot,kept
 

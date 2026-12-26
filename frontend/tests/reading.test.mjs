@@ -28,3 +28,12 @@ test("An overlap must match a path and inclusive lines",()=>{
   assert.equal(overlaps(r,"entry",11,20),false);
   assert.equal(overlaps(r,"other",8,9),false);
 });
+
+test("Large feature sets prefer shared evidence and respect pinned goals",()=>{
+  const evidence=[...Array(18).fill(["api","db"]),["misc"],["ui","api"]];
+  const result=planReading(["api","db","misc","ui"],evidence,2);
+  assert.equal(result.exact,false);
+  assert.equal(result.score,18);
+  assert.deepEqual(result.files,["api","db"]);
+  assert.equal(planReading(["api","db","misc","ui"],evidence,2,19).score,1);
+});
